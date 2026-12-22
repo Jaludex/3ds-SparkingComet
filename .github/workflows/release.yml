@@ -1,0 +1,83 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Dry-run version label (e.g. 0.1.0-rc1)"
+        required: true
+        default: "0.0.0-dev"
+
+permissions:
+  contents: write
+
+jobs:
+  package-3ds:
+    name: Build Old 3DS Release (.3dsx + .cia)
+    runs-on: ubuntu-latest
+    container:
+      image: devkitpro/devkitarm:latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install makerom & bannertool
+        run: |
+          set -euo pipefail
+          apt-get update
+          apt-get install -y --no-install-recommends build-essential cmake curl tar ca-certificates
+          mkdir -p /tmp/cia-tools
+          curl -fsSL "https://github.com/jakcron/Project_CTR/archive/refs/tags/makerom-v0.19.0.tar.gz" -o /tmp/cia-tools/makerom.tar.gz
+          tar -xzf /tmp/cia-tools/makerom.tar.gz -C /tmp/cia-tools
+          make -C /tmp/cia-tools/Project_CTR-makerom-v0.19.0/makerom deps -j"$(nproc)"
+          make -C /tmp/cia-tools/Project_CTR-makerom-v0.19.0/makerom -j"$(nproc)"
+          install -m 0755 /tmp/cia-tools/Project_CTR-makerom-v0.19.0/makerom/bin/makerom /usr/local/bin/makerom
+          curl -fsSL "https://github.com/carstene1ns/3ds-bannertool/releases/download/1.2.3/bannertool-1.2.3.tar.gz" -o /tmp/cia-tools/bannertool.tar.gz
+          tar -xzf /tmp/cia-tools/bannertool.tar.gz -C /tmp/cia-tools
+          cmake -S /tmp/cia-tools/bannertool-1.2.3 -B /tmp/cia-tools/bannertool-build -DCMAKE_BUILD_TYPE=Release
+          cmake --build /tmp/cia-tools/bannertool-build --parallel
+          install -m 0755 /tmp/cia-tools/bannertool-build/bannertool /usr/local/bin/bannertool
+          rm -rf /tmp/cia-tools
+
+      - name: Build & rename release artifacts
+        env:
+          INPUT_VERSION: ${{ inputs.version }}
+        run: |
+          set -euo pipefail
+          make 3ds cia
+          if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
+            VER="${GITHUB_REF#refs/tags/v}"
+          else
+            VER="${INPUT_VERSION}"
+          fi
+          mkdir -p dist
+          cp build/3ds/3ds-SparkingComet.3dsx "dist/3ds-SparkingComet-${VER}-o3ds.3dsx"
+          cp build/3ds/3ds-SparkingComet.cia "dist/3ds-SparkingComet-${VER}-o3ds.cia"
+          sha256sum dist/* > dist/SHA256SUMS.txt
+
+      - name: Upload packaged artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: 3ds-SparkingComet-release-artifacts
+          path: dist/*
+          retention-days: 14
+
+      - name: Publish GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          TAG="${GITHUB_REF#refs/tags/}"
+          VER="${TAG#v}"
+          awk -v ver="$VER" '
+            $0 ~ "^## \\[" ver "\\]" { found=1; next }
+            found && /^## \[/ { exit }
+            found { print }
+          ' CHANGELOG.md > /tmp/release_notes.md
+          if [ ! -s /tmp/release_notes.md ]; then
+            echo "Release ${TAG}" > /tmp/release_notes.md
+          fi
+          gh release create "${TAG}" dist/* --title "3ds-SparkingComet ${TAG}" --notes-file /tmp/release_notes.md

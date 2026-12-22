@@ -1,0 +1,61 @@
+name: CI
+
+on:
+  push:
+    branches: [main, develop, "feature/**", "fix/**", "release/**", "hotfix/**"]
+  pull_request:
+    branches: [main, develop]
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  hygiene-check:
+    name: Repository Hygiene & Legal Guardrail
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Reject oversized binaries and copyrighted disc files
+        run: |
+          set -euo pipefail
+          BAD_FILES=$(git ls-files | grep -iE '\.(iso|afs|pss|adx|irx|cue|chd|scdb|scpk|scmdl|scstg|sctex|scaud|scsim|3dsx|cia|elf)$|SLUS_216\.78|DBZP\.BIN|tables\.bin' || true)
+          if [ -n "$BAD_FILES" ]; then
+            echo "Forbidden tracked files detected:"
+            echo "$BAD_FILES"
+            exit 1
+          fi
+          while IFS= read -r -d '' f; do
+            sz=$(stat -c%s "$f")
+            if [ "$sz" -gt 1048576 ]; then
+              echo "Tracked file exceeds 1 MiB limit ($sz bytes): $f"
+              exit 1
+            fi
+          done < <(git ls-files -z)
+          echo "Hygiene check passed."
+
+  host-tests:
+    name: Host Contract Tests (ASan + UBSan + Python)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Run C & Python tests
+        run: make test SANITIZE=1
+
+  build-3ds:
+    name: Old 3DS Build (.3dsx, 0 warnings)
+    runs-on: ubuntu-latest
+    container:
+      image: devkitpro/devkitarm:latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build .3dsx
+        run: |
+          make 3ds
+          test -s build/3ds/3ds-SparkingComet.3dsx
+      - name: Upload .3dsx artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: 3ds-SparkingComet-o3ds-3dsx
+          path: build/3ds/3ds-SparkingComet.3dsx
+          retention-days: 7
