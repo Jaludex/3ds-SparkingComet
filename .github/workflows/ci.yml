@@ -48,7 +48,7 @@ jobs:
         run: make test SANITIZE=1
       - name: Run 32-bit ILP32 (-m32 -malign-double) tests & assemble skeleton tables
         run: |
-          make test-i386 SANITIZE=1
+          make -j$(nproc) test-i386 SANITIZE=1
           mkdir -p build/host-i386/data
           for f in third_party/bt3/data/*.s; do
             as --32 "$f" -o "build/host-i386/data/$(basename "$f" .s).o"
@@ -63,7 +63,7 @@ jobs:
       - uses: actions/checkout@v4
       - name: Build .3dsx & verify ARMv6K BT3 skeleton/VU0
         run: |
-          make 3ds check-bt3-arm
+          make -j$(nproc) 3ds check-bt3-arm
           test -s build/3ds/3ds-SparkingComet.3dsx
       - name: Upload .3dsx artifact
         uses: actions/upload-artifact@v4

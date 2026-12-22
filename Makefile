@@ -80,9 +80,28 @@ VU0_COMMON_INC  := -Ithird_party/bt3/include -Ithird_party/bt3/port -Dsrand=Port
 
 BT3_DATA_ASM    := $(wildcard third_party/bt3/data/*.s)
 BT3_DATA_3DS_O  := $(patsubst third_party/bt3/data/%.s,$(BUILD_3DS)/bt3/data/%.o,$(BT3_DATA_ASM))
+BT3_SYS_SRCS    := $(wildcard third_party/bt3/src/sys/*.c)
+BT3_BTL_SRCS    := $(wildcard third_party/bt3/src/battle/*.c)
+BT3_CORE_SRCS   := $(BT3_SYS_SRCS) $(BT3_BTL_SRCS)
+BT3_CORE_FLAGS  := -std=gnu89 -O2 -g -fno-strict-aliasing -fsigned-char -fno-delete-null-pointer-checks \
+                   -fwrapv -fcommon -ffp-contract=off -w -DSPARKING_ILP32 \
+                   -Ithird_party/bt3/include -Ithird_party/bt3/include/port \
+                   -include include/compat/port_compat.h
+
 BT3_ARM_OWN     := third_party/bt3/data/sc_data_manifest.c third_party/bt3/port/sc_vu0_glue.c
 BT3_ARM_OWN_O   := $(patsubst %.c,$(BUILD_3DS)/bt3/%.o,$(BT3_ARM_OWN))
 BT3_ARM_VEN_O   := $(patsubst %.c,$(BUILD_3DS)/bt3/%.o,$(VU0_VENDOR_SRCS))
+BT3_ARM_CORE_O  := $(patsubst %.c,$(BUILD_3DS)/bt3/%.o,$(BT3_CORE_SRCS))
+BT3_ARM_LIB     := $(BUILD_3DS)/bt3/libbt3core.a
+BT3_ARM_CHECK   := $(BUILD_3DS)/bt3_core_check.elf
+
+BT3_HOST_DATA_O := $(patsubst third_party/bt3/data/%.s,$(BUILD_HOST)/bt3/data/%.o,$(BT3_DATA_ASM))
+BT3_HOST_CORE_O := $(patsubst %.c,$(BUILD_HOST)/bt3/%.o,$(BT3_CORE_SRCS))
+BT3_HOST_OWN_O  := $(patsubst %.c,$(BUILD_HOST)/bt3/%.o,$(BT3_ARM_OWN))
+BT3_HOST_VEN_O  := $(patsubst %.c,$(BUILD_HOST)/bt3/%.o,$(VU0_VENDOR_SRCS))
+BT3_HOST_LIB    := $(BUILD_HOST)/bt3/libbt3core.a
+BT3_HOST_SHIM_O := $(BUILD_HOST)/src/bt3_platform.o $(BUILD_HOST)/src/sc_formats.o $(BUILD_HOST)/tests/test_bt3_core.o
+BT3_HOST_BIN    := $(BUILD_HOST)/test_bt3_core
 
 .PHONY: all 3ds cia test test-i386 check-bt3-arm clean
 
@@ -151,7 +170,7 @@ $(HOST_BIN): $(HOST_OBJS)
 $(VU0_BIN): $(VU0_OWN_OBJS) $(VU0_VENDOR_OBJS)
 	$(HOST_CC) $(HOST_CFLAGS) $^ -lm -o $@
 
-# ---- ARMv6K ILP32 verification for imported BT3 skeleton tables & portable VU0 ----
+# ---- ARMv6K ILP32 verification for imported BT3 combat core & skeleton tables ----
 $(BUILD_3DS)/bt3/data/%.o: third_party/bt3/data/%.s
 	@mkdir -p $(dir $@)
 	$(ARM_AS) $< -o $@
@@ -162,10 +181,49 @@ $(BT3_ARM_OWN_O): $(BUILD_3DS)/bt3/%.o: %.c
 
 $(BT3_ARM_VEN_O): $(BUILD_3DS)/bt3/%.o: %.c
 	@mkdir -p $(dir $@)
-	$(ARM_CC) -std=c11 -O2 -g $(3DS_ARCH) -D__3DS__ -DSPARKING_ILP32 -include include/compat/port_compat.h $(VU0_COMMON_INC) -w -ffunction-sections -fdata-sections -c $< -o $@
+	$(ARM_CC) -std=c11 -O2 -g $(3DS_ARCH) -D__3DS__ -DSPARKING_ILP32 $(VU0_COMMON_INC) -w -ffunction-sections -fdata-sections -c $< -o $@
 
-check-bt3-arm: $(BT3_DATA_3DS_O) $(BT3_ARM_OWN_O) $(BT3_ARM_VEN_O)
-	@echo "check-bt3-arm: OK ($(words $(BT3_DATA_3DS_O)) skeleton tables + manifest + VU0)"
+$(BT3_ARM_CORE_O): $(BUILD_3DS)/bt3/%.o: %.c
+	@mkdir -p $(dir $@)
+	$(ARM_CC) $(BT3_CORE_FLAGS) $(3DS_ARCH) -D__3DS__ -I$(dir $<) -ffunction-sections -fdata-sections -c $< -o $@
+
+$(BT3_ARM_LIB): $(BT3_DATA_3DS_O) $(BT3_ARM_OWN_O) $(BT3_ARM_VEN_O) $(BT3_ARM_CORE_O)
+	@rm -f $@
+	$(ARM_PREFIX)ar rcs $@ $^
+
+$(BUILD_3DS)/bt3_check/%.o: %.c
+	@mkdir -p $(dir $@)
+	$(ARM_CC) $(3DS_CFLAGS) -c $< -o $@
+
+$(BT3_ARM_CHECK): $(BUILD_3DS)/bt3_check/tests/test_bt3_core.o $(BUILD_3DS)/bt3_check/src/bt3_platform.o $(BUILD_3DS)/bt3_check/src/sc_formats.o $(BT3_ARM_LIB)
+	$(ARM_CC) $(3DS_LDFLAGS) -Wl,-u,Battle_Main -Wl,-u,Demo_SetupBattle -Wl,-u,BattleReplay_Load $^ -lctru -lm -o $@
+
+check-bt3-arm: $(BT3_ARM_CHECK)
+	@echo "check-bt3-arm: OK ($(words $(BT3_CORE_SRCS)) core C files + $(words $(BT3_DATA_3DS_O)) skeleton tables linked)"
+
+# ---- Linux ILP32 (-m32 -malign-double) BT3 combat core test ----
+$(BUILD_HOST)/bt3/data/%.o: third_party/bt3/data/%.s
+	@mkdir -p $(dir $@)
+	as --32 $< -o $@
+
+$(BT3_HOST_OWN_O): $(BUILD_HOST)/bt3/%.o: %.c
+	@mkdir -p $(dir $@)
+	$(HOST_CC) $(HOST_CFLAGS) -include include/compat/port_compat.h -c $< -o $@
+
+$(BT3_HOST_VEN_O): $(BUILD_HOST)/bt3/%.o: %.c
+	@mkdir -p $(dir $@)
+	$(HOST_CC) -std=c11 -O1 -g $(HOST_ARCH_FLAGS) $(VU0_COMMON_INC) -w $(SAN_FLAGS) -ffunction-sections -fdata-sections -c $< -o $@
+
+$(BT3_HOST_CORE_O): $(BUILD_HOST)/bt3/%.o: %.c
+	@mkdir -p $(dir $@)
+	$(HOST_CC) $(BT3_CORE_FLAGS) $(HOST_ARCH_FLAGS) -msse2 -mfpmath=sse -I$(dir $<) $(SAN_FLAGS) -ffunction-sections -fdata-sections -c $< -o $@
+
+$(BT3_HOST_LIB): $(BT3_HOST_DATA_O) $(BT3_HOST_OWN_O) $(BT3_HOST_VEN_O) $(BT3_HOST_CORE_O)
+	@rm -f $@
+	ar rcs $@ $^
+
+$(BT3_HOST_BIN): $(BT3_HOST_SHIM_O) $(BT3_HOST_LIB)
+	$(HOST_CC) $(HOST_CFLAGS) -Wl,--gc-sections $^ -lm -o $@
 
 test: $(HOST_BIN) $(VU0_BIN)
 	./$(HOST_BIN)
@@ -173,7 +231,8 @@ test: $(HOST_BIN) $(VU0_BIN)
 	SC_VALIDATOR_BIN=$(HOST_BIN) python3 -m unittest discover -s tests -v
 
 test-i386:
-	$(MAKE) test HOST_ARCH=-m32 SANITIZE=$(SANITIZE)
+	$(MAKE) test build/host-i386/test_bt3_core HOST_ARCH=-m32 SANITIZE=$(SANITIZE)
+	./build/host-i386/test_bt3_core
 
 clean:
 	rm -rf build

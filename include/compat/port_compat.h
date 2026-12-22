@@ -7,9 +7,16 @@
  * strips matching-build inline asm macros without modifying upstream headers.
  */
 
+#include <stddef.h>
 #include <stdint.h>
 
 #define PORT 1
+
+#if defined(__STDC_VERSION__) && __STDC_VERSION__ >= 201112L
+#define SC_STATIC_ASSERT(cond, msg) _Static_assert(cond, msg)
+#else
+#define SC_STATIC_ASSERT(cond, msg) typedef char sc_sa_##__LINE__[(cond) ? 1 : -1]
+#endif
 
 /* Take over include/types.h using exact-width stdint.h types (PS2 `long` is 64-bit). */
 #define TYPES_H
@@ -23,9 +30,9 @@ typedef int64_t  s64;
 typedef uint64_t u64;
 typedef float    f32;
 
-_Static_assert(sizeof(s64) == 8u && sizeof(u64) == 8u, "64-bit integer width mismatch");
+SC_STATIC_ASSERT(sizeof(s64) == 8u && sizeof(u64) == 8u, "64-bit integer width mismatch");
 #if defined(__3DS__) || defined(SPARKING_ILP32)
-_Static_assert(sizeof(void *) == 4u, "ILP32 required for 32-bit relocated game structs");
+SC_STATIC_ASSERT(sizeof(void *) == 4u, "ILP32 required for 32-bit relocated game structs");
 #endif
 
 /* Strip matching-decompilation assembly inclusion macros. */
@@ -36,5 +43,13 @@ _Static_assert(sizeof(void *) == 4u, "ILP32 required for 32-bit relocated game s
 #define LIT4_WORD(NAME, HEX)
 #define ASM_STUB_BEGIN() extern int asm_stub_begin_
 #define ASM_STUB_END() extern int asm_stub_end_
+
+/* Redirect game heap & RNG calls to deterministic platform shims. */
+extern void *Port_GameMalloc(uint32_t size);
+extern void Port_Srand(uint32_t seed);
+extern int32_t Port_Rand(void);
+#define malloc Port_GameMalloc
+#define rand Port_Rand
+#define srand Port_Srand
 
 #endif /* SPARKING_PORT_COMPAT_H */
