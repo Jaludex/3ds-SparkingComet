@@ -137,6 +137,10 @@ int32_t sc_bt3_frames_run(void) {
     return g_frames_run;
 }
 
+int Sc_IsDrawSkipped(void) {
+    return g_skip_draw;
+}
+
 int32_t Sc_BattleFrameHook(void) {
     g_frames_run++;
     if (g_frame_hook != NULL) {

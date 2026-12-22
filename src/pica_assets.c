@@ -1,5 +1,6 @@
 #include "pica_assets.h"
 
+#include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -268,9 +269,10 @@ int sc_stage_load(const char *stg_path, const char *tex_path, ScStageAsset *out)
     out->index_count = hdr.index_count;
 
     out->meshes = (ScStageMesh *)malloc(meshes_sz ? meshes_sz : 1u);
+    out->bounds = (ScStageBounds *)calloc(hdr.mesh_count ? hdr.mesh_count : 1u, sizeof(ScStageBounds));
     out->vbo = linearAlloc(verts_sz ? verts_sz : 16u);
     out->ibo = (uint16_t *)linearAlloc(idx_sz ? idx_sz : 16u);
-    if (out->meshes == NULL || out->vbo == NULL || out->ibo == NULL) {
+    if (out->meshes == NULL || out->bounds == NULL || out->vbo == NULL || out->ibo == NULL) {
         free(buf);
         sc_stage_free(out);
         return 0;
@@ -289,6 +291,33 @@ int sc_stage_load(const char *stg_path, const char *tex_path, ScStageAsset *out)
     }
     free(buf);
 
+    /* Precompute per-mesh bounding spheres in CPU memory before rendering. */
+    const ScStageVertex *verts = (const ScStageVertex *)out->vbo;
+    for (uint32_t i = 0; i < out->mesh_count; ++i) {
+        const ScStageMesh *m = &out->meshes[i];
+        if (m->index_count == 0u) {
+            continue;
+        }
+        float min_x = 1e9f, min_y = 1e9f, min_z = 1e9f;
+        float max_x = -1e9f, max_y = -1e9f, max_z = -1e9f;
+        for (uint32_t k = 0; k < m->index_count; ++k) {
+            uint32_t vi = m->vertex_base + out->ibo[m->index_offset + k];
+            if (vi >= out->vertex_count) continue;
+            const ScStageVertex *v = &verts[vi];
+            if (v->px < min_x) min_x = v->px;
+            if (v->py < min_y) min_y = v->py;
+            if (v->pz < min_z) min_z = v->pz;
+            if (v->px > max_x) max_x = v->px;
+            if (v->py > max_y) max_y = v->py;
+            if (v->pz > max_z) max_z = v->pz;
+        }
+        float cx = 0.5f * (min_x + max_x);
+        float cy = 0.5f * (min_y + max_y);
+        float cz = 0.5f * (min_z + max_z);
+        float dx = max_x - cx, dy = max_y - cy, dz = max_z - cz;
+        out->bounds[i] = (ScStageBounds){ cx, cy, cz, sqrtf(dx * dx + dy * dy + dz * dz) };
+    }
+
     if (!sc_tex_pack_load(tex_path, &out->tex_pack)) {
         sc_stage_free(out);
         return 0;
@@ -305,5 +334,6 @@ void sc_stage_free(ScStageAsset *asset) {
         linearFree(asset->ibo);
     }
     free(asset->meshes);
+    free(asset->bounds);
     memset(asset, 0, sizeof(*asset));
 }

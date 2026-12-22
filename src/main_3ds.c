@@ -11,6 +11,7 @@
 #include "pica_assets.h"
 #include "sc_data_manifest.h"
 #include "sc_formats.h"
+#include "sc_vfx.h"
 #include "stage_shbin.h"
 
 /* BT3 combat stacks exceed 32 KiB; keep linear heap at 16 MiB so malloc() gets 40+ MiB on Old 3DS. */
@@ -229,7 +230,7 @@ static void build_fighter_pose_idle(const ScFighterAsset *f, float anim_t, C3D_M
 
 // ---- Drawing passes ----
 
-static u32 draw_stage_pass(const C3D_Mtx *mvp_sky, const C3D_Mtx *mvp_world) {
+static u32 draw_stage_pass(const C3D_Mtx *mvp_sky, const C3D_Mtx *mvp_world, const C3D_Mtx *view_world) {
     u32 tris = 0u;
     C3D_BindProgram(&g_sh_stage.prog);
     C3D_SetAttrInfo(&g_attr_stage);
@@ -247,6 +248,14 @@ static u32 draw_stage_pass(const C3D_Mtx *mvp_sky, const C3D_Mtx *mvp_world) {
         const ScStageMesh *m = &g_stage.meshes[i];
         if (m->index_count < 3u) {
             continue;
+        }
+        if (view_world != NULL && m->layer != SC_LAYER_SKY && g_stage.bounds != NULL) {
+            const ScStageBounds *b = &g_stage.bounds[i];
+            float zv = view_world->r[2].x * b->cx + view_world->r[2].y * b->cy +
+                       view_world->r[2].z * b->cz + view_world->r[2].w;
+            if (zv > b->radius + 1.5f) {
+                continue;
+            }
         }
 
         if (m->layer != cur_layer) {
@@ -536,9 +545,17 @@ static int32_t live_frame_hook(void) {
         Mtx_Multiply(&mvp_sky, &proj_sky, &view_sky);
         Mtx_Multiply(&mvp_world, &proj_world, &view_world);
 
-        tris += draw_stage_pass(&mvp_sky, &mvp_world);
+        tris += draw_stage_pass(&mvp_sky, &mvp_world, &view_world);
         tris += draw_fighter_live(&g_fighters[0], BattleSide_GetObjId(0), &mvp_world);
         tris += draw_fighter_live(&g_fighters[1], BattleSide_GetObjId(1), &mvp_world);
+
+        C3D_BindProgram(&g_sh_stage.prog);
+        C3D_SetAttrInfo(&g_attr_stage);
+        C3D_TexEnv *env = C3D_GetTexEnv(0);
+        C3D_TexEnvInit(env);
+        C3D_TexEnvSrc(env, C3D_Both, GPU_TEXTURE0, GPU_PRIMARY_COLOR, 0);
+        C3D_TexEnvFunc(env, C3D_Both, GPU_MODULATE);
+        tris += sc_vfx_draw(&mvp_world, &view_world, g_sh_stage.u_mvp);
     }
     g_live_last_tris = tris;
 
@@ -755,7 +772,7 @@ static void run_showcase_loop(void) {
             Mtx_Multiply(&mvp_sky, &g_proj_sky, &view_sky);
             Mtx_Multiply(&mvp_world, &g_proj_world, &view_world);
 
-            u32 tris = draw_stage_pass(&mvp_sky, &mvp_world);
+            u32 tris = draw_stage_pass(&mvp_sky, &mvp_world, &view_world);
 
             C3D_Mtx m0, m1, mvp0, mvp1;
             Mtx_Identity(&m0);
@@ -811,6 +828,8 @@ int main(void) {
     gfxSwapBuffers();
 
     int shaders_ok = init_shaders();
+    int vfx_ok = shaders_ok ? sc_vfx_init() : 0;
+    (void)vfx_ok;
     Mtx_PerspTilt(&g_proj_sky, C3D_AngleFromDegrees(55.0f), C3D_AspectRatioTop, 10.0f, 80000.0f, false);
     Mtx_PerspTilt(&g_proj_world, C3D_AngleFromDegrees(55.0f), C3D_AspectRatioTop, 1.5f, 12000.0f, false);
 
@@ -866,6 +885,7 @@ int main(void) {
     }
     C3D_RenderTargetDelete(g_top);
     C3D_Fini();
+    sc_vfx_free();
     sc_fighter_free(&g_fighters[0]);
     sc_fighter_free(&g_fighters[1]);
     sc_stage_free(&g_stage);

@@ -28,11 +28,16 @@ typedef struct ScFighterAsset {
     ScTexPack tex_pack;
 } ScFighterAsset;
 
+typedef struct ScStageBounds {
+    float cx, cy, cz, radius;
+} ScStageBounds;
+
 typedef struct ScStageAsset {
     uint32_t mesh_count;
     uint32_t vertex_count;
     uint32_t index_count;
     ScStageMesh *meshes;
+    ScStageBounds *bounds;
     void *vbo;
     uint16_t *ibo;
     ScTexPack tex_pack;
