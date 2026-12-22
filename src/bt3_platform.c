@@ -7,7 +7,7 @@
 
 /* ---- Dummy MMIO registers (replaces raw PS2 0x1000xxxx / 0x1200xxxx accesses) ---- */
 
-volatile uint32_t gScMmioDummy32 = 0u;
+volatile uint32_t gScMmioRegs[12] = { 0u };
 volatile uint64_t gScMmioDummy64 = 0u;
 volatile uint32_t gScTimerCount[4] = { 0u, 0u, 0u, 0u };
 volatile uint32_t gScTimerMode[4] = { 0u, 0u, 0u, 0u };
@@ -24,9 +24,14 @@ volatile uint32_t *Port_DmaChcr(int channel) {
 /* ---- Configurable game heap (default 19 MiB, < 20 MiB kill gate) ---- */
 
 extern void Port_HeapStats(uint32_t *used_out, uint32_t *total_out);
+extern uint32_t Port_HeapPeakBytes(void);
+extern int32_t Port_HeapFailedAllocs(void);
 
 static uint32_t g_heap_req_bytes = 19u * 1024u * 1024u;
 static void *g_heap_buf = NULL;
+static void *g_iop_allocs[64];
+static uint32_t g_vblanks = 0u;
+static int32_t (*g_vsync_handler)(int32_t) = NULL;
 
 void sc_bt3_set_heap_size(uint32_t bytes) {
     g_heap_req_bytes = bytes;
@@ -55,7 +60,25 @@ void sc_bt3_heap_stats(uint32_t *used_bytes, uint32_t *total_bytes) {
     Port_HeapStats(used_bytes, total_bytes);
 }
 
+uint32_t sc_bt3_heap_peak(void) {
+    return Port_HeapPeakBytes();
+}
+
+int32_t sc_bt3_heap_failed_allocs(void) {
+    return Port_HeapFailedAllocs();
+}
+
+uint32_t sc_bt3_vblanks(void) {
+    return g_vblanks;
+}
+
 void sc_bt3_shutdown(void) {
+    for (size_t i = 0; i < (sizeof(g_iop_allocs) / sizeof(g_iop_allocs[0])); ++i) {
+        if (g_iop_allocs[i] != NULL) {
+            free(g_iop_allocs[i]);
+            g_iop_allocs[i] = NULL;
+        }
+    }
     free(g_heap_buf);
     g_heap_buf = NULL;
 }
@@ -140,13 +163,39 @@ typedef struct ScAdxfHandle {
 } ScAdxfHandle;
 
 static char g_vfs_root[256] = "gamedata";
-static char g_vfs_part_dir[8][32];
+static char g_vfs_part_dir[8][32] = {
+    "pzs3us0", "pzs3us1", "pzs3us2", "", "", "", "", ""
+};
+static ScVfsMissingFn g_vfs_missing_hook = NULL;
+static int g_vfs_has_missing = 0;
+static int32_t g_vfs_missing_ptid = -1;
+static int32_t g_vfs_missing_flid = -1;
 
 void sc_vfs_set_root(const char *dir) {
     if (dir == NULL || dir[0] == '\0') {
         return;
     }
     snprintf(g_vfs_root, sizeof(g_vfs_root), "%s", dir);
+}
+
+void sc_vfs_set_missing_hook(ScVfsMissingFn fn) {
+    g_vfs_missing_hook = fn;
+}
+
+int sc_vfs_last_missing(int32_t *ptid_out, int32_t *flid_out) {
+    if (ptid_out != NULL) {
+        *ptid_out = g_vfs_missing_ptid;
+    }
+    if (flid_out != NULL) {
+        *flid_out = g_vfs_missing_flid;
+    }
+    return g_vfs_has_missing;
+}
+
+void sc_vfs_clear_missing(void) {
+    g_vfs_has_missing = 0;
+    g_vfs_missing_ptid = -1;
+    g_vfs_missing_flid = -1;
 }
 
 static FILE *vfs_open_rel(const char *rel, long *out_size) {
@@ -205,6 +254,12 @@ void *ADXF_OpenAfs(int32_t ptid, int32_t flid) {
     long sz = -1;
     FILE *fp = vfs_open_rel(rel, &sz);
     if (fp == NULL || sz < 0) {
+        g_vfs_has_missing = 1;
+        g_vfs_missing_ptid = ptid;
+        g_vfs_missing_flid = flid;
+        if (g_vfs_missing_hook != NULL) {
+            g_vfs_missing_hook(ptid, flid, rel);
+        }
         return NULL;
     }
     fclose(fp);
@@ -287,7 +342,12 @@ int32_t ADXF_Stop(void *hn) {
 /* ---- CRI ADXM / ADXT audio stream stubs (ndsp backend comes in Phase 3) ---- */
 
 void ADXM_ExecMain(void) {}
-void ADXM_WaitVsync(void) {}
+void ADXM_WaitVsync(void) {
+    g_vblanks++;
+    if (g_vsync_handler != NULL) {
+        g_vsync_handler(0);
+    }
+}
 void ADXT_Stop(void *adxt) { (void)adxt; }
 int32_t ADXT_GetStat(void *adxt) { (void)adxt; return 0; }
 void ADXT_Pause(void *adxt, int32_t sw) { (void)adxt; (void)sw; }
@@ -315,9 +375,32 @@ void FlushCache(int32_t mode) { (void)mode; }
 void View_ApplyScissor(void *view) { (void)view; }
 
 void *sceSifAllocIopHeap(int32_t size) {
-    return size > 0 ? calloc(1u, (size_t)size) : NULL;
+    if (size <= 0) {
+        return NULL;
+    }
+    void *ptr = calloc(1u, (size_t)size);
+    if (ptr != NULL) {
+        for (size_t i = 0; i < (sizeof(g_iop_allocs) / sizeof(g_iop_allocs[0])); ++i) {
+            if (g_iop_allocs[i] == NULL) {
+                g_iop_allocs[i] = ptr;
+                break;
+            }
+        }
+    }
+    return ptr;
 }
-int32_t sceSifFreeIopHeap(void *addr) { free(addr); return 0; }
+int32_t sceSifFreeIopHeap(void *addr) {
+    if (addr != NULL) {
+        for (size_t i = 0; i < (sizeof(g_iop_allocs) / sizeof(g_iop_allocs[0])); ++i) {
+            if (g_iop_allocs[i] == addr) {
+                g_iop_allocs[i] = NULL;
+                break;
+            }
+        }
+    }
+    free(addr);
+    return 0;
+}
 int32_t sceSifCallRpc(void *cd, uint32_t fno, uint32_t mode, void *send, int32_t ssize,
                       void *recv, int32_t rsize, void *end_func, void *end_param) {
     (void)cd; (void)fno; (void)mode; (void)send; (void)ssize;
@@ -358,8 +441,19 @@ void sceGsResetGraph(void) {}
 void sceGsResetPath(void) {}
 void sceGsSetDefDBuff(void) {}
 void sceGsPutDrawEnv(void) {}
-int32_t sceGsSyncV(int32_t mode) { (void)mode; return 0; }
-void *sceGsSyncVCallback(void *handler) { (void)handler; return NULL; }
+int32_t sceGsSyncV(int32_t mode) {
+    (void)mode;
+    g_vblanks++;
+    if (g_vsync_handler != NULL) {
+        g_vsync_handler(0);
+    }
+    return 0;
+}
+void *sceGsSyncVCallback(void *handler) {
+    void *old = (void *)(uintptr_t)g_vsync_handler;
+    g_vsync_handler = (int32_t (*)(int32_t))(uintptr_t)handler;
+    return old;
+}
 
 int32_t scePad2Init(int32_t mode) { (void)mode; return 0; }
 int32_t scePad2CreateSocket(void *param, void *work) { (void)param; (void)work; return 0; }
@@ -457,7 +551,7 @@ int Port_NetSideOptions(int *camera, int *shake) { (void)camera; (void)shake; re
 int Port_NetView(void) { return -1; }
 int32_t Port_RumbleTest(void) { return 0; }
 int Port_Setting(const char *name, int def) { (void)name; return def; }
-int Port_StageBufSize(void) { return 0x600000; }
+int Port_StageBufSize(void) { return 0x6CB800; } /* BTL_STAGE_BUF_SIZE */
 int Port_TestBgm(void) { return -1; }
 int Port_TestScreen(void) { return -1; }
 int Port_TestStage(void) { return -1; }
@@ -488,7 +582,10 @@ SC_DEAD_FN(func_00284448) SC_DEAD_FN(func_002845C0) SC_DEAD_FN(func_00284730)
 SC_DEAD_FN(func_0028B7C0) SC_DEAD_FN(func_0028B838) SC_DEAD_FN(func_0028B850) SC_DEAD_FN(func_0028B8F0)
 SC_DEAD_FN(func_0028BD28) SC_DEAD_FN(func_0028BDC8) SC_DEAD_FN(func_0028BE60) SC_DEAD_FN(func_0028C028)
 SC_DEAD_FN(func_0028C120) SC_DEAD_FN(func_0028C158) SC_DEAD_FN(func_0028C160) SC_DEAD_FN(func_0028C288)
-SC_DEAD_FN(func_002967C0)
+int32_t func_002967C0(int32_t block, int32_t cmd, ...) {
+    (void)block;
+    return (cmd == 0x80F0) ? 1 : 0; /* rSdVoiceTransStatus -> 1 (done) */
+}
 SC_DEAD_FN(func_0029F2F8) SC_DEAD_FN(func_0029F370) SC_DEAD_FN(func_0029F408) SC_DEAD_FN(func_0029F4C0)
 SC_DEAD_FN(func_0029F590) SC_DEAD_FN(func_0029F640) SC_DEAD_FN(func_0029F6F8) SC_DEAD_FN(func_0029F7F0)
 SC_DEAD_FN(func_0029F8F0) SC_DEAD_FN(func_0029F990) SC_DEAD_FN(func_0029FA40) SC_DEAD_FN(func_0029FB20)

@@ -133,11 +133,19 @@ void File_InitAdx(void) {
 
     part = gAfsPartitionTbl;
     for (i = 0; i < FILE_PT_COUNT; i++, part++) {
+#ifdef PORT
+        part->info = NULL;
+#else
         part->info = Heap_Alloc(part->infoSize, 0x20, 0, HEAP_ANY);
+#endif
     }
     player = gAdxPlayerTbl;
     for (i = 0; i < ADX_PLAYER_COUNT; i++, player++) {
+#ifdef PORT
+        player->work = NULL;
+#else
         player->work = Heap_Alloc(player->workSize, 0x20, 0, HEAP_ANY);
+#endif
         player->adxt = ADXT_Create(2, player->work, player->workSize);
         ADXT_SetReloadSct(player->adxt, player->reloadSct);
         ADXT_SetSvrFreq(player->adxt, 30);

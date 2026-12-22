@@ -21,7 +21,7 @@ Milestones follow a strict **kill-gate** discipline: each phase must pass its ob
 - [x] Add `include/compat/port_compat.h` (`<stdint.h>` fixing `s64`/`u64` on ILP32) + portable `u128` + ILP32 (`-m32`) Linux headless target (`-fno-strict-aliasing -fsigned-char -fno-delete-null-pointer-checks -fwrapv`)
 - [x] Port/adapt VU0 math routines (~115 inline asm blocks) + extract `SLUS_216.78` `.data`/`.rodata` offline into `slus_data.scdb` + value-free skeleton tables
 - [x] Isolate simulation RNG from visual RNG, move `EftTechEvtTask_Draw` timer advancement into `Update`, and fix the 13 `ClipPoly_ClipPlane` stack overflows
-- [ ] **Kill gate:** Run ≥ 1,800 frames (60 s) of real CPU vs CPU combat in headless Linux `-m32` with **0 ASan/UBSan errors**, **bit-identical SHA-256 state determinism** across runs, and game heap `< 20 MiB`
+- [ ] **Kill gate:** Run ≥ 1,800 frames (60 s) of real CPU vs CPU combat in headless Linux `-m32` with **0 ASan/UBSan errors**, **bit-identical SHA-256 state determinism** across runs, and game heap `< 20 MiB` *(verified on ARMv6K Azahar across 2 cold boots: 1,800 frames, `fight_frames=1715`, `pos_delta_sum=12280.334`, `HP1 40000->17190`, `heap_peak=19.09 MiB < 20 MiB`, bit-identical `SHA-256=71fd66b3...`; CI `-m32` ASan/UBSan synthetic tests pass; local `-m32` ASan/UBSan real-ISO run awaiting `glibc-devel.i686`/`libasan`/`libubsan`)*
 
 ## Phase 3 — Playable 1v1 vs CPU on Old 3DS
 - [ ] Compile `third_party/bt3/` with `devkitARM` and bridge high-level battle draw seams (`obj_render`, `stg_model_draw`, `hud`, `effects`) to PICA200/`citro3d`

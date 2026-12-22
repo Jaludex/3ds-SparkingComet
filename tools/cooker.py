@@ -671,6 +671,50 @@ def _cmd_cook_scdb(args: argparse.Namespace) -> int:
     return 0
 
 
+def sim_slice_file_ids(stage: int = 0, charas: tuple[int, int] = (0, 1)) -> list[int]:
+    """Return the minimal sorted global AFS file_id list for a headless CPU vs CPU battle."""
+    ids = {
+        2, 3, 4, 5, 6, 0x14A, 0x14B,
+        0x3C1, 0x3C2, 0x3C3,
+        0x14E + stage, 0x171 + stage, 0x198 + stage,
+        0x1BF, 0x1C0,
+    }
+    chara_set = set(charas)
+    if 1 in chara_set:
+        chara_set.add(2)  # SSJ Goku (Mid) backup in case CPU transforms.
+    for c in chara_set:
+        ids.update((
+            8 + c * 2, 8 + c * 2 + 1,
+            0x590 + c * 10, 0x591 + c * 10,
+            0x594 + c * 10, 0x595 + c * 10,
+            0x598 + c * 10, 0x599 + c * 10,
+            0xBDA + c, 0xC7B + c,
+        ))
+    return sorted(ids)
+
+
+def _cmd_cook_sim_slice(args: argparse.Namespace) -> int:
+    import cook_scdb
+
+    if args.iso is None and args.extracted_dir is None:
+        raise ValueError("Provide --iso and/or --extracted-dir")
+    out_dir: pathlib.Path = args.out
+    out_dir.mkdir(parents=True, exist_ok=True)
+    cook_scdb.cook_scdb(args.iso, out_dir / "slus_data.scdb", args.data_dir, extracted_dir=args.extracted_dir)
+    ids = sim_slice_file_ids(stage=args.stage, charas=(args.chara0, args.chara1))
+    total_bytes = 0
+    with DiscReader(iso_path=args.iso, extracted_dir=args.extracted_dir, force=args.force) as reader:
+        for fid in ids:
+            part, idx = map_file_id(fid)
+            data, _ = reader.read_file_id(fid)
+            dst = out_dir / f"pzs3us{part}" / f"{idx:05d}.bin"
+            dst.parent.mkdir(parents=True, exist_ok=True)
+            dst.write_bytes(data)
+            total_bytes += len(data)
+    print(f"Extracted {len(ids)} sim files ({total_bytes / (1024 * 1024):.2f} MiB) -> {out_dir}")
+    return 0
+
+
 def _cmd_emit_test_scdb(args: argparse.Namespace) -> int:
     import cook_scdb
 
@@ -741,6 +785,21 @@ def main(argv: list[str] | None = None) -> int:
     p_tscdb = sub.add_parser("emit-test-scdb", help="Emit synthetic 2-run SCDB binary for CI round-trip tests")
     p_tscdb.add_argument("output", type=pathlib.Path, help="Destination .scdb path")
 
+    p_sim = sub.add_parser("cook-sim-slice", help="Cook slus_data.scdb + minimal AFS files for headless battle sim")
+    p_sim.add_argument("--iso", type=pathlib.Path, default=None, help="Path to SLUS-21678 .iso image")
+    p_sim.add_argument("--extracted-dir", type=pathlib.Path, default=None, help="Optional AFS extraction cache dir")
+    p_sim.add_argument("--out", type=pathlib.Path, required=True, help="Output directory (outside Git)")
+    p_sim.add_argument("--stage", type=int, default=0, help="Stage index (default: 0)")
+    p_sim.add_argument("--chara0", type=int, default=0, help="Side 0 character index (default: 0)")
+    p_sim.add_argument("--chara1", type=int, default=1, help="Side 1 character index (default: 1)")
+    p_sim.add_argument(
+        "--data-dir",
+        type=pathlib.Path,
+        default=pathlib.Path(__file__).resolve().parent.parent / "third_party" / "bt3" / "data",
+        help="Skeleton table directory (default: third_party/bt3/data)",
+    )
+    p_sim.add_argument("--force", action="store_true", help="Ignore existing cache files and re-read from ISO")
+
     args = parser.parse_args(argv)
 
     try:
@@ -789,6 +848,9 @@ def main(argv: list[str] | None = None) -> int:
 
         if args.cmd == "emit-test-scdb":
             return _cmd_emit_test_scdb(args)
+
+        if args.cmd == "cook-sim-slice":
+            return _cmd_cook_sim_slice(args)
     except (ValueError, IndexError) as exc:
         print(f"Error: {exc}", file=sys.stderr)
         return 1

@@ -969,10 +969,12 @@ void StgAmb_SetSeScale(f32 scale) {
 
 /* Allocates the two capture buffers when they do not exist. */
 void ScrXfade_AllocBuffers(void) {
+#ifndef PORT
     if (gScrXfade->buf[0] == NULL) {
         gScrXfade->buf[0] = Heap_Alloc(0x60090, 0x20, 0, 2);
         gScrXfade->buf[1] = Heap_Alloc(0x60090, 0x20, 0, 2);
     }
+#endif
 }
 
 /* Frees the two capture buffers. */
@@ -987,6 +989,7 @@ void ScrXfade_FreeBuffers(void) {
 
 /* Reads the frame being shown back from the GS, upper and lower half. */
 void ScrXfade_Capture(void) {
+#ifndef PORT
     s32 fbp = 0xE00;
 
     if (!(gGfx.frame & 1)) {
@@ -995,6 +998,7 @@ void ScrXfade_Capture(void) {
     sceGsSyncPath(0, 0);
     ScrXfade_StoreHalf(fbp, 0x200, 0xE0, 0);
     ScrXfade_StoreHalf(fbp + 0x700, 0x200, 0xE0, 1);
+#endif
 }
 
 /* Reads w x h pixels at frame block `sbp` into buffer `index` and builds the packet that uploads them again. */
@@ -1054,6 +1058,11 @@ void ScrXfade_StoreHalf(s16 sbp, u16 w, u16 h, s32 index) {
 
 /* Uploads the captured halves as a 512 x 448 texture at block `tbp` and draws it over the frame. */
 void ScrXfade_Draw(s32 unused, s32 tbp, u8 alpha) {
+#ifdef PORT
+    (void)unused;
+    (void)tbp;
+    (void)alpha;
+#else
     u64 *p;
     s32 i;
     s32 dbp;
@@ -1099,6 +1108,7 @@ void ScrXfade_Draw(s32 unused, s32 tbp, u8 alpha) {
     p += 2;
     Dma_PutTexStrips((GsQword **)&p, 0, 0, 0x200, 0x1C0, 0, 0, 0, 0, 0x200, 0x1C0, 8, 8, (alpha << 24) | 0x808080, 1);
     Dma_EndDirect(p);
+#endif
 }
 
 /* Allocates and clears the cross-fade state. */

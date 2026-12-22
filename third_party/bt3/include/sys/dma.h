@@ -12,7 +12,11 @@ typedef int s128 __attribute__((mode(TI)));
 typedef unsigned int u128 __attribute__((mode(TI)));
 #endif
 
+#ifdef PORT
+#define DMA_BUF_SIZE 0x10000
+#else
 #define DMA_BUF_SIZE 0x100000
+#endif
 
 /* Source-chain DMA tag ids (bits 28-30 of the first word; the low 16 bits are the quadword count). */
 #define DMA_TAG_CNT 0x10000000  /* data follows the tag, next tag after the data */
@@ -81,19 +85,19 @@ extern volatile u32 *Port_DmaChcr(s32 channel);
 #define DMA_PHYS(a) ((a) & 0x0FFFFFFF)
 #endif
 #ifdef PORT
-extern volatile u32 gScMmioDummy32;
-#define VIF1_STAT (&gScMmioDummy32)
-#define GIF_STAT (&gScMmioDummy32)
+extern volatile u32 gScMmioRegs[12];
+#define VIF1_STAT (&gScMmioRegs[0])
+#define GIF_STAT (&gScMmioRegs[1])
 #define D1_CHCR Port_DmaChcr(1)
-#define D1_QWC (&gScMmioDummy32)
-#define D1_TADR (&gScMmioDummy32)
+#define D1_QWC (&gScMmioRegs[2])
+#define D1_TADR (&gScMmioRegs[3])
 #define D2_CHCR Port_DmaChcr(2)
-#define D2_MADR (&gScMmioDummy32)
-#define D2_QWC (&gScMmioDummy32)
-#define D2_TADR (&gScMmioDummy32)
-#define D_CTRL (&gScMmioDummy32)
-#define D_STAT (&gScMmioDummy32)
-#define D_PCR (&gScMmioDummy32)
+#define D2_MADR (&gScMmioRegs[4])
+#define D2_QWC (&gScMmioRegs[5])
+#define D2_TADR (&gScMmioRegs[6])
+#define D_CTRL (&gScMmioRegs[7])
+#define D_STAT (&gScMmioRegs[8])
+#define D_PCR (&gScMmioRegs[9])
 #else
 #define VIF1_STAT ((volatile u32 *)0x10003C00)
 #define GIF_STAT ((volatile u32 *)0x10003020)

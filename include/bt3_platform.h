@@ -5,12 +5,19 @@
 #include <stdint.h>
 
 typedef int32_t (*ScFrameHookFn)(void);
+typedef void (*ScVfsMissingFn)(int32_t ptid, int32_t flid, const char *rel);
 
 void sc_bt3_set_heap_size(uint32_t bytes);
 void sc_bt3_heap_stats(uint32_t *used_bytes, uint32_t *total_bytes);
+uint32_t sc_bt3_heap_peak(void);
+int32_t sc_bt3_heap_failed_allocs(void);
+uint32_t sc_bt3_vblanks(void);
 void sc_bt3_shutdown(void);
 
 void sc_vfs_set_root(const char *dir);
+void sc_vfs_set_missing_hook(ScVfsMissingFn fn);
+int sc_vfs_last_missing(int32_t *ptid_out, int32_t *flid_out);
+void sc_vfs_clear_missing(void);
 
 void sc_bt3_set_seed(uint32_t seed);
 uint64_t sc_bt3_rng_digest(void);

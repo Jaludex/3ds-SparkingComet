@@ -61,10 +61,11 @@ jobs:
       image: devkitpro/devkitarm:latest
     steps:
       - uses: actions/checkout@v4
-      - name: Build .3dsx & verify ARMv6K BT3 skeleton/VU0
+      - name: Build .3dsx & verify ARMv6K BT3 skeleton/VU0/headless
         run: |
-          make -j$(nproc) 3ds check-bt3-arm
+          make -j$(nproc) 3ds check-bt3-arm bt3-headless-3ds
           test -s build/3ds/3ds-SparkingComet.3dsx
+          test -s build/3ds/bt3_headless.3dsx
       - name: Upload .3dsx artifact
         uses: actions/upload-artifact@v4
         with:

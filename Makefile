@@ -94,16 +94,18 @@ BT3_ARM_VEN_O   := $(patsubst %.c,$(BUILD_3DS)/bt3/%.o,$(VU0_VENDOR_SRCS))
 BT3_ARM_CORE_O  := $(patsubst %.c,$(BUILD_3DS)/bt3/%.o,$(BT3_CORE_SRCS))
 BT3_ARM_LIB     := $(BUILD_3DS)/bt3/libbt3core.a
 BT3_ARM_CHECK   := $(BUILD_3DS)/bt3_core_check.elf
+BT3_ARM_HEADLESS_ELF := $(BUILD_3DS)/bt3_headless.elf
+BT3_ARM_HEADLESS     := $(BUILD_3DS)/bt3_headless.3dsx
 
 BT3_HOST_DATA_O := $(patsubst third_party/bt3/data/%.s,$(BUILD_HOST)/bt3/data/%.o,$(BT3_DATA_ASM))
 BT3_HOST_CORE_O := $(patsubst %.c,$(BUILD_HOST)/bt3/%.o,$(BT3_CORE_SRCS))
 BT3_HOST_OWN_O  := $(patsubst %.c,$(BUILD_HOST)/bt3/%.o,$(BT3_ARM_OWN))
 BT3_HOST_VEN_O  := $(patsubst %.c,$(BUILD_HOST)/bt3/%.o,$(VU0_VENDOR_SRCS))
 BT3_HOST_LIB    := $(BUILD_HOST)/bt3/libbt3core.a
-BT3_HOST_SHIM_O := $(BUILD_HOST)/src/bt3_platform.o $(BUILD_HOST)/src/sc_formats.o $(BUILD_HOST)/tests/test_bt3_core.o
+BT3_HOST_SHIM_O := $(BUILD_HOST)/src/bt3_platform.o $(BUILD_HOST)/src/bt3_headless_sim.o $(BUILD_HOST)/src/sc_formats.o $(BUILD_HOST)/tests/test_bt3_core.o
 BT3_HOST_BIN    := $(BUILD_HOST)/test_bt3_core
 
-.PHONY: all 3ds cia test test-i386 check-bt3-arm clean
+.PHONY: all 3ds cia test test-i386 check-bt3-arm bt3-headless-3ds clean
 
 all: 3ds
 
@@ -191,15 +193,28 @@ $(BT3_ARM_LIB): $(BT3_DATA_3DS_O) $(BT3_ARM_OWN_O) $(BT3_ARM_VEN_O) $(BT3_ARM_CO
 	@rm -f $@
 	$(ARM_PREFIX)ar rcs $@ $^
 
+$(BUILD_3DS)/bt3_check/src/bt3_headless_sim.o: src/bt3_headless_sim.c
+	@mkdir -p $(dir $@)
+	$(ARM_CC) $(3DS_CFLAGS) -Ithird_party/bt3/data -c $< -o $@
+
 $(BUILD_3DS)/bt3_check/%.o: %.c
 	@mkdir -p $(dir $@)
 	$(ARM_CC) $(3DS_CFLAGS) -c $< -o $@
 
-$(BT3_ARM_CHECK): $(BUILD_3DS)/bt3_check/tests/test_bt3_core.o $(BUILD_3DS)/bt3_check/src/bt3_platform.o $(BUILD_3DS)/bt3_check/src/sc_formats.o $(BT3_ARM_LIB)
+$(BT3_ARM_CHECK): $(BUILD_3DS)/bt3_check/tests/test_bt3_core.o $(BUILD_3DS)/bt3_check/src/bt3_platform.o $(BUILD_3DS)/bt3_check/src/bt3_headless_sim.o $(BUILD_3DS)/bt3_check/src/sc_formats.o $(BT3_ARM_LIB)
 	$(ARM_CC) $(3DS_LDFLAGS) -Wl,-u,Battle_Main -Wl,-u,Demo_SetupBattle -Wl,-u,BattleReplay_Load $^ -lctru -lm -o $@
+
+$(BT3_ARM_HEADLESS_ELF): $(BUILD_3DS)/bt3_check/src/main_headless_3ds.o $(BUILD_3DS)/bt3_check/src/bt3_headless_sim.o $(BUILD_3DS)/bt3_check/src/bt3_platform.o $(BUILD_3DS)/bt3_check/src/sc_formats.o $(BT3_ARM_LIB)
+	$(ARM_CC) $(3DS_LDFLAGS) $^ -lctru -lm -o $@
+
+$(BT3_ARM_HEADLESS): $(BT3_ARM_HEADLESS_ELF) $(BUILD_3DS)/$(TARGET).smdh
+	$(3DSXTOOL) $< $@ --smdh=$(BUILD_3DS)/$(TARGET).smdh
 
 check-bt3-arm: $(BT3_ARM_CHECK)
 	@echo "check-bt3-arm: OK ($(words $(BT3_CORE_SRCS)) core C files + $(words $(BT3_DATA_3DS_O)) skeleton tables linked)"
+
+bt3-headless-3ds: $(BT3_ARM_HEADLESS)
+	@echo "bt3-headless-3ds: OK ($(BT3_ARM_HEADLESS))"
 
 # ---- Linux ILP32 (-m32 -malign-double) BT3 combat core test ----
 $(BUILD_HOST)/bt3/data/%.o: third_party/bt3/data/%.s
@@ -221,6 +236,10 @@ $(BT3_HOST_CORE_O): $(BUILD_HOST)/bt3/%.o: %.c
 $(BT3_HOST_LIB): $(BT3_HOST_DATA_O) $(BT3_HOST_OWN_O) $(BT3_HOST_VEN_O) $(BT3_HOST_CORE_O)
 	@rm -f $@
 	ar rcs $@ $^
+
+$(BUILD_HOST)/src/bt3_headless_sim.o: src/bt3_headless_sim.c
+	@mkdir -p $(dir $@)
+	$(HOST_CC) $(HOST_CFLAGS) -Ithird_party/bt3/data -c $< -o $@
 
 $(BT3_HOST_BIN): $(BT3_HOST_SHIM_O) $(BT3_HOST_LIB)
 	$(HOST_CC) $(HOST_CFLAGS) -Wl,--gc-sections $^ -lm -o $@

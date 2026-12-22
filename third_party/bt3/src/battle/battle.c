@@ -360,6 +360,9 @@ void Battle_Loop(void) {
                 } else {
                     Battle_Draw();
                 }
+            } else {
+                extern void EftVram_Reset(void);
+                EftVram_Reset();
             }
             if (hook & 2) {
                 break;
