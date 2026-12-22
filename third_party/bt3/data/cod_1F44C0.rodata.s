@@ -2136,8 +2136,8 @@ jtbl_002FB1A0:
     .space 1
     .zero 3
     .space 1
-.globl _ctype_
-_ctype_:
+.globl __sc_ps2_ctype_
+__sc_ps2_ctype_:
     .space 264
 .globl D_002FB368
 D_002FB368:
