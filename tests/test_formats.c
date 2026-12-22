@@ -5,6 +5,33 @@
 #include <stdlib.h>
 #include <string.h>
 
+static uint8_t *build_scpk_blob(const ScPackEntry *entries, uint32_t count, size_t *out_len) {
+    size_t payload_sz = sizeof(ScPackHeader) + (size_t)count * sizeof(ScPackEntry);
+    size_t total_sz = sizeof(ScHeader) + payload_sz;
+    uint8_t *buf = (uint8_t *)calloc(1u, total_sz);
+    assert(buf != NULL);
+
+    ScPackHeader pack = {
+        .entry_count = count,
+        .reserved = { 0u, 0u, 0u },
+    };
+    memcpy(buf + sizeof(ScHeader), &pack, sizeof(pack));
+    if (count > 0u) {
+        memcpy(buf + sizeof(ScHeader) + sizeof(pack), entries, (size_t)count * sizeof(ScPackEntry));
+    }
+
+    ScHeader hdr = {
+        .magic = SC_MAGIC_SCPK,
+        .version = SC_FORMAT_VERSION,
+        .flags = 0u,
+        .payload_size = (uint32_t)payload_sz,
+        .crc32 = sc_crc32(buf + sizeof(ScHeader), payload_sz),
+    };
+    memcpy(buf, &hdr, sizeof(hdr));
+    *out_len = total_sz;
+    return buf;
+}
+
 static void test_in_memory_roundtrip(void) {
     const uint8_t payload[12] = { 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12 };
     uint8_t buf[sizeof(ScHeader) + sizeof(payload)];
@@ -39,29 +66,90 @@ static void test_in_memory_roundtrip(void) {
     assert(sc_header_parse(buf, 8u, SC_MAGIC_SCMD, &out) == SC_ERR_TOO_SMALL);
 }
 
-static int verify_file(const char *path, uint32_t expected_magic) {
+static void test_scpk_validate_and_find(void) {
+    static const ScPackEntry sorted_entries[3] = {
+        { 0x0002u, 0u, 100u, SC_KIND_RAW, 0u },
+        { 0x0171u, 0u, 200u, SC_KIND_PAK, 25u },
+        { 0x0590u, 0u, 300u, SC_KIND_BPE, 0u },
+    };
+
+    size_t len = 0u;
+    uint8_t *blob = build_scpk_blob(sorted_entries, 3u, &len);
+    ScPackHeader pack;
+    ScPackEntry found;
+
+    assert(sc_pack_validate(blob, len, &pack) == SC_OK);
+    assert(pack.entry_count == 3u);
+
+    assert(sc_pack_find(blob, len, 0x0171u, &found) == SC_OK);
+    assert(found.size == 200u && found.kind == SC_KIND_PAK && found.flags == 25u);
+    assert(sc_pack_find(blob, len, 0x0590u, &found) == SC_OK);
+    assert(found.kind == SC_KIND_BPE);
+    assert(sc_pack_find(blob, len, 0x9999u, &found) == SC_ERR_NOT_FOUND);
+
+    // Corrupt a payload byte -> CRC rejection.
+    blob[sizeof(ScHeader) + sizeof(ScPackHeader)] ^= 0x01u;
+    assert(sc_pack_validate(blob, len, &pack) == SC_ERR_BAD_CRC);
+    free(blob);
+
+    // Unsorted entries -> SC_ERR_BAD_ORDER.
+    static const ScPackEntry unsorted_entries[2] = {
+        { 0x0590u, 0u, 300u, SC_KIND_PAK, 0u },
+        { 0x0171u, 0u, 200u, SC_KIND_PAK, 0u },
+    };
+    blob = build_scpk_blob(unsorted_entries, 2u, &len);
+    assert(sc_pack_validate(blob, len, &pack) == SC_ERR_BAD_ORDER);
+    free(blob);
+
+    // Mismatched entry_count in ScPackHeader -> SC_ERR_BAD_SIZE.
+    blob = build_scpk_blob(sorted_entries, 3u, &len);
+    ScPackHeader bad_pack = { .entry_count = 4u, .reserved = { 0u, 0u, 0u } };
+    memcpy(blob + sizeof(ScHeader), &bad_pack, sizeof(bad_pack));
+    ScHeader hdr;
+    memcpy(&hdr, blob, sizeof(hdr));
+    hdr.crc32 = sc_crc32(blob + sizeof(ScHeader), hdr.payload_size);
+    memcpy(blob, &hdr, sizeof(hdr));
+    assert(sc_pack_validate(blob, len, &pack) == SC_ERR_BAD_SIZE);
+    free(blob);
+}
+
+static uint8_t *read_whole_file(const char *path, size_t *out_len) {
     FILE *fp = fopen(path, "rb");
     if (fp == NULL) {
         fprintf(stderr, "Failed to open %s\n", path);
-        return 1;
+        return NULL;
     }
     if (fseek(fp, 0, SEEK_END) != 0) {
         fclose(fp);
-        return 1;
+        return NULL;
     }
     long sz = ftell(fp);
     if (sz <= 0 || fseek(fp, 0, SEEK_SET) != 0) {
         fclose(fp);
-        return 1;
+        return NULL;
     }
 
     uint8_t *buf = (uint8_t *)malloc((size_t)sz);
     if (buf == NULL) {
         fclose(fp);
-        return 1;
+        return NULL;
     }
     size_t nread = fread(buf, 1, (size_t)sz, fp);
     fclose(fp);
+    if (nread != (size_t)sz) {
+        free(buf);
+        return NULL;
+    }
+    *out_len = nread;
+    return buf;
+}
+
+static int verify_file(const char *path, uint32_t expected_magic) {
+    size_t nread = 0u;
+    uint8_t *buf = read_whole_file(path, &nread);
+    if (buf == NULL) {
+        return 1;
+    }
 
     ScHeader hdr;
     ScStatus st = sc_header_parse(buf, nread, expected_magic, &hdr);
@@ -73,7 +161,37 @@ static int verify_file(const char *path, uint32_t expected_magic) {
     return 0;
 }
 
+static int verify_scpk_lookup(const char *path, const char *id_str) {
+    size_t nread = 0u;
+    uint8_t *buf = read_whole_file(path, &nread);
+    if (buf == NULL) {
+        return 1;
+    }
+
+    char *endptr = NULL;
+    unsigned long target_id = strtoul(id_str, &endptr, 0);
+    if (endptr == id_str || *endptr != '\0') {
+        free(buf);
+        fprintf(stderr, "Invalid file_id argument: %s\n", id_str);
+        return 2;
+    }
+
+    ScPackEntry entry;
+    ScStatus st = sc_pack_find(buf, nread, (uint32_t)target_id, &entry);
+    free(buf);
+    if (st != SC_OK) {
+        fprintf(stderr, "sc_pack_find(0x%lx) failed with status %d\n", target_id, (int)st);
+        return 1;
+    }
+    printf("FOUND id=0x%lx size=%u kind=%u flags=%u\n",
+           target_id, entry.size, (unsigned)entry.kind, (unsigned)entry.flags);
+    return 0;
+}
+
 int main(int argc, char **argv) {
+    if (argc == 4 && strcmp(argv[1], "--scpk") == 0) {
+        return verify_scpk_lookup(argv[2], argv[3]);
+    }
     if (argc == 3) {
         if (strlen(argv[2]) != 4) {
             fprintf(stderr, "Expected 4-char magic argument\n");
@@ -84,6 +202,7 @@ int main(int argc, char **argv) {
     }
 
     test_in_memory_roundtrip();
+    test_scpk_validate_and_find();
     printf("test_formats: PASS\n");
     return 0;
 }

@@ -48,3 +48,73 @@ ScStatus sc_header_parse(const uint8_t *buf, size_t buf_len, uint32_t expected_m
     *out_hdr = hdr;
     return SC_OK;
 }
+
+// ---- SCPK index validation & lookup ----
+
+ScStatus sc_pack_validate(const uint8_t *buf, size_t buf_len, ScPackHeader *out_pack) {
+    ScHeader hdr;
+    ScStatus st = sc_header_parse(buf, buf_len, SC_MAGIC_SCPK, &hdr);
+    if (st != SC_OK) {
+        return st;
+    }
+    if ((size_t)hdr.payload_size < sizeof(ScPackHeader)) {
+        return SC_ERR_BAD_SIZE;
+    }
+
+    const uint8_t *payload = buf + sizeof(ScHeader);
+    ScPackHeader pack;
+    memcpy(&pack, payload, sizeof(pack));
+
+    size_t entries_bytes = (size_t)hdr.payload_size - sizeof(ScPackHeader);
+    if ((entries_bytes % sizeof(ScPackEntry)) != 0u ||
+        (size_t)pack.entry_count != entries_bytes / sizeof(ScPackEntry)) {
+        return SC_ERR_BAD_SIZE;
+    }
+
+    const uint8_t *entries = payload + sizeof(ScPackHeader);
+    uint32_t prev_id = 0u;
+    for (uint32_t i = 0u; i < pack.entry_count; ++i) {
+        ScPackEntry entry;
+        memcpy(&entry, entries + (size_t)i * sizeof(ScPackEntry), sizeof(entry));
+        if (i > 0u && entry.file_id <= prev_id) {
+            return SC_ERR_BAD_ORDER;
+        }
+        prev_id = entry.file_id;
+    }
+
+    if (out_pack != NULL) {
+        *out_pack = pack;
+    }
+    return SC_OK;
+}
+
+ScStatus sc_pack_find(const uint8_t *buf, size_t buf_len, uint32_t file_id, ScPackEntry *out_entry) {
+    if (out_entry == NULL) {
+        return SC_ERR_NULL;
+    }
+
+    ScPackHeader pack;
+    ScStatus st = sc_pack_validate(buf, buf_len, &pack);
+    if (st != SC_OK) {
+        return st;
+    }
+
+    const uint8_t *entries = buf + sizeof(ScHeader) + sizeof(ScPackHeader);
+    uint32_t lo = 0u;
+    uint32_t hi = pack.entry_count;
+    while (lo < hi) {
+        uint32_t mid = lo + (hi - lo) / 2u;
+        ScPackEntry entry;
+        memcpy(&entry, entries + (size_t)mid * sizeof(ScPackEntry), sizeof(entry));
+        if (entry.file_id < file_id) {
+            lo = mid + 1u;
+        } else if (entry.file_id > file_id) {
+            hi = mid;
+        } else {
+            *out_entry = entry;
+            return SC_OK;
+        }
+    }
+
+    return SC_ERR_NOT_FOUND;
+}
