@@ -7,26 +7,28 @@
 #include <3ds.h>
 #endif
 
-// ---- Curated BT3 catalogs ----
+// ---- Curated BT3 (SLUS-21678) catalogs ----
 
 static const ScMenuEntry k_fighters[] = {
-    {  0u, 4u, "Goku (Early)"    },
-    {  1u, 4u, "Vegeta (Scouter)" },
-    {  2u, 3u, "Gohan (Kid)"     },
-    {  3u, 2u, "Piccolo (Early)" },
-    {  4u, 2u, "Krillin"         },
-    {  5u, 2u, "Trunks (Sword)"  },
-    {  6u, 2u, "Frieza (1st)"    },
-    {  7u, 2u, "Cell (Perfect)"  },
+    {   0u, 4u, "Goku (Early)"     },
+    {   1u, 4u, "Goku (Mid)"       },
+    {  29u, 4u, "Vegeta (Scouter)" },
+    {  13u, 3u, "Kid Gohan"        },
+    {  22u, 2u, "Piccolo (Early)"  },
+    {  25u, 2u, "Krillin"          },
+    {  39u, 2u, "Trunks (Sword)"   },
+    {  91u, 2u, "Frieza (1st)"     },
+    { 107u, 2u, "Cell (Perfect)"   },
 };
 
 static const ScMenuEntry k_stages[] = {
-    {  0u, 1u, "Wasteland"        },
-    {  1u, 1u, "Rocky Area"       },
-    {  2u, 1u, "Planet Namek"     },
-    {  3u, 1u, "World Tournament" },
-    {  4u, 1u, "Cell Games Arena" },
-    {  5u, 1u, "Kaioshin Realm"   },
+    {  0u, 1u, "Wasteland"               },
+    {  1u, 1u, "Rocky Area"              },
+    {  2u, 1u, "Planet Namek"            },
+    {  4u, 1u, "World Tournament"        },
+    {  6u, 1u, "Cell Games Arena"        },
+    {  7u, 1u, "Supreme Kai's World"     },
+    {  8u, 1u, "Hyperbolic Time Chamber" },
 };
 
 static const uint16_t k_time_options[] = { 60u, 120u, 180u, 300u, 0u };
@@ -34,9 +36,9 @@ static const uint16_t k_time_options[] = { 60u, 120u, 180u, 300u, 0u };
 #define FIGHTER_COUNT  (sizeof(k_fighters) / sizeof(k_fighters[0]))
 #define STAGE_COUNT    (sizeof(k_stages) / sizeof(k_stages[0]))
 
-// Bottom screen touch layout constants (320x240)
-#define LIST_TOP_Y     40u
-#define LIST_ROW_H     20u
+// Bottom screen touch layout constants (320x240, matching 8px console rows 5 + i * 2)
+#define LIST_TOP_Y     32u
+#define LIST_ROW_H     16u
 #define BTN_BAR_Y      204u
 #define BTN_BACK_X1    120u
 #define BTN_OK_X0      200u

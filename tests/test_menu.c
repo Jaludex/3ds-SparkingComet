@@ -29,15 +29,15 @@ static void test_full_dpad_flow_and_rematch(void) {
     assert(press_key(&m, SC_MENU_KEY_A) == SC_MENU_ACT_NONE);
     assert(m.screen == SC_MENU_SCREEN_CHARA_P1);
 
-    // Pick fighter index 2 (Gohan) and cycle costume with R
+    // Pick fighter index 2 (Vegeta Scouter, chara_id 29) and cycle costume with R
     assert(press_key(&m, SC_MENU_KEY_DDOWN) == SC_MENU_ACT_NONE);
     assert(press_key(&m, SC_MENU_KEY_DDOWN) == SC_MENU_ACT_NONE);
     assert(press_key(&m, SC_MENU_KEY_R) == SC_MENU_ACT_NONE);
     assert(press_key(&m, SC_MENU_KEY_A) == SC_MENU_ACT_NONE);
     assert(m.screen == SC_MENU_SCREEN_CHARA_P2);
 
-    // Pick fighter index 6 (Frieza)
-    m.cursor = 6;
+    // Pick fighter index 7 (Frieza 1st, chara_id 91)
+    m.cursor = 7;
     assert(press_key(&m, SC_MENU_KEY_A) == SC_MENU_ACT_NONE);
     assert(m.screen == SC_MENU_SCREEN_STAGE);
 
@@ -66,8 +66,8 @@ static void test_full_dpad_flow_and_rematch(void) {
     ScMatchConfig cfg;
     sc_menu_get_config(&m, &cfg);
     assert(cfg.mode == SC_MENU_MODE_1P_CPU);
-    assert(cfg.chara[0] == 2u && cfg.costume[0] == 1u);
-    assert(cfg.chara[1] == 6u && cfg.costume[1] == 0u);
+    assert(cfg.chara[0] == 29u && cfg.costume[0] == 1u);
+    assert(cfg.chara[1] == 91u && cfg.costume[1] == 0u);
     assert(cfg.stage_id == 2u);
     assert(cfg.cpu_level == 5u);
     assert(cfg.time_limit == 300u);
@@ -92,13 +92,13 @@ static void test_touch_navigation_and_quit(void) {
     sc_menu_init(&m);
 
     // Tap row 3 ("Exit") once to select, second tap to confirm -> QUIT.
-    assert(tap_at(&m, 120u, 40u + 3u * 20u + 5u) == SC_MENU_ACT_NONE);
+    assert(tap_at(&m, 120u, 32u + 3u * 16u + 4u) == SC_MENU_ACT_NONE);
     assert(m.cursor == 3);
-    assert(tap_at(&m, 120u, 40u + 3u * 20u + 5u) == SC_MENU_ACT_QUIT);
+    assert(tap_at(&m, 120u, 32u + 3u * 16u + 4u) == SC_MENU_ACT_QUIT);
 
     // Tap row 2 ("Training") + bottom-right OK button -> infinite time.
     sc_menu_init(&m);
-    assert(tap_at(&m, 120u, 40u + 2u * 20u + 5u) == SC_MENU_ACT_NONE);
+    assert(tap_at(&m, 120u, 32u + 2u * 16u + 4u) == SC_MENU_ACT_NONE);
     assert(tap_at(&m, 260u, 220u) == SC_MENU_ACT_NONE);
     assert(m.screen == SC_MENU_SCREEN_CHARA_P1);
     assert(m.config.mode == SC_MENU_MODE_TRAINING);
@@ -115,8 +115,10 @@ static void test_catalog_lookups(void) {
     const ScMenuEntry *s = sc_menu_stages(&ns);
     assert(f != NULL && nf >= 2u);
     assert(s != NULL && ns >= 2u);
-    assert(strcmp(sc_menu_fighter_name(0u), "Unknown") != 0);
-    assert(strcmp(sc_menu_stage_name(0u), "Unknown") != 0);
+    assert(strcmp(sc_menu_fighter_name(0u), "Goku (Early)") == 0);
+    assert(strcmp(sc_menu_fighter_name(1u), "Goku (Mid)") == 0);
+    assert(strcmp(sc_menu_stage_name(0u), "Wasteland") == 0);
+    assert(strcmp(sc_menu_stage_name(8u), "Hyperbolic Time Chamber") == 0);
     assert(strcmp(sc_menu_fighter_name(999u), "Unknown") == 0);
 }
 
