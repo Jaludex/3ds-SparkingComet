@@ -1,0 +1,29 @@
+; PICA200 2D orthographic HUD vertex shader (solid colored quads, 0 textures).
+; Rule: write every declared output component on every path to avoid hardware GPU hangs.
+
+.fvec ortho[4]
+
+.constf c_hud(0.0, 1.0, 0.0039215686, 0.0) ; 0, 1, 1/255, 0
+.alias zero  c_hud.xxxx
+.alias one   c_hud.yyyy
+.alias invU8 c_hud.zzzz
+
+.out outpos position
+.out outclr color
+
+.alias inpos v0
+.alias inclr v1
+
+.proc main
+	mov r0.xy, inpos
+	mov r0.z,  zero
+	mov r0.w,  one
+
+	dp4 outpos.x, ortho[0], r0
+	dp4 outpos.y, ortho[1], r0
+	dp4 outpos.z, ortho[2], r0
+	dp4 outpos.w, ortho[3], r0
+
+	mul outclr, invU8, inclr
+	end
+.end

@@ -105,7 +105,7 @@ BT3_HOST_LIB    := $(BUILD_HOST)/bt3/libbt3core.a
 BT3_HOST_SHIM_O := $(BUILD_HOST)/src/bt3_platform.o $(BUILD_HOST)/src/bt3_headless_sim.o $(BUILD_HOST)/src/sc_formats.o $(BUILD_HOST)/tests/test_bt3_core.o
 BT3_HOST_BIN    := $(BUILD_HOST)/test_bt3_core
 
-.PHONY: all 3ds cia test test-i386 check-bt3-arm bt3-headless-3ds check-input-arm clean
+.PHONY: all 3ds cia test test-i386 check-bt3-arm bt3-headless-3ds check-input-arm check-hud-arm clean
 
 all: 3ds
 
@@ -253,10 +253,24 @@ $(INPUT_BIN): $(INPUT_OBJS)
 check-input-arm: $(BUILD_3DS)/src/sc_input.o
 	@echo "check-input-arm: OK (sc_input.c compiled for ARMv6K with 0 warnings)"
 
-test: $(HOST_BIN) $(VU0_BIN) $(INPUT_BIN)
+HUD_BIN         := $(BUILD_HOST)/test_hud
+HUD_OBJS        := $(BUILD_HOST)/tests/test_hud.o $(BUILD_HOST)/src/sc_hud.o
+
+$(HUD_BIN): $(HUD_OBJS)
+	$(HOST_CC) $(HOST_CFLAGS) $^ -lm -o $@
+
+$(BUILD_3DS)/src/sc_hud.o: src/sc_hud.c $(BUILD_3DS)/hud_2d_shbin.h
+	@mkdir -p $(dir $@)
+	$(ARM_CC) $(3DS_CFLAGS) -c $< -o $@
+
+check-hud-arm: $(BUILD_3DS)/src/sc_hud.o $(BUILD_3DS)/hud_2d_shbin.o
+	@echo "check-hud-arm: OK (sc_hud.c + hud_2d.v.pica compiled for ARMv6K with 0 warnings)"
+
+test: $(HOST_BIN) $(VU0_BIN) $(INPUT_BIN) $(HUD_BIN)
 	./$(HOST_BIN)
 	./$(VU0_BIN)
 	./$(INPUT_BIN)
+	./$(HUD_BIN)
 	SC_VALIDATOR_BIN=$(HOST_BIN) python3 -m unittest discover -s tests -v
 
 test-i386:
