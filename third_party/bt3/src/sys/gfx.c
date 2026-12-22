@@ -188,6 +188,17 @@ void Gfx_BeginFrame(void) {
  * previous display list and for `vsyncs` vertical blanks, then swaps the buffers and reprograms the display.
  */
 void Gfx_EndFrame(s32 vsyncs) {
+#ifdef PORT
+    extern int Sc_IsDrawSkipped(void);
+    if (Sc_IsDrawSkipped()) {
+        FontIcon_Tick(vsyncs);
+        PadWatch_Update();
+        Vsync_Wait(vsyncs);
+        gGfx.frame++;
+        gGfx.field = gGfx.field == 0;
+        return;
+    }
+#endif
     Fade_DrawScreen();
 #ifdef PORT
     /* A spectator's line over the match it watches and its own pause menu (menu/port_tbo.c), over every screen. */

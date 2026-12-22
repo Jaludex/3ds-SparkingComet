@@ -24,7 +24,7 @@ BANNERTOOL  ?= $(shell command -v bannertool 2>/dev/null)
 MAKEROM     ?= $(shell command -v makerom 2>/dev/null)
 
 # ---- 3DS sources & flags (C11, ARMv6K hard-float, strict 0-warning policy) ----
-3DS_C_SRCS  := src/main_3ds.c src/sc_formats.c src/pica_assets.c src/bt3_platform.c
+3DS_C_SRCS  := src/main_3ds.c src/sc_formats.c src/pica_assets.c src/bt3_platform.c src/sc_vfx.c
 3DS_SHADERS := src/fighter_skin2.v.pica src/stage.v.pica
 
 3DS_OBJS    := $(patsubst %.c,$(BUILD_3DS)/%.o,$(3DS_C_SRCS))

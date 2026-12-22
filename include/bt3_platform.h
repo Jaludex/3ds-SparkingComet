@@ -34,5 +34,6 @@ void *Port_GameMalloc(uint32_t size);
 int Port_GameBigFree(unsigned int addr);
 volatile uint32_t *Port_DmaChcr(int channel);
 int32_t Sc_BattleFrameHook(void);
+int Sc_IsDrawSkipped(void);
 
 #endif /* SC_BT3_PLATFORM_H */
