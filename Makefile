@@ -105,7 +105,7 @@ BT3_HOST_LIB    := $(BUILD_HOST)/bt3/libbt3core.a
 BT3_HOST_SHIM_O := $(BUILD_HOST)/src/bt3_platform.o $(BUILD_HOST)/src/bt3_headless_sim.o $(BUILD_HOST)/src/sc_formats.o $(BUILD_HOST)/tests/test_bt3_core.o
 BT3_HOST_BIN    := $(BUILD_HOST)/test_bt3_core
 
-.PHONY: all 3ds cia test test-i386 check-bt3-arm bt3-headless-3ds check-input-arm check-hud-arm check-uds-arm clean
+.PHONY: all 3ds cia test test-i386 check-bt3-arm bt3-headless-3ds check-input-arm check-hud-arm check-uds-arm check-menu-arm clean
 
 all: 3ds
 
@@ -275,12 +275,22 @@ $(UDS_BIN): $(UDS_OBJS)
 check-uds-arm: $(BUILD_3DS)/src/sc_uds.o
 	@echo "check-uds-arm: OK (sc_uds.c nwm:UDS backend compiled for ARMv6K with 0 warnings)"
 
-test: $(HOST_BIN) $(VU0_BIN) $(INPUT_BIN) $(HUD_BIN) $(UDS_BIN)
+MENU_BIN        := $(BUILD_HOST)/test_menu
+MENU_OBJS       := $(BUILD_HOST)/tests/test_menu.o $(BUILD_HOST)/src/sc_menu.o
+
+$(MENU_BIN): $(MENU_OBJS)
+	$(HOST_CC) $(HOST_CFLAGS) $^ -o $@
+
+check-menu-arm: $(BUILD_3DS)/src/sc_menu.o
+	@echo "check-menu-arm: OK (sc_menu.c compiled for ARMv6K with 0 warnings)"
+
+test: $(HOST_BIN) $(VU0_BIN) $(INPUT_BIN) $(HUD_BIN) $(UDS_BIN) $(MENU_BIN)
 	./$(HOST_BIN)
 	./$(VU0_BIN)
 	./$(INPUT_BIN)
 	./$(HUD_BIN)
 	./$(UDS_BIN)
+	./$(MENU_BIN)
 	SC_VALIDATOR_BIN=$(HOST_BIN) python3 -m unittest discover -s tests -v
 
 test-i386:
