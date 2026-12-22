@@ -24,7 +24,7 @@ BANNERTOOL  ?= $(shell command -v bannertool 2>/dev/null)
 MAKEROM     ?= $(shell command -v makerom 2>/dev/null)
 
 # ---- 3DS sources & flags (C11, ARMv6K hard-float, strict 0-warning policy) ----
-3DS_C_SRCS  := src/main_3ds.c src/sc_formats.c src/pica_assets.c
+3DS_C_SRCS  := src/main_3ds.c src/sc_formats.c src/pica_assets.c src/bt3_platform.c
 3DS_SHADERS := src/fighter_skin2.v.pica src/stage.v.pica
 
 3DS_OBJS    := $(patsubst %.c,$(BUILD_3DS)/%.o,$(3DS_C_SRCS))
@@ -34,7 +34,7 @@ SHBIN_OBJS  := $(patsubst src/%.v.pica,$(BUILD_3DS)/%_shbin.o,$(3DS_SHADERS))
 
 3DS_ARCH    := -march=armv6k -mtune=mpcore -mfloat-abi=hard -mtp=soft
 3DS_CFLAGS  := -std=c11 -O2 -g $(3DS_ARCH) -D__3DS__ -DSPARKING_3DS \
-               -Iinclude -I$(BUILD_3DS) -I$(DEVKITPRO)/libctru/include \
+               -Iinclude -Ithird_party/bt3/data -I$(BUILD_3DS) -I$(DEVKITPRO)/libctru/include \
                -Wall -Wextra -Werror -ffunction-sections -fdata-sections -MMD -MP
 3DS_LDFLAGS := -specs=3dsx.specs -g $(3DS_ARCH) -Wl,--gc-sections -Wl,-z,noexecstack -L$(DEVKITPRO)/libctru/lib
 3DS_LIBS    := -lcitro3d -lctru -lm
@@ -125,7 +125,7 @@ $(BUILD_3DS)/%.o: %.c $(SHBIN_H)
 	@mkdir -p $(dir $@)
 	$(ARM_CC) $(3DS_CFLAGS) -c $< -o $@
 
-$(BUILD_3DS)/$(TARGET).elf: $(3DS_OBJS) $(SHBIN_OBJS)
+$(BUILD_3DS)/$(TARGET).elf: $(3DS_OBJS) $(SHBIN_OBJS) $(BT3_ARM_LIB)
 	$(ARM_CC) $(3DS_LDFLAGS) $^ $(3DS_LIBS) -o $@
 
 $(BUILD_3DS)/$(TARGET).smdh: meta/icon.png
