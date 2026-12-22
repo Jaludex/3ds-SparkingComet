@@ -16,6 +16,8 @@ C_VALIDATOR = ROOT / "build" / "host" / "test_formats"
 
 sys.path.insert(0, str(ROOT / "tools"))
 import cooker  # noqa: E402
+import gs_tex  # noqa: E402
+import vif_mesh  # noqa: E402
 
 
 def _make_bpe_block(pairs: list[tuple[int, int, int]], block_bytes: bytes) -> bytes:
@@ -232,6 +234,152 @@ class ArchiveAndCompressionTests(unittest.TestCase):
         # 4. Truncated stream must raise ValueError.
         with self.assertRaises(ValueError):
             cooker.bpe_decode(_wrap_bpe(5, lit_payload)[:-2])
+
+
+def _make_gif_upload_packet(w: int, h: int, raw_bytes: bytes) -> bytes:
+    pad = ((len(raw_bytes) + 15) & ~15) - len(raw_bytes)
+    payload = raw_bytes + b"\x00" * pad
+    qwc = len(payload) // 16
+    hdr = bytearray(0x60)
+    struct.pack_into("<QQ", hdr, 0x00, 0, 0x5000000000000000 | (5 + qwc))
+    struct.pack_into("<QQ", hdr, 0x10, 0x1000000000008003, 0x0E)
+    struct.pack_into("<QQ", hdr, 0x20, 0, 0x51)  # TRXPOS (0,0)
+    struct.pack_into("<QQ", hdr, 0x30, w | (h << 32), 0x52)  # TRXREG
+    struct.pack_into("<QQ", hdr, 0x40, 0, 0x53)  # TRXDIR
+    struct.pack_into("<QQ", hdr, 0x50, 0x0800000000008000 | qwc, 0)  # IMAGE
+    return bytes(hdr) + payload
+
+
+class GsTexAndVifMeshTests(unittest.TestCase):
+    def test_gs_vram_swizzle_and_csm1_clut(self) -> None:
+        vram = gs_tex.GsVram()
+        # PSMCT32 round-trip.
+        vram.write_pixel(0, 1, gs_tex.PSM_CT32, 3, 5, 0x80336699)
+        self.assertEqual(vram.read_pixel(0, 1, gs_tex.PSM_CT32, 3, 5), 0x80336699)
+
+        # PSMT8 + CSM1 CLUT (verify index 8 reads palette slot 16 per hardware bit 3/4 swap).
+        vram.write_pixel(0x100, 2, gs_tex.PSM_T8, 0, 0, 8)
+        swiz = (8 & 0xE7) | ((8 & 8) << 1) | ((8 & 0x10) >> 1)  # 16 -> (0, 1)
+        vram.write_pixel(0x400, 1, gs_tex.PSM_CT32, swiz & 15, swiz >> 4, 0x80112233)
+        rgba = vram.read_rgba_texture(0x100, 2, gs_tex.PSM_T8, 1, 1, cbp=0x400, cpsm=gs_tex.PSM_CT32)
+        self.assertEqual(tuple(rgba), (0x33, 0x22, 0x11, 255))
+
+        # PSMT4 + 16-entry palette.
+        vram.write_pixel(0x200, 1, gs_tex.PSM_T4, 1, 0, 10)
+        vram.write_pixel(0x500, 1, gs_tex.PSM_CT32, 10 & 7, 10 >> 3, 0x40AA5500)
+        rgba4 = vram.read_rgba_texture(0x200, 1, gs_tex.PSM_T4, 2, 1, cbp=0x500, cpsm=gs_tex.PSM_CT32)
+        self.assertEqual(tuple(rgba4[4:8]), (0x00, 0x55, 0xAA, 128))
+
+        # PNG encoding header check (stdlib only).
+        png = gs_tex.encode_png_rgba(bytes([255, 0, 0, 255]) * 4, 2, 2)
+        self.assertTrue(png.startswith(b"\x89PNG\r\n\x1a\n"))
+        ihdr_w, ihdr_h, bit_depth, color_type = struct.unpack_from(">IIBB", png, 16)
+        self.assertEqual((ihdr_w, ihdr_h, bit_depth, color_type), (2, 2, 8, 6))
+
+    def test_decode_tex_file_ct32_entry(self) -> None:
+        raw_px = struct.pack("<4I", 0x800000FF, 0x8000FF00, 0x80FF0000, 0x80FFFFFF) + b"\x00" * 48
+        # 4x4 CT32 = 64 bytes -> 4 qwords.
+        pkt = _make_gif_upload_packet(4, 4, raw_px)
+        ent_ofs_words = 8  # 0x20
+        pix_ofs_words = (0x20 + 0x40) // 4
+        buf = bytearray(0x60 + len(pkt))
+        struct.pack_into("<II", buf, 0, 1, ent_ofs_words)
+        tex0 = (2 << 26) | (2 << 30) | (1 << 14) | (gs_tex.PSM_CT32 << 20)
+        struct.pack_into("<IIiiiiIIii", buf, 0x20, pix_ofs_words, 0, len(pkt), 0, 1, 0, 1, 0, 0, 0)
+        struct.pack_into("<Q", buf, 0x20 + 0x30, tex0)
+        buf[0x60:] = pkt
+        decoded = gs_tex.decode_tex_file(bytes(buf), 0)
+        self.assertEqual(len(decoded), 1)
+        self.assertEqual((decoded[0].width, decoded[0].height), (4, 4))
+        self.assertEqual(tuple(decoded[0].rgba[0:4]), (255, 0, 0, 255))
+
+    def test_vif_dma_chain_and_fighter_pmdl_export(self) -> None:
+        # Build a synthetic prog0 batch inside a CNT + RET DMA chain.
+        header_qws = struct.pack(
+            "<20I",
+            1, 0x10000000, 0x0E, 0,           # qw0: GIF A+D
+            0x21410000, 0x20000006, 6, 0,     # qw1: TEX0_1
+            0x21310000, 0x2000008E, 7, 0,     # qw2: TEX0_2
+            4, 0x302E4000, 0x412, 0,          # qw3: strip n=4
+            0x8004, 0x312E4000, 0x412, 0,     # qw4: layer 1 tag
+        )
+        verts_data = bytearray()
+        for x, y, z, u, v in [
+            (0.0, 0.0, 0.0, 0.0, 0.0),
+            (1.0, 0.0, 0.0, 1.0, 0.0),
+            (0.0, 1.0, 0.0, 0.0, 1.0),
+            (1.0, 1.0, 0.0, 1.0, 1.0),
+        ]:
+            verts_data.extend(struct.pack("<4f", x, y, z, 1.0))
+            verts_data.extend(struct.pack("<4f", 0.0, 0.0, 1.0, 0.0))
+            verts_data.extend(struct.pack("<4f", u, v, 1.0, 0.0))
+
+        # Tag 1 (CNT): UNPACK 5 qws at TOPS+0 (1 inline word + 19 words + 1 pad? Use exact qword stream).
+        # Put VIF code in tag1.vif0, first header word in tag1.vif1, remaining 19 words + 1 NOP = 5 qwords.
+        tag1_words = list(struct.unpack("<20I", header_qws))
+        tag1 = struct.pack("<4I", (1 << 28) | 5, 0, 0x6C058000, tag1_words[0]) + struct.pack("<20I", *tag1_words[1:], 0)
+
+        # Tag 2 (RET): UNPACK 12 qws at TOPS+5 + MSCNT.
+        vwords = list(struct.unpack("<48I", verts_data))
+        tag2 = struct.pack("<4I", (6 << 28) | 12, 0, 0x6C0C8005, vwords[0]) + struct.pack("<48I", *vwords[1:], 0x17000000)
+
+        pmdl = bytearray(0x90 + 0x60 + len(tag1) + len(tag2))
+        pmdl[0:4] = b"pmdl"
+        struct.pack_into("<BB", pmdl, 0x4E, 0, 1)
+        struct.pack_into("<ii", pmdl, 0x6C, 0x90, 0)
+        struct.pack_into("<i6H", pmdl, 0x90, 0, 0, 1, 1, 3, 0, 0)
+        pmdl[0x90 + 0x60 :] = tag1 + tag2
+
+        model = vif_mesh.parse_fighter_pmdl(bytes(pmdl))
+        self.assertEqual(len(model.bones), 1)
+        self.assertEqual(model.bones[0].node_id, 3)
+        self.assertEqual(len(model.chunks), 1)
+        self.assertEqual(len(model.chunks[0].indices), 6)  # 4-vert strip -> 2 tris
+        self.assertEqual(model.nan_count, 0)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            obj_p, mtl_p = vif_mesh.export_model_to_obj(model, pathlib.Path(tmp), "unit_fighter")
+            self.assertTrue(obj_p.is_file() and mtl_p.is_file())
+            txt = obj_p.read_text(encoding="utf-8")
+            self.assertIn("f 1/1/1 2/2/2 3/3/3", txt)
+
+    def test_stage_prog4_parser_skips_degenerate_triangles(self) -> None:
+        # Build minimal StgRelocHdr with 1 group, 1 A1, 1 A2 -> RET DMA chain (hdr MSCNT + 1 strip of 4 verts w/ 1 degenerate).
+        hdr_ofs_words = 0x60 // 4
+        a1_ofs_words = 0x70 // 4
+        a2_ofs_words = 0x80 // 4
+        ch_ofs = 0x90
+
+        strip_qws = struct.pack(
+            "<12I",
+            1, 0x10000000, 0x0E, 0,       # qw0
+            0, 0, 6, 0,                   # qw1
+            4, 0x302E4000, 0x412, 0,      # qw2: n=4
+        )
+        # Vertex 1 repeats Vertex 0 -> first triangle is degenerate and must be skipped!
+        vdata = bytearray()
+        for x, y, z in [(0.0, 0.0, 0.0), (0.0, 0.0, 0.0), (5.0, 0.0, 0.0), (5.0, 5.0, 0.0)]:
+            vdata.extend(struct.pack("<4f", x, y, z, 1.0))
+            vdata.extend(struct.pack("<4f", 128.0, 128.0, 128.0, 128.0))
+            vdata.extend(struct.pack("<4f", 0.0, 0.0, 1.0, 0.0))
+
+        # First batch: 1 qw object header + MSCNT.
+        b0 = struct.pack("<4I", (1 << 28) | 1, 0, 0x6C018000, 0x8005) + struct.pack("<4I", 0, 0, 0, 0x17000000)
+        # Second batch: 3 qw hdr + 12 qw verts = 15 qws + MSCNT.
+        bw = list(struct.unpack("<60I", strip_qws + bytes(vdata)))
+        b1 = struct.pack("<4I", (6 << 28) | 15, 0, 0x6C0F8000, bw[0]) + struct.pack("<60I", *bw[1:], 0x17000000)
+
+        stg = bytearray(ch_ofs + len(b0) + len(b1))
+        struct.pack_into("<II", stg, 0x18, 1, hdr_ofs_words)
+        struct.pack_into("<HHI", stg, 0x60, 0, 1, a1_ofs_words)
+        struct.pack_into("<HHIII", stg, 0x70, 0, 1, a2_ofs_words, 0, 0)
+        struct.pack_into("<4I", stg, 0x80, 0, 0, ch_ofs // 4, 0)
+        stg[ch_ofs:] = b0 + b1
+
+        model = vif_mesh.parse_stage_model(bytes(stg))
+        self.assertEqual(len(model.chunks), 1)
+        self.assertEqual(len(model.chunks[0].indices), 3)  # 2 strip tris - 1 degenerate = 1 tri
+        self.assertEqual(model.nan_count, 0)
 
 
 if __name__ == "__main__":

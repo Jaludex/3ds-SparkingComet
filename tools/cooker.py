@@ -551,6 +551,49 @@ def _cmd_extract(args: argparse.Namespace) -> int:
     return 0
 
 
+def _cmd_cook_obj(args: argparse.Namespace) -> int:
+    # Lazy import keeps basic ISO/SCPK tooling minimal when mesh export is unused.
+    from vif_mesh import export_model_to_obj, parse_fighter_pmdl, parse_stage_model
+
+    if (args.fighter is None) == (args.stage is None):
+        raise ValueError("Specify exactly one of --fighter or --stage")
+
+    with DiscReader(args.iso, extracted_dir=args.extracted_dir, force=args.force) as reader:
+        if args.fighter is not None:
+            file_id = 0x0590 + args.fighter * 10 + args.costume
+            pak, from_cache = reader.read_file_id(file_id)
+            spans = parse_pak(pak)
+            if len(spans) <= 11 or spans[2][1] == 0:
+                raise ValueError(f"Fighter file_id 0x{file_id:04x} missing pmdl subfile [2]")
+            pmdl = pak[spans[2][0] : spans[2][0] + spans[2][1]]
+            tex_bytes = pak[spans[11][0] : spans[11][0] + spans[11][1]] if spans[11][1] > 0 else None
+            model = parse_fighter_pmdl(pmdl, tex_bytes)
+            stem = f"fighter_{args.fighter:03d}_c{args.costume}"
+        else:
+            file_id = 0x0171 + args.stage
+            pak, from_cache = reader.read_file_id(file_id)
+            spans = parse_pak(pak)
+            if not spans or spans[0][1] == 0:
+                raise ValueError(f"Stage file_id 0x{file_id:04x} missing model subfile [0]")
+            stg_bytes = pak[spans[0][0] : spans[0][0] + spans[0][1]]
+            model = parse_stage_model(stg_bytes)
+            stem = f"stage_{args.stage:02d}"
+
+    obj_path, mtl_path = export_model_to_obj(model, args.out, stem)
+    total_verts = sum(len(ch.vertices) for ch in model.chunks)
+    total_tris = sum(len(ch.indices) // 3 for ch in model.chunks)
+    src_label = "cache hit" if from_cache else "extracted"
+    print(f"Cooked {stem} (file_id=0x{file_id:04x}, {src_label}):")
+    print(f"  chunks={len(model.chunks)} bones={len(model.bones)} textures={len(model.textures)}")
+    print(f"  vertices={total_verts} triangles={total_tris} skipped_batches={model.skipped_batches} nan_verts={model.nan_count}")
+    print(
+        f"  bbox_min=({model.bbox_min[0]:.2f}, {model.bbox_min[1]:.2f}, {model.bbox_min[2]:.2f}) "
+        f"bbox_max=({model.bbox_max[0]:.2f}, {model.bbox_max[1]:.2f}, {model.bbox_max[2]:.2f})"
+    )
+    print(f"  obj={obj_path} mtl={mtl_path}")
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="3ds-SparkingComet offline asset cooker & ISO verifier")
     sub = parser.add_subparsers(dest="cmd", required=True)
@@ -579,6 +622,15 @@ def main(argv: list[str] | None = None) -> int:
     p_ext.add_argument("--decode-bpe", action="store_true", help="Decode BPE-compressed files/subfiles")
     p_ext.add_argument("--index-out", type=pathlib.Path, default=None, help="Optional output path for SCPK index")
     p_ext.add_argument("--force", action="store_true", help="Ignore existing cache files and re-read from ISO")
+
+    p_obj = sub.add_parser("cook-obj", help="Decode a fighter or stage from ISO to .obj/.mtl/.png for PC inspection")
+    p_obj.add_argument("iso", type=pathlib.Path, help="Path to SLUS-21678 .iso image")
+    p_obj.add_argument("--fighter", type=int, default=None, help="Character index (0-based, file_id 0x590 + idx*10)")
+    p_obj.add_argument("--costume", type=int, default=0, help="Costume variant offset (default: 0)")
+    p_obj.add_argument("--stage", type=int, default=None, help="Stage index (0-based, file_id 0x171 + idx)")
+    p_obj.add_argument("--out", type=pathlib.Path, required=True, help="Output directory for .obj/.mtl/.png")
+    p_obj.add_argument("--extracted-dir", type=pathlib.Path, default=None, help="Optional AFS extraction cache dir")
+    p_obj.add_argument("--force", action="store_true", help="Ignore existing cache files and re-read from ISO")
 
     args = parser.parse_args(argv)
 
@@ -613,6 +665,9 @@ def main(argv: list[str] | None = None) -> int:
 
         if args.cmd == "extract":
             return _cmd_extract(args)
+
+        if args.cmd == "cook-obj":
+            return _cmd_cook_obj(args)
     except (ValueError, IndexError) as exc:
         print(f"Error: {exc}", file=sys.stderr)
         return 1
