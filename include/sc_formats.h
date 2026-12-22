@@ -158,6 +158,18 @@ typedef struct ScStageVertex {
     uint8_t r, g, b, a;
 } ScStageVertex;
 
+typedef struct ScDbHeader {
+    uint32_t run_count;
+    uint32_t data_bytes;
+    uint64_t manifest_hash;
+} ScDbHeader;
+
+typedef struct ScDataRun {
+    uint8_t *dst;
+    uint32_t src_off;
+    uint32_t len;
+} ScDataRun;
+
 _Static_assert(sizeof(ScHeader) == 16u, "ScHeader must be exactly 16 bytes");
 _Static_assert(offsetof(ScHeader, magic) == 0u, "ScHeader.magic offset mismatch");
 _Static_assert(offsetof(ScHeader, version) == 4u, "ScHeader.version offset mismatch");
@@ -199,6 +211,9 @@ _Static_assert(sizeof(ScStageVertex) == 24u, "ScStageVertex must be exactly 24 b
 _Static_assert(offsetof(ScStageVertex, u) == 12u, "ScStageVertex.u offset mismatch");
 _Static_assert(offsetof(ScStageVertex, r) == 20u, "ScStageVertex.r offset mismatch");
 
+_Static_assert(sizeof(ScDbHeader) == 16u, "ScDbHeader must be exactly 16 bytes");
+_Static_assert(offsetof(ScDbHeader, manifest_hash) == 8u, "ScDbHeader.manifest_hash offset mismatch");
+
 uint32_t sc_crc32(const uint8_t *data, size_t len);
 ScStatus sc_header_parse(const uint8_t *buf, size_t buf_len, uint32_t expected_magic, ScHeader *out_hdr);
 ScStatus sc_pack_validate(const uint8_t *buf, size_t buf_len, ScPackHeader *out_pack);
@@ -206,5 +221,9 @@ ScStatus sc_pack_find(const uint8_t *buf, size_t buf_len, uint32_t file_id, ScPa
 ScStatus sc_tex_validate(const uint8_t *buf, size_t buf_len, ScTexHeader *out_tex);
 ScStatus sc_fighter_validate(const uint8_t *buf, size_t buf_len, ScFighterHeader *out_f);
 ScStatus sc_stage_validate(const uint8_t *buf, size_t buf_len, ScStageHeader *out_s);
+ScStatus sc_scdb_validate(const uint8_t *buf, size_t buf_len, ScDbHeader *out_db);
+ScStatus sc_scdb_apply_runs(const uint8_t *buf, size_t buf_len,
+                            const ScDataRun *runs, uint32_t run_count,
+                            uint64_t expected_manifest_hash);
 
 #endif /* SC_FORMATS_H */

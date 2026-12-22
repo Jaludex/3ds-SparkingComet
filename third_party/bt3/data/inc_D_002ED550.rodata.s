@@ -1,0 +1,8 @@
+# inc_D_002ED550.rodata: the shape of this table, without its values (port/tools/make_skeleton.py)
+.section .data
+.p2align 4
+.globl __sc_tbl_47
+__sc_tbl_47:
+.globl D_002ED550
+D_002ED550:
+    .space 64

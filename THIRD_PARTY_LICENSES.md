@@ -7,7 +7,7 @@
 | Project / Library | License | Scope & Notes |
 |---|---|---|
 | [`z3xox/BT3-Decompiled`](https://github.com/z3xox/BT3-Decompiled) | **CC0 1.0 Universal** | Matching C decompilation of *Dragon Ball Z: Budokai Tenkaichi 3* (PS2 USA, `SLUS-21678`). CC0 covers the reconstruction work, symbol names, documentation, and scripts — not the underlying game IP. |
-| [`z3xox/Tenkaichi3Decomp`](https://github.com/z3xox/Tenkaichi3Decomp) | **AGPL-3.0-only** | Reference native PC port (MIT up to commit `06e4671`, AGPL-3.0-only thereafter). Any adapted utilities (e.g., portable VU0 math, data-table extractors, or audio decoders) remain under AGPL-3.0-only. |
+| [`z3xox/Tenkaichi3Decomp`](https://github.com/z3xox/Tenkaichi3Decomp) | **AGPL-3.0-only** | Reference native PC port (MIT up to commit `06e4671`, AGPL-3.0-only thereafter). Imported files under `third_party/bt3/port/` (portable VU0 softfloat math + `mathf_pc.c`) and `third_party/bt3/data/` (value-free `.space`/`.zero`/`.long` skeleton table shapes with zero copyrighted disc bytes) remain under AGPL-3.0-only. |
 | [`libctru`](https://github.com/devkitPro/libctru) & [`citro3d`](https://github.com/devkitPro/citro3d) (devkitPro) | **zlib License** | Nintendo 3DS system and PICA200 graphics libraries linked into `.3dsx` / `.cia` builds. |
 | `newlib` & `libgcc` (`devkitARM`) | **Permissive (BSD / Red Hat / PD)** + **GCC Runtime Library Exception 3.1** | C standard library and compiler runtime linked into 3DS executables. |
 | Python 3 Standard Library | **PSF License** | Used exclusively by the offline host asset cooker (`tools/cooker.py`). |
