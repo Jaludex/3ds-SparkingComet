@@ -6,6 +6,7 @@
 
 typedef int32_t (*ScFrameHookFn)(void);
 typedef void (*ScVfsMissingFn)(int32_t ptid, int32_t flid, const char *rel);
+typedef int (*ScPadReadFn)(int32_t socket, uint8_t data[18]);
 
 void sc_bt3_set_heap_size(uint32_t bytes);
 void sc_bt3_heap_stats(uint32_t *used_bytes, uint32_t *total_bytes);
@@ -25,6 +26,7 @@ uint64_t sc_bt3_rng_digest(void);
 void sc_bt3_set_frame_hook(ScFrameHookFn fn);
 void sc_bt3_set_frame_limit(int32_t max_frames, int skip_draw);
 int32_t sc_bt3_frames_run(void);
+void sc_bt3_set_pad_hook(ScPadReadFn fn);
 
 /* Platform hooks called directly by third_party/bt3/ sources. */
 uint32_t Port_GetHeapSize(void);

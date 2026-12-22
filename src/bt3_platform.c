@@ -455,12 +455,37 @@ void *sceGsSyncVCallback(void *handler) {
     return old;
 }
 
+static ScPadReadFn g_pad_hook = NULL;
+
+void sc_bt3_set_pad_hook(ScPadReadFn fn) {
+    g_pad_hook = fn;
+}
+
 int32_t scePad2Init(int32_t mode) { (void)mode; return 0; }
 int32_t scePad2CreateSocket(void *param, void *work) { (void)param; (void)work; return 0; }
 
-int32_t scePad2GetButtonProfile(int32_t socket, void *profile) { (void)socket; (void)profile; return 0; }
-int32_t scePad2GetState(int32_t socket) { (void)socket; return 0; }
-int32_t scePad2Read(int32_t socket, uint8_t *data) { (void)socket; (void)data; return 0; }
+int32_t scePad2GetButtonProfile(int32_t socket, void *profile) {
+    if (g_pad_hook != NULL && socket == 0 && profile != NULL) {
+        static const uint8_t kDualShock2Profile[4] = { 0xFFu, 0xFFu, 0x0Fu, 0x00u };
+        memcpy(profile, kDualShock2Profile, 4u);
+        return 4;
+    }
+    (void)socket;
+    (void)profile;
+    return 0;
+}
+int32_t scePad2GetState(int32_t socket) {
+    if (g_pad_hook != NULL && socket == 0) {
+        return 1; /* PAD_STATE_STABLE */
+    }
+    return 0;
+}
+int32_t scePad2Read(int32_t socket, uint8_t *data) {
+    if (g_pad_hook != NULL && data != NULL && g_pad_hook(socket, data)) {
+        return 18;
+    }
+    return 0;
+}
 int32_t sceVibGetProfile(int32_t socket, uint8_t *profile) { (void)socket; (void)profile; return 0; }
 int32_t sceVibSetActParam(int32_t socket, int32_t psize, uint8_t *profile, int32_t dsize, void *data) {
     (void)socket; (void)psize; (void)profile; (void)dsize; (void)data;
