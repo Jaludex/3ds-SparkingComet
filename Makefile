@@ -105,7 +105,7 @@ BT3_HOST_LIB    := $(BUILD_HOST)/bt3/libbt3core.a
 BT3_HOST_SHIM_O := $(BUILD_HOST)/src/bt3_platform.o $(BUILD_HOST)/src/bt3_headless_sim.o $(BUILD_HOST)/src/sc_formats.o $(BUILD_HOST)/tests/test_bt3_core.o
 BT3_HOST_BIN    := $(BUILD_HOST)/test_bt3_core
 
-.PHONY: all 3ds cia test test-i386 check-bt3-arm bt3-headless-3ds check-input-arm check-hud-arm check-uds-arm check-menu-arm clean
+.PHONY: all 3ds cia test test-i386 check-bt3-arm bt3-headless-3ds check-input-arm check-hud-arm check-uds-arm check-menu-arm check-audio-arm clean
 
 all: 3ds
 
@@ -284,13 +284,23 @@ $(MENU_BIN): $(MENU_OBJS)
 check-menu-arm: $(BUILD_3DS)/src/sc_menu.o
 	@echo "check-menu-arm: OK (sc_menu.c compiled for ARMv6K with 0 warnings)"
 
-test: $(HOST_BIN) $(VU0_BIN) $(INPUT_BIN) $(HUD_BIN) $(UDS_BIN) $(MENU_BIN)
+AUDIO_BIN       := $(BUILD_HOST)/test_audio
+AUDIO_OBJS      := $(BUILD_HOST)/tests/test_audio.o $(BUILD_HOST)/src/sc_audio.o $(BUILD_HOST)/src/sc_formats.o
+
+$(AUDIO_BIN): $(AUDIO_OBJS)
+	$(HOST_CC) $(HOST_CFLAGS) $^ -lm -o $@
+
+check-audio-arm: $(BUILD_3DS)/src/sc_audio.o $(BUILD_3DS)/src/sc_formats.o
+	@echo "check-audio-arm: OK (sc_audio.c + sc_formats.c compiled for ARMv6K with 0 warnings)"
+
+test: $(HOST_BIN) $(VU0_BIN) $(INPUT_BIN) $(HUD_BIN) $(UDS_BIN) $(MENU_BIN) $(AUDIO_BIN)
 	./$(HOST_BIN)
 	./$(VU0_BIN)
 	./$(INPUT_BIN)
 	./$(HUD_BIN)
 	./$(UDS_BIN)
 	./$(MENU_BIN)
+	./$(AUDIO_BIN)
 	SC_VALIDATOR_BIN=$(HOST_BIN) python3 -m unittest discover -s tests -v
 
 test-i386:
@@ -300,4 +310,4 @@ test-i386:
 clean:
 	rm -rf build
 
--include $(3DS_DEPS) $(HOST_DEPS) $(VU0_DEPS) $(UDS_OBJS:.o=.d)
+-include $(3DS_DEPS) $(HOST_DEPS) $(VU0_DEPS) $(INPUT_OBJS:.o=.d) $(HUD_OBJS:.o=.d) $(UDS_OBJS:.o=.d) $(MENU_OBJS:.o=.d) $(AUDIO_OBJS:.o=.d)

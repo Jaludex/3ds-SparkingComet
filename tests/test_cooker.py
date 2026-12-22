@@ -542,5 +542,66 @@ class GsTexAndVifMeshTests(unittest.TestCase):
         self.assertEqual(cooker.map_file_id(0x590), (1, 0x58F))
 
 
+class AudioCookerTests(unittest.TestCase):
+    def test_vag_snd_bank_and_adx_decoders(self) -> None:
+        import cook_audio
+
+        bank = cook_audio.build_synthetic_vag_bank(sample_rate=22050)
+        parsed = cook_audio.parse_snd_bank_vag_entries(bank)
+        self.assertEqual(len(parsed), 1)
+        idx, rate, _, loop_flag, vag_bytes = parsed[0]
+        self.assertEqual((idx, rate, loop_flag), (0, 22050, True))
+        samples, lstart, lend, has_loop = cook_audio.decode_vag_adpcm(vag_bytes)
+        self.assertEqual(len(samples), 56)
+        self.assertTrue(has_loop)
+        self.assertEqual((lstart, lend), (0, 56))
+        self.assertTrue(any(s != 0 for s in samples))
+
+        # Stereo CRI ADX v3 at 44100 Hz -> resampled cleanly to 22050 Hz PCM16.
+        adx_raw = cook_audio.build_synthetic_adx(channels=2, sample_rate=44100, blocks=4)
+        pcm_adx, ch, srate, a_ls, a_le, a_loop = cook_audio.decode_adx(adx_raw)
+        self.assertEqual((ch, srate, a_loop), (2, 44100, True))
+        self.assertEqual(len(pcm_adx), 4 * 32 * 2)
+        self.assertEqual((a_ls, a_le), (0, 128))
+
+        cooked = cook_audio.cook_adx_entry(7, adx_raw, dst_rate=22050, highpass_hz=120.0)
+        self.assertEqual(cooked.channels, 2)
+        self.assertEqual(cooked.sample_rate, 22050)
+        self.assertEqual(cooked.sample_count, 64)
+        self.assertEqual(len(cooked.pcm16), 64 * 2 * 2)
+
+    def test_scad_python_to_c_roundtrip(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            path = pathlib.Path(tmp) / "test.scaud"
+            res_py = subprocess.run(
+                ["python3", str(COOKER), "emit-test-scad", str(path)],
+                check=False,
+                capture_output=True,
+                text=True,
+            )
+            self.assertEqual(res_py.returncode, 0, res_py.stderr)
+
+            res_c = subprocess.run(
+                [str(C_VALIDATOR), "--scad", str(path)],
+                check=False,
+                capture_output=True,
+                text=True,
+            )
+            self.assertEqual(res_c.returncode, 0, res_c.stderr)
+            self.assertIn("SCAD OK count=2 rate=22050", res_c.stdout)
+
+            # Corrupt a PCM byte -> CRC32 rejection by C validator.
+            raw = bytearray(path.read_bytes())
+            raw[-1] ^= 0x40
+            path.write_bytes(raw)
+            bad = subprocess.run(
+                [str(C_VALIDATOR), "--scad", str(path)],
+                check=False,
+                capture_output=True,
+                text=True,
+            )
+            self.assertNotEqual(bad.returncode, 0)
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -331,3 +331,100 @@ ScStatus sc_scdb_apply_runs(const uint8_t *buf, size_t buf_len,
     }
     return SC_OK;
 }
+
+// ---- SCAD audio bank validation & binary lookup ----
+
+ScStatus sc_scad_validate(const uint8_t *buf, size_t buf_len, ScAudioHeader *out_aud) {
+    ScHeader hdr;
+    ScStatus st = sc_header_parse(buf, buf_len, SC_MAGIC_SCAD, &hdr);
+    if (st != SC_OK) {
+        return st;
+    }
+    size_t payload_sz = (size_t)hdr.payload_size;
+    if (payload_sz < sizeof(ScAudioHeader)) {
+        return SC_ERR_BAD_SIZE;
+    }
+
+    const uint8_t *payload = buf + sizeof(ScHeader);
+    ScAudioHeader aud;
+    memcpy(&aud, payload, sizeof(aud));
+
+    if (aud.sample_rate < SC_AUDIO_MIN_RATE || aud.sample_rate > SC_AUDIO_MAX_RATE) {
+        return SC_ERR_BAD_SIZE;
+    }
+    if ((aud.data_offset & 3u) != 0u || (size_t)aud.data_offset > payload_sz) {
+        return SC_ERR_BAD_SIZE;
+    }
+    if (!sc_span_ok(sizeof(ScAudioHeader), aud.entry_count, sizeof(ScAudioEntry), (size_t)aud.data_offset)) {
+        return SC_ERR_BAD_SIZE;
+    }
+
+    const uint8_t *entries = payload + sizeof(ScAudioHeader);
+    uint32_t prev_id = 0u;
+    for (uint32_t i = 0u; i < aud.entry_count; ++i) {
+        ScAudioEntry ent;
+        memcpy(&ent, entries + (size_t)i * sizeof(ScAudioEntry), sizeof(ent));
+        if (i > 0u && ent.sound_id <= prev_id) {
+            return SC_ERR_BAD_ORDER;
+        }
+        prev_id = ent.sound_id;
+
+        if (ent.channels != 1u && ent.channels != 2u) {
+            return SC_ERR_BAD_SIZE;
+        }
+        if (ent.sample_rate < SC_AUDIO_MIN_RATE || ent.sample_rate > SC_AUDIO_MAX_RATE) {
+            return SC_ERR_BAD_SIZE;
+        }
+        if ((ent.pcm_offset & 3u) != 0u || ent.pcm_offset < aud.data_offset) {
+            return SC_ERR_BAD_SIZE;
+        }
+        if (ent.loop_start > ent.loop_end || ent.loop_end > ent.sample_count) {
+            return SC_ERR_BAD_SIZE;
+        }
+        size_t frame_bytes = (size_t)ent.channels * sizeof(int16_t);
+        if (ent.sample_count > (UINT32_MAX / (uint32_t)frame_bytes)) {
+            return SC_ERR_BAD_SIZE;
+        }
+        size_t expected_bytes = (size_t)ent.sample_count * frame_bytes;
+        if ((size_t)ent.pcm_size != expected_bytes ||
+            !sc_span_ok(ent.pcm_offset, ent.pcm_size, 1u, payload_sz)) {
+            return SC_ERR_BAD_SIZE;
+        }
+    }
+
+    if (out_aud != NULL) {
+        *out_aud = aud;
+    }
+    return SC_OK;
+}
+
+ScStatus sc_scad_find(const uint8_t *buf, size_t buf_len, uint32_t sound_id, ScAudioEntry *out_entry) {
+    if (out_entry == NULL) {
+        return SC_ERR_NULL;
+    }
+
+    ScAudioHeader aud;
+    ScStatus st = sc_scad_validate(buf, buf_len, &aud);
+    if (st != SC_OK) {
+        return st;
+    }
+
+    const uint8_t *entries = buf + sizeof(ScHeader) + sizeof(ScAudioHeader);
+    uint32_t lo = 0u;
+    uint32_t hi = aud.entry_count;
+    while (lo < hi) {
+        uint32_t mid = lo + (hi - lo) / 2u;
+        ScAudioEntry ent;
+        memcpy(&ent, entries + (size_t)mid * sizeof(ScAudioEntry), sizeof(ent));
+        if (ent.sound_id < sound_id) {
+            lo = mid + 1u;
+        } else if (ent.sound_id > sound_id) {
+            hi = mid;
+        } else {
+            *out_entry = ent;
+            return SC_OK;
+        }
+    }
+
+    return SC_ERR_NOT_FOUND;
+}

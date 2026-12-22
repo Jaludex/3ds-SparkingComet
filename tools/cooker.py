@@ -800,6 +800,15 @@ def main(argv: list[str] | None = None) -> int:
     )
     p_sim.add_argument("--force", action="store_true", help="Ignore existing cache files and re-read from ISO")
 
+    p_aud = sub.add_parser("cook-audio", help="Cook PS2 VAG/SndBankFile or CRI ADX inputs into 22050 Hz PCM16 .scaud")
+    p_aud.add_argument("inputs", type=pathlib.Path, nargs="+", help="Input .adx / .vag / SndBankFile paths")
+    p_aud.add_argument("--out", type=pathlib.Path, required=True, help="Output .scaud path")
+    p_aud.add_argument("--rate", type=int, default=22050, help="Target PCM16 sample rate in Hz (default: 22050)")
+    p_aud.add_argument("--highpass-hz", type=float, default=0.0, help="Optional gentle HPF cutoff for 3DS speakers")
+
+    p_taud = sub.add_parser("emit-test-scad", help="Emit synthetic VAG+ADX cooked SCAD binary for CI round-trip tests")
+    p_taud.add_argument("output", type=pathlib.Path, help="Destination .scaud path")
+
     args = parser.parse_args(argv)
 
     try:
@@ -851,6 +860,33 @@ def main(argv: list[str] | None = None) -> int:
 
         if args.cmd == "cook-sim-slice":
             return _cmd_cook_sim_slice(args)
+
+        if args.cmd == "cook-audio":
+            import cook_audio
+
+            count, nbytes = cook_audio.cook_audio_sources(
+                args.inputs,
+                args.out,
+                dst_rate=args.rate,
+                highpass_hz=args.highpass_hz,
+            )
+            print(f"OK: cooked {count} audio entries ({nbytes} bytes) -> {args.out}")
+            return 0
+
+        if args.cmd == "emit-test-scad":
+            import cook_audio
+
+            bank_raw = cook_audio.build_synthetic_vag_bank(sample_rate=22050)
+            vag_items = cook_audio.parse_snd_bank_vag_entries(bank_raw)
+            adx_raw = cook_audio.build_synthetic_adx(channels=2, sample_rate=44100, blocks=4)
+            entries = [
+                cook_audio.cook_vag_entry(1, vag_items[0][4], src_rate=vag_items[0][1], dst_rate=22050),
+                cook_audio.cook_adx_entry(2, adx_raw, dst_rate=22050, highpass_hz=120.0),
+            ]
+            blob = cook_audio.pack_scad(entries, default_rate=22050)
+            args.output.parent.mkdir(parents=True, exist_ok=True)
+            args.output.write_bytes(blob)
+            return 0
     except (ValueError, IndexError) as exc:
         print(f"Error: {exc}", file=sys.stderr)
         return 1
