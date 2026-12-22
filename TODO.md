@@ -31,6 +31,23 @@ Milestones follow a strict **kill-gate** discipline: each phase must pass its ob
 - [ ] Add lightweight native 3DS fighter/stage/difficulty selector and rematch flow (bypassing `DBZP.BIN`)
 - [ ] **Kill gate (physical Old 3DS):** Complete 1v1 human vs CPU match from Intro to KO + Rematch at **≥ 30 FPS**, 10 min continuous audio without `ndsp` hangs, total FCRAM `< 52 MiB` / `64 MiB`
 
+### Phase 3 — Interactive Playtest Findings & Initial Fix Proposals
+- [ ] **Intro skip with `B` does not work** *(reported in Azahar 1v1 playtest)*
+  - **Root cause:** `BtlPause_CheckStart()` (`third_party/bt3/src/battle/hud_e_d.c`) checks `PADG_START` (`PAD_START`), not `PADG_CROSS` (`B`), while `src/main_3ds.c` currently intercepts `KEY_START` to exit the app without forwarding `PAD_START` to BT3.
+  - **Suggested initial fix:** Move app exit to a safe combo (e.g. `START + SELECT`) and forward `KEY_START` (plus `KEY_B` while `gBtlSeq->state < 2`) as `PAD_START` in `live_pad_hook()` until `src/sc_input.*` lands.
+- [ ] **`L`/`R` controls do not charge Ki, fly, or trigger Supers** *(temporary pad mapping bug)*
+  - **Root cause:** `live_pad_hook()` mapped `L` → `PAD_L1` (Z-Search / Blast 1) and `R` → `PAD_R2` (descend, no-op on the ground), leaving **`PAD_L2` (charge Ki / Blast 2 & Ultimate modifier)** and **`PAD_R1` (ascend / fly up)** unmapped.
+  - **Suggested initial fix:** Remap temporary controls in `live_pad_hook()` to `L` → `PAD_L2` (charge Ki / Super modifier), `R` → `PAD_R1` (ascend), `D-Pad Down` → `PAD_R2` (descend), and `D-Pad Up` → `PAD_L1` (Blast 1 / lock-on) so flight, Ki charge, and Supers can be tested immediately before `src/sc_input.*` replaces it.
+- [ ] **Ki blast visuals are invisible or too small; multiple combat VFX still missing**
+  - **Root cause:** `src/sc_vfx.c` only reads `gEftHitList` + `gEftAuraPool` with small quads (`3.2` world units) and a faint radial falloff texture, and does not yet bridge impact flashes, explosions, ground dust, ribbons/trails, lightning, or visual projectile pools (`EftSpr`, `EftGndDust`, `EftRibbonMgr`, `EftZapMgr`, `EftOrbTail`).
+  - **Suggested initial fix:** Audit live `gEftHitList` / projectile positions during Ki blasts, enlarge blast/beam scale and brighten the procedural core texture, and incrementally bridge budgeted pools (impacts, trails, explosions) into the single batched `citro3d` additive pass.
+- [ ] **Post-match flow automatically starts another fight (no summary/rematch prompt)**
+  - **Suggested initial fix:** On `Battle_Main()` return / `BTL_SEQ_EXIT`, pause on a lightweight bottom-screen match result view (winner, final HP, `A` Rematch / `START` Exit) until `src/sc_menu.*` is integrated.
+- [ ] **Performance sits at ~20 FPS average in Azahar (goal: ≥ 30 FPS)** *(note: `HeapPk` stays safely under budget at `19.09 MiB < 20 MiB`)*
+  - **Observed bottleneck:** `sim ~32.6 ms` + `cpu ~2.4 ms` (`~35 ms` total) misses the `33.3 ms` 2-VBlank window by `~1.7 ms`, causing `C3D_FRAME_SYNCDRAW` to drop to 3 VBlanks (`20 FPS`).
+  - **Suggested initial fix (CPU sim):** Profile per-subsystem times inside `Battle_Loop()` (`BtlChars_*`, `BtlScene_Update`, `EftDet_Update`, `BtlObj_UpdateAll`) to trim `≥ 3–5 ms` of non-gameplay/PS2-only work without breaking determinism.
+  - **Possible optimization candidate (Stages / Props):** Evaluate shrinking stage bounds/geometry and reducing props/destructibles. **Before modifying the cooker for all stages**, run an A/B benchmark on the cleanest stage in the game (**Hyperbolic Time Chamber / Room of Spirit and Time**) vs Stage 00 (`Plains`) to empirically measure whether stage/prop reduction yields real `sim ms` and `cpu/gpu ms` gains.
+
 ## Phase 4 — Content Scaling, Stress Testing & `v0.1.0` Release
 - [ ] Scale cooker to a curated fighter roster (including in-battle transformations) and multiple stages
 - [ ] Stress-test 10 consecutive matches + transformations on physical Old 3DS (`< 64 KiB` memory drift between match #1 and #10)
