@@ -295,6 +295,17 @@ void ADXT_SetOutVol(void *adxt, int32_t vol) { (void)adxt; (void)vol; }
 int32_t ADXT_GetOutVol(void *adxt) { (void)adxt; return 0; }
 void ADXT_SetOutPan(void *adxt, int32_t chan, int32_t pan) { (void)adxt; (void)chan; (void)pan; }
 void ADXT_StartAfs(void *adxt, int32_t patid, int32_t fid) { (void)adxt; (void)patid; (void)fid; }
+void ADXT_StartFname(void *adxt, char *fname) { (void)adxt; (void)fname; }
+void ADXT_Init(void) {}
+void *ADXT_Create(int32_t maxnch, void *work, int32_t worksize) { (void)maxnch; (void)work; (void)worksize; return NULL; }
+void ADXT_SetReloadSct(void *adxt, int32_t nsct) { (void)adxt; (void)nsct; }
+void ADXT_SetSvrFreq(void *adxt, int32_t freq) { (void)adxt; (void)freq; }
+void ADXT_SetOutputMono(int32_t flag) { (void)flag; }
+void ADXERR_EntryErrFunc(void *func, void *obj) { (void)func; (void)obj; }
+void ADXPS2_ExecVint(void) {}
+void ADXPS2_LoadFcacheDvd(void) {}
+void ADXPS2_SetupDvdFs(void) {}
+void ADXPS2_SetupThrd(void) {}
 
 /* ---- Sony EE/IOP/SIF/GS/Pad/Vibration stubs ---- */
 
@@ -315,6 +326,25 @@ int32_t sceSifCallRpc(void *cd, uint32_t fno, uint32_t mode, void *send, int32_t
 }
 uint32_t sceSifSetDma(void *data, int32_t count) { (void)data; (void)count; return 1u; }
 int32_t sceSifDmaStat(uint32_t id) { (void)id; return -1; }
+int32_t sceSifInitIopHeap(void) { return 0; }
+void sceSifInitRpc(uint32_t mode) { (void)mode; }
+int32_t sceSifBindRpc(void *client, int32_t id, int32_t mode) {
+    (void)id; (void)mode;
+    if (client != NULL) {
+        uint32_t p = (uint32_t)(uintptr_t)client;
+        memcpy((uint8_t *)client + 0x24, &p, sizeof(p));
+    }
+    return 0;
+}
+int32_t sceSifQueryTotalFreeMemSize(void) { return 0x100000; }
+int32_t sceSifQueryMaxFreeMemSize(void) { return 0x100000; }
+int32_t sceSdRemoteInit(void) { return 0; }
+int32_t sceDbcInit(void) { return 0; }
+int32_t sceCdGetDiskTypeSafe(void) { return 0; }
+int32_t sceCdSearchFile(void *file, char *name) { (void)file; (void)name; return 0; }
+int32_t sceCdStatus(void) { return 0; }
+int32_t func_00296B48(void) { return 0; }
+int32_t func_002B4AF0(void) { return 0; }
 
 int32_t sceGsSetDefStoreImage(void *si, int32_t sbp, int32_t sbw, int32_t spsm,
                               int32_t x, int32_t y, int32_t w, int32_t h) {
@@ -324,6 +354,15 @@ int32_t sceGsSetDefStoreImage(void *si, int32_t sbp, int32_t sbw, int32_t spsm,
 int32_t sceGsExecStoreImage(void *si, void *dst) { (void)si; (void)dst; return 0; }
 int32_t sceGsSwapDBuff(void *db, int32_t id) { (void)db; (void)id; return 0; }
 int32_t sceGsSyncPath(int32_t mode, uint16_t timeout) { (void)mode; (void)timeout; return 0; }
+void sceGsResetGraph(void) {}
+void sceGsResetPath(void) {}
+void sceGsSetDefDBuff(void) {}
+void sceGsPutDrawEnv(void) {}
+int32_t sceGsSyncV(int32_t mode) { (void)mode; return 0; }
+void *sceGsSyncVCallback(void *handler) { (void)handler; return NULL; }
+
+int32_t scePad2Init(int32_t mode) { (void)mode; return 0; }
+int32_t scePad2CreateSocket(void *param, void *work) { (void)param; (void)work; return 0; }
 
 int32_t scePad2GetButtonProfile(int32_t socket, void *profile) { (void)socket; (void)profile; return 0; }
 int32_t scePad2GetState(int32_t socket) { (void)socket; return 0; }
@@ -372,6 +411,20 @@ void MenuText_RegisterGlyphs(int tbp, int cbp, const void *glyphs, int count, in
     (void)tbp; (void)cbp; (void)glyphs; (void)count; (void)line_h;
 }
 const uint16_t *UiText_TranslateString(const uint16_t *orig) { return orig; }
+const uint16_t *UiText_TranslateLine(const uint32_t *tbl, int line, const uint16_t *orig) {
+    (void)tbl; (void)line; return orig;
+}
+int Port_MenuCapMirror(const char *name, int top) { (void)name; (void)top; return 0; }
+int Port_MenuClipMoving(const char *name, int x, int top) { (void)name; (void)x; (void)top; return 0; }
+int Port_MenuClipPart(const char *name, int x, int top) { (void)name; (void)x; (void)top; return 0; }
+int Port_MenuClipPlace(int x0, int x1) { (void)x0; (void)x1; return 0; }
+float Port_MenuClipWiden(const char *name, int top) { (void)name; (void)top; return 1.0f; }
+int Port_MenuFeather(const char *name, int top, int *width) { (void)name; (void)top; (void)width; return 0; }
+int Port_MenuFree(int on) { (void)on; return 0; }
+int Port_MenuPageFree(int on) { (void)on; return 0; }
+int Port_MenuParkedClip(const char *name, int top) { (void)name; (void)top; return 0; }
+int Port_MenuReelShift(void) { return 0; }
+int Port_MenuVsHalf(int on) { (void)on; return 0; }
 void PortA11y_FontText(int32_t kind, int32_t arg, int32_t flags) { (void)kind; (void)arg; (void)flags; }
 void PortQuit_Draw(void) {}
 uint16_t *PortSpecMenu_Text(int32_t k) { (void)k; return NULL; }
