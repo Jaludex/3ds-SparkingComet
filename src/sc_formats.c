@@ -261,3 +261,73 @@ ScStatus sc_stage_validate(const uint8_t *buf, size_t buf_len, ScStageHeader *ou
     }
     return SC_OK;
 }
+
+// ---- SCDB data-table blob validation & sequential run hydration ----
+
+ScStatus sc_scdb_validate(const uint8_t *buf, size_t buf_len, ScDbHeader *out_db) {
+    ScHeader hdr;
+    ScStatus st = sc_header_parse(buf, buf_len, SC_MAGIC_SCDB, &hdr);
+    if (st != SC_OK) {
+        return st;
+    }
+    size_t payload_sz = (size_t)hdr.payload_size;
+    if (payload_sz < sizeof(ScDbHeader)) {
+        return SC_ERR_BAD_SIZE;
+    }
+
+    ScDbHeader db;
+    memcpy(&db, buf + sizeof(ScHeader), sizeof(db));
+    if (!sc_span_ok(sizeof(ScDbHeader), db.data_bytes, 1u, payload_sz) ||
+        sizeof(ScDbHeader) + (size_t)db.data_bytes != payload_sz) {
+        return SC_ERR_BAD_SIZE;
+    }
+
+    if (out_db != NULL) {
+        *out_db = db;
+    }
+    return SC_OK;
+}
+
+ScStatus sc_scdb_apply_runs(const uint8_t *buf, size_t buf_len,
+                            const ScDataRun *runs, uint32_t run_count,
+                            uint64_t expected_manifest_hash) {
+    if (runs == NULL && run_count > 0u) {
+        return SC_ERR_NULL;
+    }
+
+    ScDbHeader db;
+    ScStatus st = sc_scdb_validate(buf, buf_len, &db);
+    if (st != SC_OK) {
+        return st;
+    }
+    if (db.run_count != run_count) {
+        return SC_ERR_BAD_SIZE;
+    }
+    if (db.manifest_hash != expected_manifest_hash) {
+        return SC_ERR_BAD_CRC;
+    }
+
+    size_t total = 0u;
+    for (uint32_t i = 0u; i < run_count; ++i) {
+        if (runs[i].len > 0u && runs[i].dst == NULL) {
+            return SC_ERR_NULL;
+        }
+        if ((size_t)runs[i].len > (size_t)db.data_bytes - total) {
+            return SC_ERR_BAD_SIZE;
+        }
+        total += (size_t)runs[i].len;
+    }
+    if (total != (size_t)db.data_bytes) {
+        return SC_ERR_BAD_SIZE;
+    }
+
+    const uint8_t *src = buf + sizeof(ScHeader) + sizeof(ScDbHeader);
+    size_t pos = 0u;
+    for (uint32_t i = 0u; i < run_count; ++i) {
+        if (runs[i].len > 0u) {
+            memcpy(runs[i].dst, src + pos, (size_t)runs[i].len);
+            pos += (size_t)runs[i].len;
+        }
+    }
+    return SC_OK;
+}

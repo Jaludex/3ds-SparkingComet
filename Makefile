@@ -41,13 +41,22 @@ SHBIN_OBJS  := $(patsubst src/%.v.pica,$(BUILD_3DS)/%_shbin.o,$(3DS_SHADERS))
 
 # ---- Host test sources & flags (independent of DEVKITPRO) ----
 HOST_CC     ?= gcc
+HOST_ARCH   ?=
+ifeq ($(HOST_ARCH),-m32)
+  BUILD_HOST := build/host-i386
+  HOST_ARCH_FLAGS := -m32 -malign-double -DSPARKING_ILP32
+else
+  BUILD_HOST := build/host
+  HOST_ARCH_FLAGS :=
+endif
+
 SANITIZE    ?= auto
 ifeq ($(SANITIZE),1)
   SAN_FLAGS := -fsanitize=address,undefined -fno-omit-frame-pointer
 else ifeq ($(SANITIZE),0)
   SAN_FLAGS :=
 else
-  SAN_OK := $(shell printf 'int main(void){return 0;}\n' | $(HOST_CC) -x c - -fsanitize=address,undefined -o /dev/null 2>/dev/null && echo 1 || echo 0)
+  SAN_OK := $(shell printf 'int main(void){return 0;}\n' | $(HOST_CC) $(HOST_ARCH_FLAGS) -x c - -fsanitize=address,undefined -o /dev/null 2>/dev/null && echo 1 || echo 0)
   ifeq ($(SAN_OK),1)
     SAN_FLAGS := -fsanitize=address,undefined -fno-omit-frame-pointer
   else
@@ -55,13 +64,27 @@ else
   endif
 endif
 
-HOST_CFLAGS := -std=c11 -O1 -g -Iinclude -Wall -Wextra -Werror $(SAN_FLAGS) -MMD -MP
+HOST_CFLAGS := -std=c11 -O1 -g $(HOST_ARCH_FLAGS) -Iinclude -Wall -Wextra -Werror $(SAN_FLAGS) -MMD -MP
 HOST_SRCS   := tests/test_formats.c src/sc_formats.c
 HOST_OBJS   := $(patsubst %.c,$(BUILD_HOST)/%.o,$(HOST_SRCS))
 HOST_DEPS   := $(HOST_OBJS:.o=.d)
 HOST_BIN    := $(BUILD_HOST)/test_formats
 
-.PHONY: all 3ds cia test clean
+VU0_VENDOR_SRCS := third_party/bt3/port/vu0_a.c third_party/bt3/port/vu0_b.c third_party/bt3/port/mathf_pc.c
+VU0_OWN_SRCS    := tests/test_vu0.c third_party/bt3/port/sc_vu0_glue.c
+VU0_VENDOR_OBJS := $(patsubst %.c,$(BUILD_HOST)/%.o,$(VU0_VENDOR_SRCS))
+VU0_OWN_OBJS    := $(patsubst %.c,$(BUILD_HOST)/%.o,$(VU0_OWN_SRCS))
+VU0_DEPS        := $(VU0_VENDOR_OBJS:.o=.d) $(VU0_OWN_OBJS:.o=.d)
+VU0_BIN         := $(BUILD_HOST)/test_vu0
+VU0_COMMON_INC  := -Ithird_party/bt3/include -Ithird_party/bt3/port -Dsrand=Port_Srand -include third_party/bt3/port/vu0_names.h
+
+BT3_DATA_ASM    := $(wildcard third_party/bt3/data/*.s)
+BT3_DATA_3DS_O  := $(patsubst third_party/bt3/data/%.s,$(BUILD_3DS)/bt3/data/%.o,$(BT3_DATA_ASM))
+BT3_ARM_OWN     := third_party/bt3/data/sc_data_manifest.c third_party/bt3/port/sc_vu0_glue.c
+BT3_ARM_OWN_O   := $(patsubst %.c,$(BUILD_3DS)/bt3/%.o,$(BT3_ARM_OWN))
+BT3_ARM_VEN_O   := $(patsubst %.c,$(BUILD_3DS)/bt3/%.o,$(VU0_VENDOR_SRCS))
+
+.PHONY: all 3ds cia test test-i386 check-bt3-arm clean
 
 all: 3ds
 
@@ -110,14 +133,49 @@ $(BUILD_HOST)/%.o: %.c
 	@mkdir -p $(dir $@)
 	$(HOST_CC) $(HOST_CFLAGS) -c $< -o $@
 
+$(BUILD_HOST)/tests/test_vu0.o: tests/test_vu0.c
+	@mkdir -p $(dir $@)
+	$(HOST_CC) $(HOST_CFLAGS) $(VU0_COMMON_INC) -c $< -o $@
+
+$(BUILD_HOST)/third_party/bt3/port/sc_vu0_glue.o: third_party/bt3/port/sc_vu0_glue.c
+	@mkdir -p $(dir $@)
+	$(HOST_CC) $(HOST_CFLAGS) -c $< -o $@
+
+$(VU0_VENDOR_OBJS): $(BUILD_HOST)/%.o: %.c
+	@mkdir -p $(dir $@)
+	$(HOST_CC) -std=c11 -O1 -g $(HOST_ARCH_FLAGS) $(VU0_COMMON_INC) -w $(SAN_FLAGS) -MMD -MP -c $< -o $@
+
 $(HOST_BIN): $(HOST_OBJS)
 	$(HOST_CC) $(HOST_CFLAGS) $^ -o $@
 
-test: $(HOST_BIN)
+$(VU0_BIN): $(VU0_OWN_OBJS) $(VU0_VENDOR_OBJS)
+	$(HOST_CC) $(HOST_CFLAGS) $^ -lm -o $@
+
+# ---- ARMv6K ILP32 verification for imported BT3 skeleton tables & portable VU0 ----
+$(BUILD_3DS)/bt3/data/%.o: third_party/bt3/data/%.s
+	@mkdir -p $(dir $@)
+	$(ARM_AS) $< -o $@
+
+$(BT3_ARM_OWN_O): $(BUILD_3DS)/bt3/%.o: %.c
+	@mkdir -p $(dir $@)
+	$(ARM_CC) $(3DS_CFLAGS) -DSPARKING_ILP32 -include include/compat/port_compat.h -c $< -o $@
+
+$(BT3_ARM_VEN_O): $(BUILD_3DS)/bt3/%.o: %.c
+	@mkdir -p $(dir $@)
+	$(ARM_CC) -std=c11 -O2 -g $(3DS_ARCH) -D__3DS__ -DSPARKING_ILP32 -include include/compat/port_compat.h $(VU0_COMMON_INC) -w -ffunction-sections -fdata-sections -c $< -o $@
+
+check-bt3-arm: $(BT3_DATA_3DS_O) $(BT3_ARM_OWN_O) $(BT3_ARM_VEN_O)
+	@echo "check-bt3-arm: OK ($(words $(BT3_DATA_3DS_O)) skeleton tables + manifest + VU0)"
+
+test: $(HOST_BIN) $(VU0_BIN)
 	./$(HOST_BIN)
-	python3 -m unittest discover -s tests -v
+	./$(VU0_BIN)
+	SC_VALIDATOR_BIN=$(HOST_BIN) python3 -m unittest discover -s tests -v
+
+test-i386:
+	$(MAKE) test HOST_ARCH=-m32 SANITIZE=$(SANITIZE)
 
 clean:
 	rm -rf build
 
--include $(3DS_DEPS) $(HOST_DEPS)
+-include $(3DS_DEPS) $(HOST_DEPS) $(VU0_DEPS)

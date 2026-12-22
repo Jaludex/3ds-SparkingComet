@@ -664,6 +664,20 @@ def _cmd_emit_test_3ds(args: argparse.Namespace) -> int:
     return 0
 
 
+def _cmd_cook_scdb(args: argparse.Namespace) -> int:
+    import cook_scdb
+
+    cook_scdb.cook_scdb(args.iso, args.out, args.data_dir, extracted_dir=args.extracted_dir)
+    return 0
+
+
+def _cmd_emit_test_scdb(args: argparse.Namespace) -> int:
+    import cook_scdb
+
+    cook_scdb.emit_test_scdb(args.output)
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="3ds-SparkingComet offline asset cooker & ISO verifier")
     sub = parser.add_subparsers(dest="cmd", required=True)
@@ -713,6 +727,20 @@ def main(argv: list[str] | None = None) -> int:
     p_t3ds = sub.add_parser("emit-test-3ds", help="Emit synthetic SCTX/SCMD/SCST binaries for CI round-trip tests")
     p_t3ds.add_argument("out_dir", type=pathlib.Path, help="Destination directory")
 
+    p_scdb = sub.add_parser("cook-scdb", help="Extract SLUS_216.78 data-table runs into an SCDB binary")
+    p_scdb.add_argument("iso", type=pathlib.Path, help="Path to SLUS-21678 .iso image")
+    p_scdb.add_argument("--out", type=pathlib.Path, required=True, help="Output .scdb path")
+    p_scdb.add_argument(
+        "--data-dir",
+        type=pathlib.Path,
+        default=pathlib.Path(__file__).resolve().parent.parent / "third_party" / "bt3" / "data",
+        help="Skeleton table directory (default: third_party/bt3/data)",
+    )
+    p_scdb.add_argument("--extracted-dir", type=pathlib.Path, default=None, help="Optional cache dir for SLUS_216.78")
+
+    p_tscdb = sub.add_parser("emit-test-scdb", help="Emit synthetic 2-run SCDB binary for CI round-trip tests")
+    p_tscdb.add_argument("output", type=pathlib.Path, help="Destination .scdb path")
+
     args = parser.parse_args(argv)
 
     try:
@@ -755,6 +783,12 @@ def main(argv: list[str] | None = None) -> int:
 
         if args.cmd == "emit-test-3ds":
             return _cmd_emit_test_3ds(args)
+
+        if args.cmd == "cook-scdb":
+            return _cmd_cook_scdb(args)
+
+        if args.cmd == "emit-test-scdb":
+            return _cmd_emit_test_scdb(args)
     except (ValueError, IndexError) as exc:
         print(f"Error: {exc}", file=sys.stderr)
         return 1

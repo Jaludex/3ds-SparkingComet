@@ -113,6 +113,61 @@ static void test_scpk_validate_and_find(void) {
     free(blob);
 }
 
+static void test_scdb_roundtrip_and_errors(void) {
+    static const uint8_t part0[8] = { 'S', 'P', 'A', 'R', 'K', 'I', 'N', 'G' };
+    static const uint8_t part1[6] = { 'C', 'O', 'M', 'E', 'T', '!' };
+    const uint64_t hash = 0x123456789ABCDEF0ull;
+
+    uint8_t payload[sizeof(ScDbHeader) + sizeof(part0) + sizeof(part1)];
+    ScDbHeader db = {
+        .run_count = 2u,
+        .data_bytes = (uint32_t)(sizeof(part0) + sizeof(part1)),
+        .manifest_hash = hash,
+    };
+    memcpy(payload, &db, sizeof(db));
+    memcpy(payload + sizeof(db), part0, sizeof(part0));
+    memcpy(payload + sizeof(db) + sizeof(part0), part1, sizeof(part1));
+
+    uint8_t blob[sizeof(ScHeader) + sizeof(payload)];
+    ScHeader hdr = {
+        .magic = SC_MAGIC_SCDB,
+        .version = SC_FORMAT_VERSION,
+        .flags = 0u,
+        .payload_size = (uint32_t)sizeof(payload),
+        .crc32 = sc_crc32(payload, sizeof(payload)),
+    };
+    memcpy(blob, &hdr, sizeof(hdr));
+    memcpy(blob + sizeof(hdr), payload, sizeof(payload));
+
+    uint8_t dst0[8] = { 0 };
+    uint8_t dst1[6] = { 0 };
+    ScDataRun runs[2] = {
+        { dst0, 0x100u, (uint32_t)sizeof(dst0) },
+        { dst1, 0x200u, (uint32_t)sizeof(dst1) },
+    };
+
+    ScDbHeader out_db;
+    assert(sc_scdb_validate(blob, sizeof(blob), &out_db) == SC_OK);
+    assert(out_db.run_count == 2u && out_db.data_bytes == 14u && out_db.manifest_hash == hash);
+
+    assert(sc_scdb_apply_runs(blob, sizeof(blob), runs, 2u, hash) == SC_OK);
+    assert(memcmp(dst0, part0, sizeof(part0)) == 0);
+    assert(memcmp(dst1, part1, sizeof(part1)) == 0);
+
+    // Wrong manifest hash -> SC_ERR_BAD_CRC.
+    assert(sc_scdb_apply_runs(blob, sizeof(blob), runs, 2u, hash ^ 1ull) == SC_ERR_BAD_CRC);
+    // Mismatched run count -> SC_ERR_BAD_SIZE.
+    assert(sc_scdb_apply_runs(blob, sizeof(blob), runs, 1u, hash) == SC_ERR_BAD_SIZE);
+    // Mismatched total run length -> SC_ERR_BAD_SIZE.
+    ScDataRun bad_runs[2] = {
+        { dst0, 0x100u, 7u },
+        { dst1, 0x200u, 6u },
+    };
+    assert(sc_scdb_apply_runs(blob, sizeof(blob), bad_runs, 2u, hash) == SC_ERR_BAD_SIZE);
+    // Truncated buffer -> SC_ERR_BAD_SIZE.
+    assert(sc_scdb_validate(blob, sizeof(blob) - 1u, &out_db) == SC_ERR_BAD_SIZE);
+}
+
 static uint8_t *read_whole_file(const char *path, size_t *out_len) {
     FILE *fp = fopen(path, "rb");
     if (fp == NULL) {
@@ -216,6 +271,13 @@ static int verify_cooked_asset(const char *mode, const char *path) {
             printf("SCST OK groups=%u meshes=%u verts=%u indices=%u\n",
                    s.group_count, s.mesh_count, s.vertex_count, s.index_count);
         }
+    } else if (strcmp(mode, "--scdb") == 0) {
+        ScDbHeader db;
+        st = sc_scdb_validate(buf, nread, &db);
+        if (st == SC_OK) {
+            printf("SCDB OK runs=%u bytes=%u hash=0x%016llx\n",
+                   db.run_count, db.data_bytes, (unsigned long long)db.manifest_hash);
+        }
     } else {
         free(buf);
         return 2;
@@ -234,7 +296,8 @@ int main(int argc, char **argv) {
         return verify_scpk_lookup(argv[2], argv[3]);
     }
     if (argc == 3 &&
-        (strcmp(argv[1], "--sctx") == 0 || strcmp(argv[1], "--scmd") == 0 || strcmp(argv[1], "--scst") == 0)) {
+        (strcmp(argv[1], "--sctx") == 0 || strcmp(argv[1], "--scmd") == 0 ||
+         strcmp(argv[1], "--scst") == 0 || strcmp(argv[1], "--scdb") == 0)) {
         return verify_cooked_asset(argv[1], argv[2]);
     }
     if (argc == 3) {
@@ -248,6 +311,7 @@ int main(int argc, char **argv) {
 
     test_in_memory_roundtrip();
     test_scpk_validate_and_find();
+    test_scdb_roundtrip_and_errors();
     printf("test_formats: PASS\n");
     return 0;
 }

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import io
+import os
 import pathlib
 import struct
 import subprocess
@@ -12,10 +13,11 @@ import unittest
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 COOKER = ROOT / "tools" / "cooker.py"
-C_VALIDATOR = ROOT / "build" / "host" / "test_formats"
+C_VALIDATOR = pathlib.Path(os.environ.get("SC_VALIDATOR_BIN", str(ROOT / "build" / "host" / "test_formats")))
 
 sys.path.insert(0, str(ROOT / "tools"))
 import cook_3ds  # noqa: E402
+import cook_scdb  # noqa: E402
 import cooker  # noqa: E402
 import gs_tex  # noqa: E402
 import vif_mesh  # noqa: E402
@@ -480,6 +482,53 @@ class GsTexAndVifMeshTests(unittest.TestCase):
                 (cook_3ds.SC_LAYER_BLEND, 5, 0),
             ],
         )
+
+    def test_scdb_python_to_c_roundtrip(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            path = pathlib.Path(tmp) / "test.scdb"
+            res_py = subprocess.run(
+                ["python3", str(COOKER), "emit-test-scdb", str(path)],
+                check=False,
+                capture_output=True,
+                text=True,
+            )
+            self.assertEqual(res_py.returncode, 0, res_py.stderr)
+
+            res_c = subprocess.run(
+                [str(C_VALIDATOR), "--scdb", str(path)],
+                check=False,
+                capture_output=True,
+                text=True,
+            )
+            self.assertEqual(res_c.returncode, 0, res_c.stderr)
+            self.assertIn("SCDB OK runs=2 bytes=14", res_c.stdout)
+
+            # Flip one byte -> CRC rejection.
+            raw = bytearray(path.read_bytes())
+            raw[-1] ^= 0x08
+            path.write_bytes(raw)
+            bad = subprocess.run(
+                [str(C_VALIDATOR), "--scdb", str(path)],
+                check=False,
+                capture_output=True,
+                text=True,
+            )
+            self.assertNotEqual(bad.returncode, 0)
+
+    def test_skeleton_manifest_consistency(self) -> None:
+        data_dir = ROOT / "third_party" / "bt3" / "data"
+        runs, total_bytes, manifest_hash = cook_scdb.parse_manifest_runs(data_dir)
+        hdr = (data_dir / "sc_data_manifest.h").read_text(encoding="utf-8")
+        self.assertIn(f"#define SC_DATA_RUN_COUNT {len(runs)}u", hdr)
+        self.assertIn(f"#define SC_DATA_TOTAL_BYTES {total_bytes}u", hdr)
+        self.assertIn(f"#define SC_DATA_MANIFEST_HASH 0x{manifest_hash:016X}ull", hdr)
+
+        # Ensure zero raw disc data directives exist in any committed skeleton .s file.
+        for s_file in sorted(data_dir.glob("*.s")):
+            for line in s_file.read_text(encoding="utf-8").splitlines():
+                toks = line.split()
+                if toks and not toks[0].startswith("#"):
+                    self.assertNotIn(toks[0], cook_scdb.FORBIDDEN_DIRECTIVES, f"{s_file.name}: {line}")
 
 
 if __name__ == "__main__":
