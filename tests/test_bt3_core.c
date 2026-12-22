@@ -11,6 +11,7 @@ extern void *Heap_Alloc(int32_t size, uint32_t align, int32_t from_tail, int32_t
 extern void Heap_Free(void *ptr);
 
 extern void Rand_Init(void);
+extern void Rand_SeedFloat(float seed);
 extern uint32_t Rand_Next(void);
 extern int32_t Port_Rand(void);
 extern float Rand_Float01(void);
@@ -36,6 +37,7 @@ int main(void) {
     Heap_Free(blk);
 
     sc_bt3_set_seed(0x12345678u);
+    Rand_SeedFloat(0.1234141f);
     Rand_Init();
     uint32_t mt_a[4];
     int32_t lcg_a[4];
@@ -48,6 +50,7 @@ int main(void) {
     uint64_t digest_a = sc_bt3_rng_digest();
 
     sc_bt3_set_seed(0x12345678u);
+    Rand_SeedFloat(0.1234141f);
     Rand_Init();
     for (int i = 0; i < 4; ++i) {
         assert(Rand_Next() == mt_a[i]);
