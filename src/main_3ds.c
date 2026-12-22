@@ -100,6 +100,7 @@ static ScShaderPair g_sh_fighter;
 static ScStageAsset g_stage;
 static ScFighterAsset g_fighters[2];
 static int g_assets_ok = 0;
+static int32_t g_stage_id = 0;
 
 static C3D_RenderTarget *g_top = NULL;
 static C3D_Mtx g_proj_sky;
@@ -465,17 +466,29 @@ static int live_pad_hook(int32_t socket, uint8_t data[18]) {
     u32 held = hidKeysHeld();
 
     if (held & KEY_SELECT) lo &= (uint8_t)~0x01u;
-    if (held & KEY_DUP)    lo &= (uint8_t)~0x10u;
+    if (held & KEY_START)  lo &= (uint8_t)~0x08u; /* Pause / skip intro */
     if (held & KEY_DRIGHT) lo &= (uint8_t)~0x20u;
-    if (held & KEY_DDOWN)  lo &= (uint8_t)~0x40u;
     if (held & KEY_DLEFT)  lo &= (uint8_t)~0x80u;
 
-    if (held & KEY_R) hi &= (uint8_t)~0x02u; /* L2/R2 super modifier */
-    if (held & KEY_L) hi &= (uint8_t)~0x04u; /* L1 ascend / charge */
-    if (held & KEY_X) hi &= (uint8_t)~0x10u; /* Triangle: Ki blast */
-    if (held & KEY_A) hi &= (uint8_t)~0x20u; /* Circle: Guard / perception */
-    if (held & KEY_B) hi &= (uint8_t)~0x40u; /* Cross: Dash / step */
-    if (held & KEY_Y) hi &= (uint8_t)~0x80u; /* Square: Melee */
+    /* Remapped temporary Old 3DS layout so Charge Ki, Ascend/Descend, and Supers work:
+     * L -> PAD_L2 (Charge Ki / Blast 2 & Ultimate modifier)
+     * R -> PAD_R1 (Ascend / fly up)
+     * D-Pad Down -> PAD_R2 (Descend / fly down)
+     * D-Pad Up   -> PAD_L1 (Z-Search / Blast 1 modifier)
+     */
+    if (held & KEY_L)     hi &= (uint8_t)~0x01u; /* PAD_L2 */
+    if (held & KEY_DDOWN) hi &= (uint8_t)~0x02u; /* PAD_R2 */
+    if (held & KEY_DUP)   hi &= (uint8_t)~0x04u; /* PAD_L1 */
+    if (held & KEY_R)     hi &= (uint8_t)~0x08u; /* PAD_R1 */
+    if (held & KEY_X)     hi &= (uint8_t)~0x10u; /* Triangle: Ki blast / Super */
+    if (held & KEY_A)     hi &= (uint8_t)~0x20u; /* Circle: Guard / perception */
+    if (held & KEY_B) {
+        hi &= (uint8_t)~0x40u;                   /* Cross: Dash / step */
+        if (gBtlSeq != NULL && gBtlSeq->state < 2) {
+            lo &= (uint8_t)~0x08u;               /* Also forward PAD_START to skip intro */
+        }
+    }
+    if (held & KEY_Y)     hi &= (uint8_t)~0x80u; /* Square: Melee */
 
     circlePosition cpad;
     hidCircleRead(&cpad);
@@ -509,7 +522,8 @@ static int32_t live_frame_hook(void) {
         return 1 | 2;
     }
     hidScanInput();
-    if (hidKeysDown() & KEY_START) {
+    u32 held_now = hidKeysHeld();
+    if ((held_now & (KEY_START | KEY_SELECT)) == (KEY_START | KEY_SELECT)) {
         return 1 | 2;
     }
 
@@ -598,14 +612,14 @@ static int32_t live_frame_hook(void) {
                (unsigned long)(sc_bt3_heap_peak() >> 10),
                (unsigned long)(linearSpaceFree() >> 10));
 
-        if (g_cap_enabled && (g_live_frames % 30u) == 0u) {
+        if ((g_live_frames % 30u) == 0u) {
             FILE *tfp = fopen(BASE_SD_DIR "/live_telemetry.txt", "a");
             if (tfp != NULL) {
                 fprintf(tfp,
-                        "frm=%lu fight=%lu seq=%d fps=%.1f ms=%.1f sim=%.1f cpu=%.1f gpu=%.1f tris=%lu hp0=%d hp1=%d heap_pk_kib=%lu lin_free_kib=%lu\n",
-                        (unsigned long)g_live_frames, (unsigned long)g_live_fight_frames, (int)seq,
+                        "stg=%d frm=%lu fight=%lu seq=%d fps=%.1f ms=%.1f sim=%.1f cpu=%.1f gpu=%.1f tris=%lu hp0=%d hp1=%d ki0=%d ki1=%d heap_pk_kib=%lu lin_free_kib=%lu\n",
+                        (int)g_stage_id, (unsigned long)g_live_frames, (unsigned long)g_live_fight_frames, (int)seq,
                         g_live_fps, g_live_ms, g_live_sim_ms, (double)C3D_GetProcessingTime(), (double)C3D_GetDrawingTime(),
-                        (unsigned long)g_live_last_tris, (int)hp0, (int)hp1,
+                        (unsigned long)g_live_last_tris, (int)hp0, (int)hp1, (int)ki0, (int)ki1,
                         (unsigned long)(sc_bt3_heap_peak() >> 10), (unsigned long)(linearSpaceFree() >> 10));
                 fclose(tfp);
             }
@@ -652,6 +666,11 @@ static int run_live_battle(void) {
 
     if (setjmp(g_live_missing_jmp) != 0) {
         printf("\x1b[13;1HMissing AFS pt=%d id=%d", (int)g_live_missing_pt, (int)g_live_missing_id);
+        FILE *tfp = fopen(BASE_SD_DIR "/live_telemetry.txt", "a");
+        if (tfp != NULL) {
+            fprintf(tfp, "MISSING pt=%d id=%d\n", (int)g_live_missing_pt, (int)g_live_missing_id);
+            fclose(tfp);
+        }
         sc_vfs_set_missing_hook(NULL);
         sc_bt3_set_frame_hook(NULL);
         sc_bt3_set_pad_hook(NULL);
@@ -684,7 +703,7 @@ static int run_live_battle(void) {
 
     Battle_ClearWork();
     /* Mode 0 (1v1 Duel): Human P1 (side 0, control 0) vs Hard CPU (side 1, control 2). */
-    BattleSetup_SetRule(0, 0, 8, 5, 4, 0, 0);
+    BattleSetup_SetRule(0, 0, 8, 5, 4, g_stage_id, 0);
     BattleSetup_SetSide(0, 0, 0, 1, 1, 1, 0, NULL);
     BattleSetup_SetSide(1, 2, 1, 1, 1, 1, 0, NULL);
     BattleSetup_SetMember(0, 0, 0, 0, 0, CpuLevel_FromSetting(3), 100.0f, NULL);
@@ -834,13 +853,25 @@ int main(void) {
     Mtx_PerspTilt(&g_proj_world, C3D_AngleFromDegrees(55.0f), C3D_AspectRatioTop, 1.5f, 12000.0f, false);
 
     if (shaders_ok) {
-        int ok_s = sc_stage_load(BASE_SD_DIR "/stage_00.scstg", BASE_SD_DIR "/stage_00.sctex", &g_stage);
+        int ok_s = sc_stage_load(BASE_SD_DIR "/stage_16.scstg", BASE_SD_DIR "/stage_16.sctex", &g_stage);
+        if (ok_s) {
+            g_stage_id = 16;
+        } else {
+            ok_s = sc_stage_load(BASE_SD_DIR "/stage_00.scstg", BASE_SD_DIR "/stage_00.sctex", &g_stage);
+            g_stage_id = 0;
+        }
         int ok_f0 = sc_fighter_load(BASE_SD_DIR "/fighter_000.scmdl", BASE_SD_DIR "/fighter_000.sctex", &g_fighters[0]);
         int ok_f1 = sc_fighter_load(BASE_SD_DIR "/fighter_001.scmdl", BASE_SD_DIR "/fighter_001.sctex", &g_fighters[1]);
         g_assets_ok = ok_s && ok_f0 && ok_f1;
     }
 
     int sim_ok = g_assets_ok ? hydrate_sim_scdb() : 0;
+    if (sim_ok) {
+        FILE *tfp = fopen(BASE_SD_DIR "/live_telemetry.txt", "w");
+        if (tfp != NULL) {
+            fclose(tfp);
+        }
+    }
 
     FILE *cap_fp = fopen(CAP_FLAG_PATH, "rb");
     if (cap_fp != NULL) {
@@ -871,12 +902,13 @@ int main(void) {
         printf("\x1b[11;1HA: Pause Anim  START: Exit");
         run_showcase_loop();
     } else {
-        printf("\x1b[3;1HLive 1v1 (Goku Early vs Goku Mid)");
+        printf("\x1b[3;1HLive 1v1 (Stage %02d: Goku vs Goku)", (int)g_stage_id);
         printf("\x1b[4;1HTex VRAM : %4lu KiB  Spill: %3lu KiB",
                (unsigned long)total_vram_kb, (unsigned long)total_spill_kb);
         printf("\x1b[5;1HLinearFr : %5lu KiB", (unsigned long)(linearSpaceFree() >> 10));
         printf("\x1b[13;1HC-Pad:Move Y:Melee X:Ki B:Dash A:Guard");
-        printf("\x1b[14;1HL:Charge/Up  R:Super  START:Exit");
+        printf("\x1b[14;1HL:Charge/Sup R:Up Dn:Desc Up:B1");
+        printf("\x1b[15;1HB/START:SkipIntro START+SEL:Exit");
         run_live_battle();
     }
 
