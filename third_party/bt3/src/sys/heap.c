@@ -15,6 +15,11 @@ extern s32 gHeapDebugUnused;
 extern u8 D_3BE71C[];
 extern s32 gHeapUnk70[HEAP_COUNT];
 extern s32 gHeapUnk78[HEAP_COUNT];
+#ifdef PORT
+static u32 gPortHeapCur;
+static u32 gPortHeapPeak;
+static s32 gPortHeapFailed;
+#endif
 
 void Heap_ReportBadFree(void);
 
@@ -181,6 +186,9 @@ HeapBlock *Heap_AllocBlock(s32 size, u32 align, s32 fromTail, s32 heap) {
         block = Heap_SearchFromTail(need, heap);
     }
     if (block == NULL) {
+#ifdef PORT
+        gPortHeapFailed++;
+#endif
         return NULL;
     }
     if (block->dataSize - need > 0x80) {
@@ -199,6 +207,12 @@ HeapBlock *Heap_AllocBlock(s32 size, u32 align, s32 fromTail, s32 heap) {
         need = block->size;
     }
     Heap_InitUsedBlock(block, need, size, align, fromTail);
+#ifdef PORT
+    gPortHeapCur += (u32)block->size;
+    if (gPortHeapCur > gPortHeapPeak) {
+        gPortHeapPeak = gPortHeapCur;
+    }
+#endif
     return block;
 }
 
@@ -207,6 +221,13 @@ void Heap_FreeBlock(HeapBlock *block) {
     HeapBlock *next;
     s32 merge = 0;
 
+#ifdef PORT
+    if ((u32)block->size <= gPortHeapCur) {
+        gPortHeapCur -= (u32)block->size;
+    } else {
+        gPortHeapCur = 0u;
+    }
+#endif
     Heap_InitFreeBlock(block, block->size);
     prev = Heap_PrevBlock(block);
     next = Heap_NextBlock(block);
@@ -241,6 +262,11 @@ void Heap_Init(void) {
     gHeapDebugValue = 0;
     gHeapDebugFlag = 0;
     gHeapDebugUnused = 0;
+#ifdef PORT
+    gPortHeapCur = 0u;
+    gPortHeapPeak = 0u;
+    gPortHeapFailed = 0;
+#endif
     Heap_Create();
 }
 
@@ -384,5 +410,13 @@ void Port_HeapStats(u32 *used_out, u32 *total_out) {
     if (total_out != NULL) {
         *total_out = (u32)gHeapSize[0];
     }
+}
+
+u32 Port_HeapPeakBytes(void) {
+    return gPortHeapPeak;
+}
+
+s32 Port_HeapFailedAllocs(void) {
+    return gPortHeapFailed;
 }
 #endif

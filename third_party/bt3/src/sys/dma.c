@@ -150,12 +150,19 @@ s32 Dma_GetFreeSize(void) {
 
 /* Shrinks both buffers to 0x51000 bytes and hands their upper 0xAF000 bytes to the caller. */
 void Dma_LendBufferTails(u32 *tail0, u32 *tail1, s32 *size) {
+#if DMA_BUF_SIZE > 0x51000
     gDmaBufSize = 0x51000;
     gDmaBufEnd[0] = gDmaBuf[0] + 0x51000;
     gDmaBufEnd[1] = gDmaBuf[1] + 0x51000;
     *tail0 = gDmaBufEnd[0];
     *tail1 = gDmaBufEnd[1];
     *size = DMA_BUF_SIZE - 0x51000;
+#else
+    gDmaBufSize = DMA_BUF_SIZE;
+    *tail0 = 0;
+    *tail1 = 0;
+    *size = 0;
+#endif
 }
 
 /* Gives the buffers their full 1 MB back. */

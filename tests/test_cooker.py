@@ -531,5 +531,16 @@ class GsTexAndVifMeshTests(unittest.TestCase):
                     self.assertNotIn(toks[0], cook_scdb.FORBIDDEN_DIRECTIVES, f"{s_file.name}: {line}")
 
 
+    def test_sim_slice_file_ids_mapping(self) -> None:
+        ids = cooker.sim_slice_file_ids(stage=0, charas=(0, 1))
+        for required in (2, 3, 4, 5, 6, 8, 9, 10, 11, 0x14A, 0x14B, 0x14E, 0x171, 0x198,
+                         0x1BF, 0x1C0, 0x3C1, 0x3C2, 0x3C3, 0x590, 0x598, 0x599, 0x59A, 0x5A2, 0x5A3,
+                         0x5A4, 0xBDA, 0xBDB, 0xC7B, 0xC7C):
+            self.assertIn(required, ids)
+        self.assertEqual(ids, sorted(set(ids)))
+        self.assertEqual(cooker.map_file_id(0x171), (1, 0x170))
+        self.assertEqual(cooker.map_file_id(0x590), (1, 0x58F))
+
+
 if __name__ == "__main__":
     unittest.main()

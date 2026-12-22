@@ -53,6 +53,13 @@ extern OtView *gBtlCamView;
 
 /* Allocates the table, its packet memory and the head packets of both layers. */
 void Ot_Init(void) {
+#ifdef PORT
+    gOt = NULL;
+    gOtCur = NULL;
+    gOtFirst = NULL;
+    gOtZ = NULL;
+    gOtLast = NULL;
+#else
     void *buf;
 
     gOt = Heap_Alloc(sizeof(Ot), 0x20, 0, HEAP_ANY);
@@ -65,14 +72,23 @@ void Ot_Init(void) {
     Ot_ResetCursor();
     Ot_InitLayers();
     Ot_ResetEntries(gOtFirst->layer, OT_ENTRY_COUNT);
+#endif
 }
 
 /* Frees everything Ot_Init allocated. */
 void Ot_Term(void) {
+#ifdef PORT
+    gOt = NULL;
+    gOtCur = NULL;
+    gOtFirst = NULL;
+    gOtZ = NULL;
+    gOtLast = NULL;
+#else
     Ot_FreeLayers();
     Heap_Free(gOt->buf);
     Heap_Free(gOt);
     gOt = NULL;
+#endif
 }
 
 /* Default blend equations of the two layers (see the table at the top). */
@@ -102,6 +118,11 @@ void Ot_ResetCursor(void) {
 s32 Ot_Reset(void) {
     OtSlot **slots;
 
+#ifdef PORT
+    if (gOt == NULL) {
+        return 1;
+    }
+#endif
     gOt->cur = 0;
     slots = &gOt->slots[gOt->cur];
     gOtFirst = slots[0];
@@ -166,6 +187,11 @@ void Ot_Link(OtEntry *entry, s32 count) {
 
 /* Draws what was queued this frame (unless the battle hides it) and empties the table. */
 s32 Ot_Draw(void) {
+#ifdef PORT
+    if (gOt == NULL) {
+        return 0;
+    }
+#endif
     Ot_Link(gOtFirst->layer, OT_ENTRY_COUNT);
     if (BtlStage_IsReady()) {
         Ot_Send();
