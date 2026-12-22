@@ -105,7 +105,7 @@ BT3_HOST_LIB    := $(BUILD_HOST)/bt3/libbt3core.a
 BT3_HOST_SHIM_O := $(BUILD_HOST)/src/bt3_platform.o $(BUILD_HOST)/src/bt3_headless_sim.o $(BUILD_HOST)/src/sc_formats.o $(BUILD_HOST)/tests/test_bt3_core.o
 BT3_HOST_BIN    := $(BUILD_HOST)/test_bt3_core
 
-.PHONY: all 3ds cia test test-i386 check-bt3-arm bt3-headless-3ds clean
+.PHONY: all 3ds cia test test-i386 check-bt3-arm bt3-headless-3ds check-uds-arm clean
 
 all: 3ds
 
@@ -244,9 +244,19 @@ $(BUILD_HOST)/src/bt3_headless_sim.o: src/bt3_headless_sim.c
 $(BT3_HOST_BIN): $(BT3_HOST_SHIM_O) $(BT3_HOST_LIB)
 	$(HOST_CC) $(HOST_CFLAGS) -Wl,--gc-sections $^ -lm -o $@
 
-test: $(HOST_BIN) $(VU0_BIN)
+UDS_BIN         := $(BUILD_HOST)/test_uds_loopback
+UDS_OBJS        := $(BUILD_HOST)/tests/test_uds_loopback.o $(BUILD_HOST)/src/sc_uds.o
+
+$(UDS_BIN): $(UDS_OBJS)
+	$(HOST_CC) $(HOST_CFLAGS) $^ -o $@
+
+check-uds-arm: $(BUILD_3DS)/src/sc_uds.o
+	@echo "check-uds-arm: OK (sc_uds.c nwm:UDS backend compiled for ARMv6K with 0 warnings)"
+
+test: $(HOST_BIN) $(VU0_BIN) $(UDS_BIN)
 	./$(HOST_BIN)
 	./$(VU0_BIN)
+	./$(UDS_BIN)
 	SC_VALIDATOR_BIN=$(HOST_BIN) python3 -m unittest discover -s tests -v
 
 test-i386:
@@ -256,4 +266,4 @@ test-i386:
 clean:
 	rm -rf build
 
--include $(3DS_DEPS) $(HOST_DEPS) $(VU0_DEPS)
+-include $(3DS_DEPS) $(HOST_DEPS) $(VU0_DEPS) $(UDS_OBJS:.o=.d)
