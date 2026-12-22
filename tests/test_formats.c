@@ -168,6 +168,66 @@ static void test_scdb_roundtrip_and_errors(void) {
     assert(sc_scdb_validate(blob, sizeof(blob) - 1u, &out_db) == SC_ERR_BAD_SIZE);
 }
 
+static void test_scad_roundtrip_and_errors(void) {
+    static const int16_t pcm0[4] = { 0, 12000, -12000, 4000 };     // 4 mono samples = 8 B
+    static const int16_t pcm1[4] = { 100, -100, 200, -200 };       // 2 stereo frames = 8 B
+
+    const uint32_t data_ofs = (uint32_t)(sizeof(ScAudioHeader) + 2u * sizeof(ScAudioEntry));
+    const size_t payload_sz = (size_t)data_ofs + sizeof(pcm0) + sizeof(pcm1);
+    uint8_t *blob = (uint8_t *)calloc(1u, sizeof(ScHeader) + payload_sz);
+    assert(blob != NULL);
+
+    uint8_t *payload = blob + sizeof(ScHeader);
+    ScAudioHeader aud = {
+        .entry_count = 2u,
+        .sample_rate = SC_AUDIO_DEFAULT_RATE,
+        .data_offset = data_ofs,
+        .reserved = 0u,
+    };
+    ScAudioEntry ents[2] = {
+        { 10u, data_ofs, sizeof(pcm0), 4u, 0u, 4u, 1u, SC_AUDIO_FLAG_LOOP, SC_AUDIO_DEFAULT_RATE },
+        { 25u, data_ofs + (uint32_t)sizeof(pcm0), sizeof(pcm1), 2u, 0u, 2u, 2u, SC_AUDIO_FLAG_STREAM, SC_AUDIO_DEFAULT_RATE },
+    };
+    memcpy(payload, &aud, sizeof(aud));
+    memcpy(payload + sizeof(aud), ents, sizeof(ents));
+    memcpy(payload + data_ofs, pcm0, sizeof(pcm0));
+    memcpy(payload + data_ofs + sizeof(pcm0), pcm1, sizeof(pcm1));
+
+    ScHeader hdr = {
+        .magic = SC_MAGIC_SCAD,
+        .version = SC_FORMAT_VERSION,
+        .flags = 0u,
+        .payload_size = (uint32_t)payload_sz,
+        .crc32 = sc_crc32(payload, payload_sz),
+    };
+    memcpy(blob, &hdr, sizeof(hdr));
+
+    ScAudioHeader out_aud;
+    ScAudioEntry found;
+    assert(sc_scad_validate(blob, sizeof(ScHeader) + payload_sz, &out_aud) == SC_OK);
+    assert(out_aud.entry_count == 2u && out_aud.sample_rate == SC_AUDIO_DEFAULT_RATE);
+    assert(sc_scad_find(blob, sizeof(ScHeader) + payload_sz, 25u, &found) == SC_OK);
+    assert(found.channels == 2u && found.sample_count == 2u && (found.flags & SC_AUDIO_FLAG_STREAM));
+    assert(sc_scad_find(blob, sizeof(ScHeader) + payload_sz, 99u, &found) == SC_ERR_NOT_FOUND);
+
+    // Unsorted IDs -> SC_ERR_BAD_ORDER.
+    ents[1].sound_id = 5u;
+    memcpy(payload + sizeof(aud), ents, sizeof(ents));
+    hdr.crc32 = sc_crc32(payload, payload_sz);
+    memcpy(blob, &hdr, sizeof(hdr));
+    assert(sc_scad_validate(blob, sizeof(ScHeader) + payload_sz, &out_aud) == SC_ERR_BAD_ORDER);
+
+    // Invalid channels -> SC_ERR_BAD_SIZE.
+    ents[1].sound_id = 25u;
+    ents[1].channels = 3u;
+    memcpy(payload + sizeof(aud), ents, sizeof(ents));
+    hdr.crc32 = sc_crc32(payload, payload_sz);
+    memcpy(blob, &hdr, sizeof(hdr));
+    assert(sc_scad_validate(blob, sizeof(ScHeader) + payload_sz, &out_aud) == SC_ERR_BAD_SIZE);
+
+    free(blob);
+}
+
 static uint8_t *read_whole_file(const char *path, size_t *out_len) {
     FILE *fp = fopen(path, "rb");
     if (fp == NULL) {
@@ -278,6 +338,12 @@ static int verify_cooked_asset(const char *mode, const char *path) {
             printf("SCDB OK runs=%u bytes=%u hash=0x%016llx\n",
                    db.run_count, db.data_bytes, (unsigned long long)db.manifest_hash);
         }
+    } else if (strcmp(mode, "--scad") == 0) {
+        ScAudioHeader aud;
+        st = sc_scad_validate(buf, nread, &aud);
+        if (st == SC_OK) {
+            printf("SCAD OK count=%u rate=%u\n", aud.entry_count, aud.sample_rate);
+        }
     } else {
         free(buf);
         return 2;
@@ -297,7 +363,8 @@ int main(int argc, char **argv) {
     }
     if (argc == 3 &&
         (strcmp(argv[1], "--sctx") == 0 || strcmp(argv[1], "--scmd") == 0 ||
-         strcmp(argv[1], "--scst") == 0 || strcmp(argv[1], "--scdb") == 0)) {
+         strcmp(argv[1], "--scst") == 0 || strcmp(argv[1], "--scdb") == 0 ||
+         strcmp(argv[1], "--scad") == 0)) {
         return verify_cooked_asset(argv[1], argv[2]);
     }
     if (argc == 3) {
@@ -312,6 +379,7 @@ int main(int argc, char **argv) {
     test_in_memory_roundtrip();
     test_scpk_validate_and_find();
     test_scdb_roundtrip_and_errors();
+    test_scad_roundtrip_and_errors();
     printf("test_formats: PASS\n");
     return 0;
 }

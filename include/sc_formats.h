@@ -170,6 +170,31 @@ typedef struct ScDataRun {
     uint32_t len;
 } ScDataRun;
 
+#define SC_AUDIO_DEFAULT_RATE 22050u
+#define SC_AUDIO_MIN_RATE     8000u
+#define SC_AUDIO_MAX_RATE     48000u
+#define SC_AUDIO_FLAG_LOOP    (1u << 0)
+#define SC_AUDIO_FLAG_STREAM  (1u << 1)
+
+typedef struct ScAudioHeader {
+    uint32_t entry_count;
+    uint32_t sample_rate;  /* Default bank rate (typically 22050 Hz PCM16) */
+    uint32_t data_offset;  /* Payload-relative offset to PCM16 section (4-byte aligned) */
+    uint32_t reserved;
+} ScAudioHeader;
+
+typedef struct ScAudioEntry {
+    uint32_t sound_id;     /* Sorted strictly ascending for binary lookup */
+    uint32_t pcm_offset;   /* Payload-relative byte offset (4-byte aligned) */
+    uint32_t pcm_size;     /* Byte length of interleaved signed PCM16 samples */
+    uint32_t sample_count; /* Sample frames per channel */
+    uint32_t loop_start;   /* Loop start frame (<= loop_end) */
+    uint32_t loop_end;     /* Loop end frame (<= sample_count) */
+    uint16_t channels;     /* 1 = mono, 2 = stereo */
+    uint16_t flags;        /* SC_AUDIO_FLAG_* */
+    uint32_t sample_rate;  /* Per-entry rate (Hz) */
+} ScAudioEntry;
+
 _Static_assert(sizeof(ScHeader) == 16u, "ScHeader must be exactly 16 bytes");
 _Static_assert(offsetof(ScHeader, magic) == 0u, "ScHeader.magic offset mismatch");
 _Static_assert(offsetof(ScHeader, version) == 4u, "ScHeader.version offset mismatch");
@@ -214,6 +239,13 @@ _Static_assert(offsetof(ScStageVertex, r) == 20u, "ScStageVertex.r offset mismat
 _Static_assert(sizeof(ScDbHeader) == 16u, "ScDbHeader must be exactly 16 bytes");
 _Static_assert(offsetof(ScDbHeader, manifest_hash) == 8u, "ScDbHeader.manifest_hash offset mismatch");
 
+_Static_assert(sizeof(ScAudioHeader) == 16u, "ScAudioHeader must be exactly 16 bytes");
+_Static_assert(offsetof(ScAudioHeader, data_offset) == 8u, "ScAudioHeader.data_offset offset mismatch");
+_Static_assert(sizeof(ScAudioEntry) == 32u, "ScAudioEntry must be exactly 32 bytes");
+_Static_assert(offsetof(ScAudioEntry, pcm_offset) == 4u, "ScAudioEntry.pcm_offset offset mismatch");
+_Static_assert(offsetof(ScAudioEntry, channels) == 24u, "ScAudioEntry.channels offset mismatch");
+_Static_assert(offsetof(ScAudioEntry, sample_rate) == 28u, "ScAudioEntry.sample_rate offset mismatch");
+
 uint32_t sc_crc32(const uint8_t *data, size_t len);
 ScStatus sc_header_parse(const uint8_t *buf, size_t buf_len, uint32_t expected_magic, ScHeader *out_hdr);
 ScStatus sc_pack_validate(const uint8_t *buf, size_t buf_len, ScPackHeader *out_pack);
@@ -225,5 +257,7 @@ ScStatus sc_scdb_validate(const uint8_t *buf, size_t buf_len, ScDbHeader *out_db
 ScStatus sc_scdb_apply_runs(const uint8_t *buf, size_t buf_len,
                             const ScDataRun *runs, uint32_t run_count,
                             uint64_t expected_manifest_hash);
+ScStatus sc_scad_validate(const uint8_t *buf, size_t buf_len, ScAudioHeader *out_aud);
+ScStatus sc_scad_find(const uint8_t *buf, size_t buf_len, uint32_t sound_id, ScAudioEntry *out_entry);
 
 #endif /* SC_FORMATS_H */
