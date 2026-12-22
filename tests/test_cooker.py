@@ -15,6 +15,7 @@ COOKER = ROOT / "tools" / "cooker.py"
 C_VALIDATOR = ROOT / "build" / "host" / "test_formats"
 
 sys.path.insert(0, str(ROOT / "tools"))
+import cook_3ds  # noqa: E402
 import cooker  # noqa: E402
 import gs_tex  # noqa: E402
 import vif_mesh  # noqa: E402
@@ -380,6 +381,105 @@ class GsTexAndVifMeshTests(unittest.TestCase):
         self.assertEqual(len(model.chunks), 1)
         self.assertEqual(len(model.chunks[0].indices), 3)  # 2 strip tris - 1 degenerate = 1 tri
         self.assertEqual(model.nan_count, 0)
+
+    def test_cooked_3ds_formats_python_to_c_roundtrip(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            td = pathlib.Path(tmp)
+            res_py = subprocess.run(
+                ["python3", str(COOKER), "emit-test-3ds", str(td)],
+                check=False,
+                capture_output=True,
+                text=True,
+            )
+            self.assertEqual(res_py.returncode, 0, res_py.stderr)
+
+            for flag, fname, expected in [
+                ("--sctx", "test.sctex", "SCTX OK count=1"),
+                ("--scmd", "test.scmdl", "SCMD OK bones=1 parts=1 verts=3 indices=3"),
+                ("--scst", "test.scstg", "SCST OK groups=1 meshes=1 verts=3 indices=3"),
+            ]:
+                path = td / fname
+                res_c = subprocess.run(
+                    [str(C_VALIDATOR), flag, str(path)],
+                    check=False,
+                    capture_output=True,
+                    text=True,
+                )
+                self.assertEqual(res_c.returncode, 0, res_c.stderr)
+                self.assertIn(expected, res_c.stdout)
+
+                # Flip one byte -> CRC rejection.
+                raw = bytearray(path.read_bytes())
+                raw[-1] ^= 0x04
+                path.write_bytes(raw)
+                bad = subprocess.run(
+                    [str(C_VALIDATOR), flag, str(path)],
+                    check=False,
+                    capture_output=True,
+                    text=True,
+                )
+                self.assertNotEqual(bad.returncode, 0)
+
+    def test_stage_layer_classification_and_sort_order(self) -> None:
+        self.assertEqual(cook_3ds._stage_group_to_layer(0, False), cook_3ds.SC_LAYER_SKY)
+        self.assertEqual(cook_3ds._stage_group_to_layer(1, True), cook_3ds.SC_LAYER_SKY)
+        self.assertEqual(cook_3ds._stage_group_to_layer(2, False), cook_3ds.SC_LAYER_OPAQUE)
+        self.assertEqual(cook_3ds._stage_group_to_layer(2, True), cook_3ds.SC_LAYER_ALPHATEST)
+        for gid in (3, 4, 5):
+            self.assertEqual(cook_3ds._stage_group_to_layer(gid, False), cook_3ds.SC_LAYER_BLEND)
+            self.assertEqual(cook_3ds._stage_group_to_layer(gid, True), cook_3ds.SC_LAYER_BLEND)
+
+        def _mk_tex(idx: int, alpha: int) -> gs_tex.DecodedTexture:
+            info = gs_tex.TexEntryInfo(idx, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, gs_tex.PSM_CT32, 0, 0)
+            return gs_tex.DecodedTexture(info=info, width=1, height=1, rgba=bytes([255, 255, 255, alpha]))
+
+        def _mk_chunk(name: str, gid: int, tid: int) -> vif_mesh.MeshChunk:
+            verts = [
+                vif_mesh.MeshVertex(0.0, 0.0, 0.0, 0.0, 0.0),
+                vif_mesh.MeshVertex(1.0, 0.0, 0.0, 1.0, 0.0),
+                vif_mesh.MeshVertex(0.0, 1.0, 0.0, 0.0, 1.0),
+            ]
+            return vif_mesh.MeshChunk(name=name, tex_index=tid, bone_id=gid, vertices=verts, indices=[0, 1, 2])
+
+        model = vif_mesh.ParsedModel(
+            kind="stage",
+            chunks=[
+                _mk_chunk("g5", 5, 0),
+                _mk_chunk("g1_sky2", 1, 1),
+                _mk_chunk("g2_cutout", 2, 1),
+                _mk_chunk("g4", 4, 0),
+                _mk_chunk("g2_opaque", 2, 0),
+                _mk_chunk("g0_sky1", 0, 0),
+                _mk_chunk("g3", 3, 0),
+            ],
+            bones=[],
+            textures=[_mk_tex(0, 255), _mk_tex(1, 0)],
+            bbox_min=(0.0, 0.0, 0.0),
+            bbox_max=(1.0, 1.0, 1.0),
+            nan_count=0,
+            skipped_batches=0,
+        )
+        blob = cook_3ds.cook_scst(model)
+        mesh_count = struct.unpack_from("<I", blob, 16 + 4)[0]
+        meshes_ofs = struct.unpack_from("<I", blob, 16 + 16)[0]
+        emitted = []
+        for i in range(mesh_count):
+            gid, tid, layer, _flags, _iofs, _icnt, _vbase, _res = cook_3ds.SC_STAGE_MESH.unpack_from(
+                blob, 16 + meshes_ofs + i * cook_3ds.SC_STAGE_MESH.size
+            )
+            emitted.append((layer, gid, tid))
+        self.assertEqual(
+            emitted,
+            [
+                (cook_3ds.SC_LAYER_SKY, 0, 0),
+                (cook_3ds.SC_LAYER_SKY, 1, 1),
+                (cook_3ds.SC_LAYER_OPAQUE, 2, 0),
+                (cook_3ds.SC_LAYER_ALPHATEST, 2, 1),
+                (cook_3ds.SC_LAYER_BLEND, 3, 0),
+                (cook_3ds.SC_LAYER_BLEND, 4, 0),
+                (cook_3ds.SC_LAYER_BLEND, 5, 0),
+            ],
+        )
 
 
 if __name__ == "__main__":

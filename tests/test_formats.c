@@ -188,9 +188,54 @@ static int verify_scpk_lookup(const char *path, const char *id_str) {
     return 0;
 }
 
+static int verify_cooked_asset(const char *mode, const char *path) {
+    size_t nread = 0u;
+    uint8_t *buf = read_whole_file(path, &nread);
+    if (buf == NULL) {
+        return 1;
+    }
+
+    ScStatus st = SC_ERR_NULL;
+    if (strcmp(mode, "--sctx") == 0) {
+        ScTexHeader tex;
+        st = sc_tex_validate(buf, nread, &tex);
+        if (st == SC_OK) {
+            printf("SCTX OK count=%u\n", tex.tex_count);
+        }
+    } else if (strcmp(mode, "--scmd") == 0) {
+        ScFighterHeader f;
+        st = sc_fighter_validate(buf, nread, &f);
+        if (st == SC_OK) {
+            printf("SCMD OK bones=%u parts=%u verts=%u indices=%u\n",
+                   f.bone_count, f.part_count, f.vertex_count, f.index_count);
+        }
+    } else if (strcmp(mode, "--scst") == 0) {
+        ScStageHeader s;
+        st = sc_stage_validate(buf, nread, &s);
+        if (st == SC_OK) {
+            printf("SCST OK groups=%u meshes=%u verts=%u indices=%u\n",
+                   s.group_count, s.mesh_count, s.vertex_count, s.index_count);
+        }
+    } else {
+        free(buf);
+        return 2;
+    }
+
+    free(buf);
+    if (st != SC_OK) {
+        fprintf(stderr, "%s failed with status %d\n", mode, (int)st);
+        return 1;
+    }
+    return 0;
+}
+
 int main(int argc, char **argv) {
     if (argc == 4 && strcmp(argv[1], "--scpk") == 0) {
         return verify_scpk_lookup(argv[2], argv[3]);
+    }
+    if (argc == 3 &&
+        (strcmp(argv[1], "--sctx") == 0 || strcmp(argv[1], "--scmd") == 0 || strcmp(argv[1], "--scst") == 0)) {
+        return verify_cooked_asset(argv[1], argv[2]);
     }
     if (argc == 3) {
         if (strlen(argv[2]) != 4) {

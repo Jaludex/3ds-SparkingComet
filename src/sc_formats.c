@@ -118,3 +118,146 @@ ScStatus sc_pack_find(const uint8_t *buf, size_t buf_len, uint32_t file_id, ScPa
 
     return SC_ERR_NOT_FOUND;
 }
+
+// ---- Overflow-safe span helper ----
+
+static int sc_span_ok(size_t offset, size_t count, size_t elem_size, size_t total_size) {
+    if (offset > total_size) {
+        return 0;
+    }
+    if (elem_size != 0u && count > (total_size - offset) / elem_size) {
+        return 0;
+    }
+    return 1;
+}
+
+static int sc_is_pow2_dim(uint16_t dim) {
+    return dim >= 8u && dim <= 512u && (dim & (dim - 1u)) == 0u;
+}
+
+// ---- SCTX texture pack validation ----
+
+ScStatus sc_tex_validate(const uint8_t *buf, size_t buf_len, ScTexHeader *out_tex) {
+    ScHeader hdr;
+    ScStatus st = sc_header_parse(buf, buf_len, SC_MAGIC_SCTX, &hdr);
+    if (st != SC_OK) {
+        return st;
+    }
+    size_t payload_sz = (size_t)hdr.payload_size;
+    if (payload_sz < sizeof(ScTexHeader)) {
+        return SC_ERR_BAD_SIZE;
+    }
+
+    const uint8_t *payload = buf + sizeof(ScHeader);
+    ScTexHeader tex;
+    memcpy(&tex, payload, sizeof(tex));
+    if (!sc_span_ok(sizeof(ScTexHeader), tex.tex_count, sizeof(ScTexEntry), payload_sz)) {
+        return SC_ERR_BAD_SIZE;
+    }
+
+    const uint8_t *entries = payload + sizeof(ScTexHeader);
+    for (uint32_t i = 0u; i < tex.tex_count; ++i) {
+        ScTexEntry ent;
+        memcpy(&ent, entries + (size_t)i * sizeof(ScTexEntry), sizeof(ent));
+        if (ent.fmt > (uint16_t)SC_TEX_RGBA8 || !sc_is_pow2_dim(ent.width) || !sc_is_pow2_dim(ent.height)) {
+            return SC_ERR_BAD_SIZE;
+        }
+        if ((ent.data_offset & 15u) != 0u || !sc_span_ok(ent.data_offset, ent.data_size, 1u, payload_sz)) {
+            return SC_ERR_BAD_SIZE;
+        }
+    }
+
+    if (out_tex != NULL) {
+        *out_tex = tex;
+    }
+    return SC_OK;
+}
+
+// ---- SCMD fighter model validation ----
+
+ScStatus sc_fighter_validate(const uint8_t *buf, size_t buf_len, ScFighterHeader *out_f) {
+    ScHeader hdr;
+    ScStatus st = sc_header_parse(buf, buf_len, SC_MAGIC_SCMD, &hdr);
+    if (st != SC_OK) {
+        return st;
+    }
+    size_t payload_sz = (size_t)hdr.payload_size;
+    if (payload_sz < sizeof(ScFighterHeader)) {
+        return SC_ERR_BAD_SIZE;
+    }
+
+    const uint8_t *payload = buf + sizeof(ScHeader);
+    ScFighterHeader f;
+    memcpy(&f, payload, sizeof(f));
+
+    if ((f.bones_offset & 3u) != 0u || (f.parts_offset & 3u) != 0u ||
+        (f.verts_offset & 3u) != 0u || (f.indices_offset & 3u) != 0u) {
+        return SC_ERR_BAD_SIZE;
+    }
+    if (!sc_span_ok(f.bones_offset, f.bone_count, sizeof(ScFighterBone), payload_sz) ||
+        !sc_span_ok(f.parts_offset, f.part_count, sizeof(ScFighterPart), payload_sz) ||
+        !sc_span_ok(f.verts_offset, f.vertex_count, sizeof(ScFighterVertex), payload_sz) ||
+        !sc_span_ok(f.indices_offset, f.index_count, sizeof(uint16_t), payload_sz)) {
+        return SC_ERR_BAD_SIZE;
+    }
+
+    const uint8_t *parts = payload + f.parts_offset;
+    for (uint32_t i = 0u; i < f.part_count; ++i) {
+        ScFighterPart part;
+        memcpy(&part, parts + (size_t)i * sizeof(ScFighterPart), sizeof(part));
+        if (f.bone_count > 0u && part.bone_index >= f.bone_count) {
+            return SC_ERR_BAD_SIZE;
+        }
+        if (part.vertex_base > f.vertex_count ||
+            !sc_span_ok(part.index_offset, part.index_count, 1u, f.index_count)) {
+            return SC_ERR_BAD_SIZE;
+        }
+    }
+
+    if (out_f != NULL) {
+        *out_f = f;
+    }
+    return SC_OK;
+}
+
+// ---- SCST stage model validation ----
+
+ScStatus sc_stage_validate(const uint8_t *buf, size_t buf_len, ScStageHeader *out_s) {
+    ScHeader hdr;
+    ScStatus st = sc_header_parse(buf, buf_len, SC_MAGIC_SCST, &hdr);
+    if (st != SC_OK) {
+        return st;
+    }
+    size_t payload_sz = (size_t)hdr.payload_size;
+    if (payload_sz < sizeof(ScStageHeader)) {
+        return SC_ERR_BAD_SIZE;
+    }
+
+    const uint8_t *payload = buf + sizeof(ScHeader);
+    ScStageHeader s;
+    memcpy(&s, payload, sizeof(s));
+
+    if ((s.meshes_offset & 3u) != 0u || (s.verts_offset & 3u) != 0u || (s.indices_offset & 3u) != 0u) {
+        return SC_ERR_BAD_SIZE;
+    }
+    if (!sc_span_ok(s.meshes_offset, s.mesh_count, sizeof(ScStageMesh), payload_sz) ||
+        !sc_span_ok(s.verts_offset, s.vertex_count, sizeof(ScStageVertex), payload_sz) ||
+        !sc_span_ok(s.indices_offset, s.index_count, sizeof(uint16_t), payload_sz)) {
+        return SC_ERR_BAD_SIZE;
+    }
+
+    const uint8_t *meshes = payload + s.meshes_offset;
+    for (uint32_t i = 0u; i < s.mesh_count; ++i) {
+        ScStageMesh m;
+        memcpy(&m, meshes + (size_t)i * sizeof(ScStageMesh), sizeof(m));
+        if (m.layer > (uint16_t)SC_LAYER_BLEND || m.vertex_base > s.vertex_count ||
+            !sc_span_ok(m.index_offset, m.index_count, 1u, s.index_count)) {
+            return SC_ERR_BAD_SIZE;
+        }
+    }
+
+    if (out_s != NULL) {
+        *out_s = s;
+    }
+    return SC_OK;
+}

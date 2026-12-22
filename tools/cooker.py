@@ -594,6 +594,76 @@ def _cmd_cook_obj(args: argparse.Namespace) -> int:
     return 0
 
 
+def _cmd_cook_slice(args: argparse.Namespace) -> int:
+    import cook_3ds
+
+    fighters = [parse_id(tok) for tok in args.fighters.split(",") if tok.strip()]
+    if not fighters:
+        raise ValueError("Provide at least one fighter ID in --fighters")
+    cook_3ds.cook_vertical_slice(
+        args.iso,
+        args.out,
+        stage_id=args.stage,
+        fighter_ids=fighters,
+        extracted_dir=args.extracted_dir,
+        force=args.force,
+    )
+    return 0
+
+
+def _cmd_emit_test_3ds(args: argparse.Namespace) -> int:
+    import cook_3ds
+    import gs_tex
+    import vif_mesh
+
+    args.out_dir.mkdir(parents=True, exist_ok=True)
+    # 1. Synthetic SCTX (16x16 RGBA4 fallback so CI runs without tex3ds).
+    info = gs_tex.TexEntryInfo(0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 16, 16, 1, 0, 0, 0)
+    tex = gs_tex.DecodedTexture(info=info, width=16, height=16, rgba=bytes([255, 128, 32, 255]) * 256)
+    sctx, _ = cook_3ds.cook_sctx([tex], use_tex3ds=False)
+    (args.out_dir / "test.sctex").write_bytes(sctx)
+
+    # 2. Synthetic SCMD (1 bone, 1 triangle).
+    f_model = vif_mesh.ParsedModel(
+        kind="fighter",
+        bones=[vif_mesh.BoneInfo(0, -1, 0, 1, (0.0, 0.0, 0.0, 1.0), (0.0, 0.0, 0.0, 1.0))],
+        chunks=[
+            vif_mesh.MeshChunk(
+                name="part0",
+                tex_index=0,
+                bone_id=0,
+                vertices=[
+                    vif_mesh.MeshVertex(0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, weight_a=1.0),
+                    vif_mesh.MeshVertex(1.0, 0.0, 0.0, 1.0, 0.0, 0.0, 1.0, 0.0, weight_a=0.5),
+                    vif_mesh.MeshVertex(0.0, -1.0, 0.0, 0.0, -1.0, 0.0, 1.0, 0.0, weight_a=0.0),
+                ],
+                indices=[0, 1, 2],
+            )
+        ],
+    )
+    (args.out_dir / "test.scmdl").write_bytes(cook_3ds.cook_scmd(f_model))
+
+    # 3. Synthetic SCST (1 opaque mesh, 1 triangle).
+    s_model = vif_mesh.ParsedModel(
+        kind="stage",
+        chunks=[
+            vif_mesh.MeshChunk(
+                name="grp2_t00",
+                tex_index=0,
+                bone_id=2,
+                vertices=[
+                    vif_mesh.MeshVertex(-10.0, 0.0, -10.0, 0.0, 0.0, r=255, g=255, b=255, a=255),
+                    vif_mesh.MeshVertex(10.0, 0.0, -10.0, 1.0, 0.0, r=200, g=220, b=255, a=255),
+                    vif_mesh.MeshVertex(0.0, 0.0, 10.0, 0.5, -1.0, r=180, g=255, b=180, a=255),
+                ],
+                indices=[0, 1, 2],
+            )
+        ],
+    )
+    (args.out_dir / "test.scstg").write_bytes(cook_3ds.cook_scst(s_model))
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="3ds-SparkingComet offline asset cooker & ISO verifier")
     sub = parser.add_subparsers(dest="cmd", required=True)
@@ -632,6 +702,17 @@ def main(argv: list[str] | None = None) -> int:
     p_obj.add_argument("--extracted-dir", type=pathlib.Path, default=None, help="Optional AFS extraction cache dir")
     p_obj.add_argument("--force", action="store_true", help="Ignore existing cache files and re-read from ISO")
 
+    p_slice = sub.add_parser("cook-slice", help="Cook a stage and fighters into 3DS .scstg/.scmdl/.sctex files")
+    p_slice.add_argument("iso", type=pathlib.Path, help="Path to SLUS-21678 .iso image")
+    p_slice.add_argument("--out", type=pathlib.Path, required=True, help="Output directory (e.g. sdmc:/3ds/SparkingComet)")
+    p_slice.add_argument("--stage", type=int, default=0, help="Stage index (default: 0)")
+    p_slice.add_argument("--fighters", default="0,1", help="Comma-separated fighter indices (default: 0,1)")
+    p_slice.add_argument("--extracted-dir", type=pathlib.Path, default=None, help="Optional AFS extraction cache dir")
+    p_slice.add_argument("--force", action="store_true", help="Ignore existing cache files and re-read from ISO")
+
+    p_t3ds = sub.add_parser("emit-test-3ds", help="Emit synthetic SCTX/SCMD/SCST binaries for CI round-trip tests")
+    p_t3ds.add_argument("out_dir", type=pathlib.Path, help="Destination directory")
+
     args = parser.parse_args(argv)
 
     try:
@@ -668,6 +749,12 @@ def main(argv: list[str] | None = None) -> int:
 
         if args.cmd == "cook-obj":
             return _cmd_cook_obj(args)
+
+        if args.cmd == "cook-slice":
+            return _cmd_cook_slice(args)
+
+        if args.cmd == "emit-test-3ds":
+            return _cmd_emit_test_3ds(args)
     except (ValueError, IndexError) as exc:
         print(f"Error: {exc}", file=sys.stderr)
         return 1
