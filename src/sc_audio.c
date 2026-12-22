@@ -175,6 +175,7 @@ ScStatus sc_audio_bank_load_mem(const uint8_t *buf, size_t len, ScAudioBank *out
 }
 
 ScStatus sc_audio_bank_load_file(const char *path, ScAudioBank *out_bank) {
+    /* shortcut: loads whole bank into linearAlloc (fits SFX banks), upgrade to double-buffer streaming in sc_audio_tick() for full-length BGM tracks. */
     if (path == NULL || out_bank == NULL) {
         return SC_ERR_NULL;
     }
@@ -233,13 +234,34 @@ void sc_audio_bank_free(ScAudioBank *bank) {
 
 // ---- Playback ----
 
+// O(log N) lookup on an already-validated bank (avoids re-running full-blob CRC32 per SFX trigger).
+static int scad_find_in_validated_bank(const ScAudioBank *bank, uint32_t sound_id, ScAudioEntry *out_entry) {
+    const uint8_t *entries = bank->blob + sizeof(ScHeader) + sizeof(ScAudioHeader);
+    uint32_t lo = 0u;
+    uint32_t hi = bank->header.entry_count;
+    while (lo < hi) {
+        uint32_t mid = lo + (hi - lo) / 2u;
+        ScAudioEntry ent;
+        memcpy(&ent, entries + (size_t)mid * sizeof(ScAudioEntry), sizeof(ent));
+        if (ent.sound_id < sound_id) {
+            lo = mid + 1u;
+        } else if (ent.sound_id > sound_id) {
+            hi = mid;
+        } else {
+            *out_entry = ent;
+            return 1;
+        }
+    }
+    return 0;
+}
+
 int sc_audio_play_sfx(ScAudioSystem *sys, const ScAudioBank *bank,
                       uint32_t sound_id, uint8_t volume, uint8_t pan) {
     if (sys == NULL || !sys->initialized || bank == NULL || !bank->loaded) {
         return -1;
     }
     ScAudioEntry ent;
-    if (sc_scad_find(bank->blob, bank->blob_size, sound_id, &ent) != SC_OK) {
+    if (!scad_find_in_validated_bank(bank, sound_id, &ent)) {
         return -1;
     }
     if (ent.sample_count == 0u) {
@@ -280,7 +302,7 @@ int sc_audio_play_bgm(ScAudioSystem *sys, const ScAudioBank *bank,
         return 0;
     }
     ScAudioEntry ent;
-    if (sc_scad_find(bank->blob, bank->blob_size, sound_id, &ent) != SC_OK) {
+    if (!scad_find_in_validated_bank(bank, sound_id, &ent)) {
         return 0;
     }
     if (ent.sample_count == 0u) {
