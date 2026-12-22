@@ -105,7 +105,7 @@ BT3_HOST_LIB    := $(BUILD_HOST)/bt3/libbt3core.a
 BT3_HOST_SHIM_O := $(BUILD_HOST)/src/bt3_platform.o $(BUILD_HOST)/src/bt3_headless_sim.o $(BUILD_HOST)/src/sc_formats.o $(BUILD_HOST)/tests/test_bt3_core.o
 BT3_HOST_BIN    := $(BUILD_HOST)/test_bt3_core
 
-.PHONY: all 3ds cia test test-i386 check-bt3-arm bt3-headless-3ds clean
+.PHONY: all 3ds cia test test-i386 check-bt3-arm bt3-headless-3ds check-input-arm clean
 
 all: 3ds
 
@@ -244,9 +244,19 @@ $(BUILD_HOST)/src/bt3_headless_sim.o: src/bt3_headless_sim.c
 $(BT3_HOST_BIN): $(BT3_HOST_SHIM_O) $(BT3_HOST_LIB)
 	$(HOST_CC) $(HOST_CFLAGS) -Wl,--gc-sections $^ -lm -o $@
 
-test: $(HOST_BIN) $(VU0_BIN)
+INPUT_BIN       := $(BUILD_HOST)/test_input
+INPUT_OBJS      := $(BUILD_HOST)/tests/test_input.o $(BUILD_HOST)/src/sc_input.o
+
+$(INPUT_BIN): $(INPUT_OBJS)
+	$(HOST_CC) $(HOST_CFLAGS) $^ -lm -o $@
+
+check-input-arm: $(BUILD_3DS)/src/sc_input.o
+	@echo "check-input-arm: OK (sc_input.c compiled for ARMv6K with 0 warnings)"
+
+test: $(HOST_BIN) $(VU0_BIN) $(INPUT_BIN)
 	./$(HOST_BIN)
 	./$(VU0_BIN)
+	./$(INPUT_BIN)
 	SC_VALIDATOR_BIN=$(HOST_BIN) python3 -m unittest discover -s tests -v
 
 test-i386:
