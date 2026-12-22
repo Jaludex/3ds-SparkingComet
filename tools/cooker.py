@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Offline PC asset cooker and ISO verifier for 3ds-SparkingComet (Python 3 stdlib only)."""
+"""Offline PC asset cooker and ISO/AFS/PAK/BPE tool for 3ds-SparkingComet (Python 3 stdlib only)."""
 
 from __future__ import annotations
 
@@ -17,8 +17,38 @@ EXPECTED_DBZP_SHA1 = "4f910969e05d9b25c83af7642b60da9949a4348b"
 ROM_BASE = 0x00100000
 ROM_END = 0x002FF180
 
+FILE_PT1_FIRST_ID = 1
+FILE_PT2_FIRST_ID = 0xD48  # 3400
+AFS_NAMES = ("PZS3US0.AFS", "PZS3US1.AFS", "PZS3US2.AFS")
+MAX_BPE_RAW_SIZE = 64 * 1024 * 1024
+
 SC_FORMAT_VERSION = 1
+SC_KIND_RAW = 0
+SC_KIND_PAK = 1
+SC_KIND_BPE = 2
+
 SC_HEADER_STRUCT = struct.Struct("<4sHHII")  # 16 bytes, natural 4-byte alignment
+SC_PACK_HEADER_STRUCT = struct.Struct("<4I")  # 16 bytes: entry_count + reserved[3]
+SC_PACK_ENTRY_STRUCT = struct.Struct("<IIIHH")  # 16 bytes: file_id, offset, size, kind, flags
+
+
+def parse_id(text: str) -> int:
+    """Parse a decimal or hexadecimal (0x...) file ID."""
+    value = int(text.strip(), 0)
+    if value < 0:
+        raise ValueError(f"file_id must be non-negative: {text!r}")
+    return value
+
+
+def map_file_id(file_id: int) -> tuple[int, int]:
+    """Map a global BT3 file_id to (afs_partition, local_index), matching src/sys/file.c."""
+    if file_id < 0:
+        raise ValueError(f"Negative file_id is invalid: {file_id}")
+    if file_id == 0:
+        return 0, 0
+    if file_id < FILE_PT2_FIRST_ID:
+        return 1, file_id - FILE_PT1_FIRST_ID
+    return 2, file_id - FILE_PT2_FIRST_ID
 
 
 def pack_sc_blob(magic: bytes, payload: bytes, flags: int = 0) -> bytes:
@@ -28,6 +58,19 @@ def pack_sc_blob(magic: bytes, payload: bytes, flags: int = 0) -> bytes:
     crc = zlib.crc32(payload) & 0xFFFFFFFF
     header = SC_HEADER_STRUCT.pack(magic, SC_FORMAT_VERSION, flags, len(payload), crc)
     return header + payload
+
+
+def pack_scpk(entries: list[tuple[int, int, int, int, int]]) -> bytes:
+    """Build an SCPK binary index from (file_id, offset, size, kind, flags) tuples."""
+    sorted_entries = sorted(entries, key=lambda item: item[0])
+    for i in range(1, len(sorted_entries)):
+        if sorted_entries[i][0] <= sorted_entries[i - 1][0]:
+            raise ValueError(f"Duplicate file_id in SCPK: 0x{sorted_entries[i][0]:x}")
+
+    parts = [SC_PACK_HEADER_STRUCT.pack(len(sorted_entries), 0, 0, 0)]
+    for file_id, offset, size, kind, flags in sorted_entries:
+        parts.append(SC_PACK_ENTRY_STRUCT.pack(file_id, offset, size, kind, flags))
+    return pack_sc_blob(b"SCPK", b"".join(parts))
 
 
 def _read_iso_dir(fp, lba: int, size: int) -> dict[str, tuple[int, int, int]]:
@@ -55,6 +98,25 @@ def _read_iso_dir(fp, lba: int, size: int) -> dict[str, tuple[int, int, int]]:
     return entries
 
 
+def _read_iso_layout(
+    fp,
+) -> tuple[dict[str, tuple[int, int, int]], dict[str, tuple[int, int, int]], dict[str, tuple[int, int, int]]]:
+    fp.seek(16 * 2048)
+    pvd = fp.read(2048)
+    if len(pvd) < 2048 or pvd[0:6] != b"\x01CD001":
+        raise ValueError("Not a valid ISO-9660 image (missing CD001 Primary Volume Descriptor)")
+
+    root_lba = struct.unpack_from("<I", pvd, 156 + 2)[0]
+    root_sz = struct.unpack_from("<I", pvd, 156 + 10)[0]
+    root = _read_iso_dir(fp, root_lba, root_sz)
+    if "SLUS_216.78" not in root or "BIN" not in root or "DATA" not in root:
+        raise ValueError("Missing SLUS_216.78, BIN/, or DATA/ (not USA SLUS-21678 release)")
+
+    bin_lba, bin_sz, _ = root["BIN"]
+    data_lba, data_sz, _ = root["DATA"]
+    return root, _read_iso_dir(fp, bin_lba, bin_sz), _read_iso_dir(fp, data_lba, data_sz)
+
+
 def _elf_to_flat_rom(elf_bytes: bytes) -> bytes:
     """Flatten ALLOC non-NOBITS ELF sections in [ROM_BASE, ROM_END) matching BT3-Decompiled."""
     if elf_bytes[:4] != b"\x7fELF":
@@ -77,35 +139,24 @@ def verify_iso(iso_path: pathlib.Path) -> tuple[bool, str]:
     if not iso_path.is_file():
         return False, f"ISO file not found: {iso_path}"
 
-    with iso_path.open("rb") as fp:
-        fp.seek(16 * 2048)
-        pvd = fp.read(2048)
-        if len(pvd) < 2048 or pvd[0:6] != b"\x01CD001":
-            return False, "Not a valid ISO-9660 image (missing CD001 Primary Volume Descriptor)"
+    try:
+        with iso_path.open("rb") as fp:
+            root, bin_entries, data_entries = _read_iso_layout(fp)
 
-        root_lba = struct.unpack_from("<I", pvd, 156 + 2)[0]
-        root_sz = struct.unpack_from("<I", pvd, 156 + 10)[0]
-        root = _read_iso_dir(fp, root_lba, root_sz)
+            slus_lba, slus_sz, _ = root["SLUS_216.78"]
+            fp.seek(slus_lba * 2048)
+            slus_flat = _elf_to_flat_rom(fp.read(slus_sz))
+            slus_sha1 = hashlib.sha1(slus_flat).hexdigest()
 
-        if "SLUS_216.78" not in root or "BIN" not in root or "DATA" not in root:
-            return False, "Missing SLUS_216.78, BIN/, or DATA/ (not USA SLUS-21678 release)"
+            if "DBZP.BIN" not in bin_entries:
+                return False, "Missing BIN/DBZP.BIN"
+            dbzp_lba, dbzp_sz, _ = bin_entries["DBZP.BIN"]
+            fp.seek(dbzp_lba * 2048)
+            dbzp_sha1 = hashlib.sha1(fp.read(dbzp_sz)).hexdigest()
 
-        slus_lba, slus_sz, _ = root["SLUS_216.78"]
-        fp.seek(slus_lba * 2048)
-        slus_flat = _elf_to_flat_rom(fp.read(slus_sz))
-        slus_sha1 = hashlib.sha1(slus_flat).hexdigest()
-
-        bin_lba, bin_sz, _ = root["BIN"]
-        bin_entries = _read_iso_dir(fp, bin_lba, bin_sz)
-        if "DBZP.BIN" not in bin_entries:
-            return False, "Missing BIN/DBZP.BIN"
-        dbzp_lba, dbzp_sz, _ = bin_entries["DBZP.BIN"]
-        fp.seek(dbzp_lba * 2048)
-        dbzp_sha1 = hashlib.sha1(fp.read(dbzp_sz)).hexdigest()
-
-        data_lba, data_sz, _ = root["DATA"]
-        data_entries = _read_iso_dir(fp, data_lba, data_sz)
-        missing_afs = [name for name in ("PZS3US0.AFS", "PZS3US1.AFS", "PZS3US2.AFS") if name not in data_entries]
+            missing_afs = [name for name in AFS_NAMES if name not in data_entries]
+    except ValueError as exc:
+        return False, str(exc)
 
     if slus_sha1 != EXPECTED_SLUS_FLAT_SHA1:
         return False, f"SLUS_216.78 SHA-1 mismatch: got {slus_sha1}, expected {EXPECTED_SLUS_FLAT_SHA1}"
@@ -122,6 +173,384 @@ def verify_iso(iso_path: pathlib.Path) -> tuple[bool, str]:
     )
 
 
+class AfsArchive:
+    """Reader for CRI AFS archives embedded inside an ISO or standalone stream."""
+
+    def __init__(self, fp, base_offset: int, archive_size: int | None = None) -> None:
+        self.base_offset = base_offset
+        self.archive_size = archive_size
+
+        fp.seek(base_offset)
+        header = fp.read(8)
+        if len(header) != 8:
+            raise ValueError("Truncated AFS header")
+        magic, count = struct.unpack("<4sI", header)
+        if magic != b"AFS\x00":
+            raise ValueError(f"Invalid AFS magic: {magic!r}")
+        if archive_size is not None and 8 + count * 8 > archive_size:
+            raise ValueError("AFS TOC exceeds archive size")
+
+        self.count = count
+        toc_raw = fp.read(count * 8)
+        if len(toc_raw) != count * 8:
+            raise ValueError("Truncated AFS TOC")
+        self.entries = [struct.unpack_from("<II", toc_raw, i * 8) for i in range(count)]
+
+        self.dir_offset = 0
+        self.dir_size = 0
+        if archive_size is None or 8 + (count + 1) * 8 <= archive_size:
+            dir_raw = fp.read(8)
+            if len(dir_raw) == 8:
+                dir_ofs, dir_sz = struct.unpack("<II", dir_raw)
+                if dir_ofs > 0 and dir_sz >= count * 48:
+                    if archive_size is None or dir_ofs + dir_sz <= archive_size:
+                        self.dir_offset = dir_ofs
+                        self.dir_size = dir_sz
+
+    @property
+    def entry_count(self) -> int:
+        return self.count
+
+    def entry_info(self, fp, index: int) -> tuple[int, int, str]:
+        if index < 0 or index >= self.count:
+            raise IndexError(f"AFS index {index} out of range [0, {self.count})")
+        ofs, size = self.entries[index]
+        name = ""
+        if self.dir_offset:
+            fp.seek(self.base_offset + self.dir_offset + index * 48)
+            rec = fp.read(32)
+            if len(rec) == 32:
+                name = rec.split(b"\x00", 1)[0].decode("shift_jis", "replace")
+        return ofs, size, name
+
+    def read_entry(self, fp, index: int) -> bytes:
+        if index < 0 or index >= self.count:
+            raise IndexError(f"AFS index {index} out of range [0, {self.count})")
+        ofs, size = self.entries[index]
+        if self.archive_size is not None and ofs + size > self.archive_size:
+            raise ValueError(f"AFS entry {index} exceeds archive bounds")
+        fp.seek(self.base_offset + ofs)
+        data = fp.read(size)
+        if len(data) != size:
+            raise ValueError(f"Truncated read for AFS entry {index}: got {len(data)}, expected {size}")
+        return data
+
+
+class DiscReader:
+    """Lazy ISO-9660 + PZS3US{0,1,2}.AFS reader with optional extracted-dir cache."""
+
+    def __init__(
+        self,
+        iso_path: pathlib.Path | None,
+        extracted_dir: pathlib.Path | None = None,
+        force: bool = False,
+    ) -> None:
+        self.iso_path = iso_path
+        self.extracted_dir = extracted_dir
+        self.force = force
+        self._fp = None
+        self._afs_spans: dict[int, tuple[int, int]] = {}
+        self._archives: dict[int, AfsArchive] = {}
+
+    def __enter__(self) -> DiscReader:
+        return self
+
+    def __exit__(self, exc_type, exc, tb) -> None:
+        if self._fp is not None:
+            self._fp.close()
+            self._fp = None
+
+    def _ensure_iso(self) -> None:
+        if self._fp is not None:
+            return
+        if self.iso_path is None or not self.iso_path.is_file():
+            raise ValueError(f"ISO file not found: {self.iso_path}")
+        fp = self.iso_path.open("rb")
+        try:
+            _, _, data_entries = _read_iso_layout(fp)
+            for part, name in enumerate(AFS_NAMES):
+                if name not in data_entries:
+                    raise ValueError(f"Missing DATA/{name} in ISO")
+                lba, size, _ = data_entries[name]
+                self._afs_spans[part] = (lba * 2048, size)
+        except Exception:
+            fp.close()
+            raise
+        self._fp = fp
+
+    def _ensure_afs(self, part: int) -> AfsArchive:
+        self._ensure_iso()
+        if part not in self._archives:
+            base_ofs, size = self._afs_spans[part]
+            self._archives[part] = AfsArchive(self._fp, base_ofs, size)
+        return self._archives[part]
+
+    def _cache_path(self, part: int, index: int) -> pathlib.Path | None:
+        if self.extracted_dir is None:
+            return None
+        return self.extracted_dir / f"pzs3us{part}" / f"{index:05d}.bin"
+
+    def partition_summary(self) -> list[tuple[int, str, int, int, int]]:
+        """Return (part, afs_name, count, first_id, last_id) for all 3 AFS partitions."""
+        id_bases = (0, FILE_PT1_FIRST_ID, FILE_PT2_FIRST_ID)
+        out = []
+        for part, name in enumerate(AFS_NAMES):
+            arc = self._ensure_afs(part)
+            first_id = id_bases[part]
+            last_id = first_id + arc.entry_count - 1
+            out.append((part, name, arc.entry_count, first_id, last_id))
+        return out
+
+    def file_info(self, file_id: int) -> dict[str, int | str]:
+        part, index = map_file_id(file_id)
+        arc = self._ensure_afs(part)
+        ofs, size, name = arc.entry_info(self._fp, index)
+        return {
+            "file_id": file_id,
+            "partition": part,
+            "index": index,
+            "offset": ofs,
+            "size": size,
+            "name": name,
+        }
+
+    def read_file_id(self, file_id: int) -> tuple[bytes, bool]:
+        part, index = map_file_id(file_id)
+        cpath = self._cache_path(part, index)
+        if cpath is not None and not self.force and cpath.is_file():
+            return cpath.read_bytes(), True
+
+        arc = self._ensure_afs(part)
+        data = arc.read_entry(self._fp, index)
+        if cpath is not None:
+            cpath.parent.mkdir(parents=True, exist_ok=True)
+            cpath.write_bytes(data)
+        return data, False
+
+
+def parse_pak(data: bytes) -> list[tuple[int, int]]:
+    """Parse a Spike .PAK container into (offset, size) pairs for each subfile."""
+    if len(data) < 8:
+        raise ValueError("PAK buffer too small")
+    count = struct.unpack_from("<I", data, 0)[0]
+    table_end = 4 + (count + 1) * 4
+    if count == 0 or table_end > len(data):
+        raise ValueError(f"Invalid PAK subfile count {count} for size {len(data)}")
+
+    offsets = struct.unpack_from(f"<{count + 1}I", data, 4)
+    if offsets[0] < table_end or offsets[-1] > len(data):
+        raise ValueError("PAK subfile table out of bounds")
+
+    spans: list[tuple[int, int]] = []
+    for i in range(count):
+        s0, s1 = offsets[i], offsets[i + 1]
+        if s1 < s0:
+            raise ValueError(f"Non-monotonic PAK offsets at index {i}: {s0} > {s1}")
+        spans.append((s0, s1 - s0))
+    return spans
+
+
+def bpe_decode(src: bytes) -> bytes:
+    """Decode byte-pair-encoded data matching BT3-Decompiled src/sys/bpe.c."""
+    if len(src) < 8:
+        raise ValueError("BPE buffer too small")
+    raw_size, pack_size = struct.unpack_from("<II", src, 0)
+    if raw_size > MAX_BPE_RAW_SIZE:
+        raise ValueError(f"BPE raw_size exceeds safety cap: {raw_size}")
+    if 8 + pack_size > len(src):
+        raise ValueError(f"Truncated BPE payload: need {8 + pack_size}, have {len(src)}")
+
+    # Note: pack_size MAY exceed raw_size on incompressible BT3 animation blocks.
+    data = src[8 : 8 + pack_size]
+    out = bytearray()
+    pos = 0
+    while pos < pack_size:
+        left = list(range(256))
+        right = [0] * 256
+        c = 0
+        count = data[pos]
+        pos += 1
+        while True:
+            if count > 127:
+                c += count - 127
+                count = 0
+            if c > 256:
+                raise ValueError("BPE dictionary index overflow")
+            if c == 256:
+                break
+            for _ in range(count + 1):
+                if c >= 256:
+                    raise ValueError("BPE dictionary index overflow")
+                if pos >= pack_size:
+                    raise ValueError("Truncated BPE dictionary")
+                val = data[pos]
+                pos += 1
+                left[c] = val
+                if c != val:
+                    if pos >= pack_size:
+                        raise ValueError("Truncated BPE dictionary pair")
+                    right[c] = data[pos]
+                    pos += 1
+                c += 1
+            if c == 256:
+                break
+            if pos >= pack_size:
+                raise ValueError("Truncated BPE dictionary count")
+            count = data[pos]
+            pos += 1
+
+        if pos + 2 > pack_size:
+            raise ValueError("Truncated BPE block size")
+        block_size = (data[pos] << 8) | data[pos + 1]
+        pos += 2
+
+        stack: list[int] = []
+        while True:
+            if stack:
+                ch = stack.pop()
+            else:
+                if block_size == 0:
+                    break
+                block_size -= 1
+                if pos >= pack_size:
+                    raise ValueError("Truncated BPE block data")
+                ch = data[pos]
+                pos += 1
+
+            if ch == left[ch]:
+                if len(out) >= raw_size:
+                    raise ValueError("BPE output exceeds declared raw_size")
+                out.append(ch)
+            else:
+                if len(stack) + 2 > 256:
+                    raise ValueError("BPE expansion stack overflow")
+                stack.append(right[ch])
+                stack.append(left[ch])
+
+    if len(out) != raw_size:
+        raise ValueError(f"BPE output size mismatch: got {len(out)}, expected {raw_size}")
+    return bytes(out)
+
+
+def is_likely_bpe(data: bytes) -> bool:
+    """Heuristic matching BT3's padded AFS/PAK BPE entries without misclassifying PAK headers."""
+    if len(data) < 8:
+        return False
+    raw_size, pack_size = struct.unpack_from("<II", data, 0)
+    if raw_size == 0 or raw_size > MAX_BPE_RAW_SIZE or pack_size == 0:
+        return False
+    if 8 + pack_size > len(data):
+        return False
+    return (len(data) - (8 + pack_size)) < 128
+
+
+def _try_decode_bpe(data: bytes) -> bytes | None:
+    if not is_likely_bpe(data):
+        return None
+    try:
+        return bpe_decode(data)
+    except ValueError:
+        return None
+
+
+def _cmd_inspect_afs(args: argparse.Namespace) -> int:
+    with DiscReader(args.iso) as reader:
+        print("AFS partitions:")
+        for part, name, count, first_id, last_id in reader.partition_summary():
+            print(f"  pt{part} ({name}): count={count}, id_range=[0x{first_id:04x}..0x{last_id:04x}]")
+
+        for raw_id in args.ids:
+            file_id = parse_id(raw_id)
+            info = reader.file_info(file_id)
+            data, _ = reader.read_file_id(file_id)
+            print(
+                f"\nfile_id=0x{file_id:04x} (pt{info['partition']}[{info['index']}]) "
+                f"ofs=0x{info['offset']:08x} size={info['size']} name={info['name']!r}"
+            )
+            print(f"  head: {data[:16].hex()}")
+            if is_likely_bpe(data):
+                r_sz, p_sz = struct.unpack_from("<II", data, 0)
+                print(f"  bpe_candidate: raw_size={r_sz}, pack_size={p_sz}")
+            if args.pak:
+                try:
+                    spans = parse_pak(data)
+                except ValueError as exc:
+                    print(f"  pak: not a PAK ({exc})")
+                    continue
+                non_empty = [(i, o, s) for i, (o, s) in enumerate(spans) if s > 0]
+                print(f"  pak: {len(spans)} slots ({len(non_empty)} non-empty)")
+                shown = non_empty if args.all else non_empty[:20]
+                for i, o, s in shown:
+                    sub = data[o : o + s]
+                    tag = " [bpe?]" if is_likely_bpe(sub) else ""
+                    print(f"    [{i:3d}] ofs=0x{o:06x} size={s:7d} head={sub[:12].hex()}{tag}")
+                if len(non_empty) > len(shown):
+                    print(f"    ... ({len(non_empty) - len(shown)} more non-empty subfiles)")
+    return 0
+
+
+def _cmd_extract(args: argparse.Namespace) -> int:
+    ids = [parse_id(tok) for tok in args.ids.split(",") if tok.strip()]
+    if not ids:
+        raise ValueError("No valid IDs supplied to --ids")
+
+    scpk_entries: list[tuple[int, int, int, int, int]] = []
+    with DiscReader(args.iso, extracted_dir=args.extracted_dir, force=args.force) as reader:
+        for file_id in ids:
+            data, from_cache = reader.read_file_id(file_id)
+            src_label = "cache hit" if from_cache else "extracted"
+            kind = SC_KIND_RAW
+            entry_size = len(data)
+            entry_flags = 0
+
+            decoded = _try_decode_bpe(data) if args.decode_bpe else None
+            if decoded is not None:
+                out_dec = args.extracted_dir / f"id_0x{file_id:04x}.dec"
+                out_dec.parent.mkdir(parents=True, exist_ok=True)
+                out_dec.write_bytes(decoded)
+                kind = SC_KIND_BPE
+                entry_size = len(decoded)
+                print(f"0x{file_id:04x}: {src_label}, BPE decoded {len(data)} -> {len(decoded)} bytes")
+            elif args.unpack_pak:
+                try:
+                    spans = parse_pak(data)
+                except ValueError as exc:
+                    print(f"0x{file_id:04x}: {src_label}, {len(data)} bytes (raw; not PAK: {exc})")
+                else:
+                    pak_dir = args.extracted_dir / f"id_0x{file_id:04x}_pak"
+                    pak_dir.mkdir(parents=True, exist_ok=True)
+                    written = 0
+                    bpe_count = 0
+                    for sub_idx, (ofs, sz) in enumerate(spans):
+                        if sz == 0:
+                            continue
+                        sub = data[ofs : ofs + sz]
+                        sub_dec = _try_decode_bpe(sub) if args.decode_bpe else None
+                        if sub_dec is not None:
+                            (pak_dir / f"{sub_idx:03d}.bin").write_bytes(sub_dec)
+                            bpe_count += 1
+                        else:
+                            (pak_dir / f"{sub_idx:03d}.bin").write_bytes(sub)
+                        written += 1
+                    kind = SC_KIND_PAK
+                    entry_flags = min(len(spans), 0xFFFF)
+                    print(
+                        f"0x{file_id:04x}: {src_label}, PAK unpacked {written}/{len(spans)} non-empty subfiles "
+                        f"({bpe_count} BPE decoded)"
+                    )
+            else:
+                print(f"0x{file_id:04x}: {src_label}, {len(data)} bytes")
+
+            scpk_entries.append((file_id, 0, entry_size, kind, entry_flags))
+
+    if args.index_out is not None:
+        blob = pack_scpk(scpk_entries)
+        args.index_out.parent.mkdir(parents=True, exist_ok=True)
+        args.index_out.write_bytes(blob)
+        print(f"Wrote SCPK index: {args.index_out} ({len(scpk_entries)} entries, {len(blob)} bytes)")
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="3ds-SparkingComet offline asset cooker & ISO verifier")
     sub = parser.add_subparsers(dest="cmd", required=True)
@@ -133,20 +562,60 @@ def main(argv: list[str] | None = None) -> int:
     p_emit.add_argument("output", type=pathlib.Path, help="Destination file path")
     p_emit.add_argument("--magic", default="SCPK", help="4-byte ASCII magic (default: SCPK)")
 
+    p_scpk = sub.add_parser("emit-test-scpk", help="Write a synthetic SCPK index binary for CI round-trip tests")
+    p_scpk.add_argument("output", type=pathlib.Path, help="Destination .scpk path")
+
+    p_insp = sub.add_parser("inspect-afs", help="Inspect AFS partitions and specific file IDs inside the ISO")
+    p_insp.add_argument("iso", type=pathlib.Path, help="Path to SLUS-21678 .iso image")
+    p_insp.add_argument("--id", dest="ids", action="append", default=[], help="file_id (decimal or 0x...) to inspect")
+    p_insp.add_argument("--pak", action="store_true", help="Attempt to parse inspected entries as Spike .PAK")
+    p_insp.add_argument("--all", action="store_true", help="Show all non-empty PAK subfiles")
+
+    p_ext = sub.add_parser("extract", help="Extract/cache specific file IDs with optional PAK unpack & BPE decode")
+    p_ext.add_argument("iso", type=pathlib.Path, help="Path to SLUS-21678 .iso image")
+    p_ext.add_argument("--extracted-dir", type=pathlib.Path, required=True, help="Cache directory for extracted files")
+    p_ext.add_argument("--ids", required=True, help="Comma-separated list of file_ids (decimal or 0x...)")
+    p_ext.add_argument("--unpack-pak", action="store_true", help="Unpack Spike .PAK subfiles into id_0xXXXX_pak/")
+    p_ext.add_argument("--decode-bpe", action="store_true", help="Decode BPE-compressed files/subfiles")
+    p_ext.add_argument("--index-out", type=pathlib.Path, default=None, help="Optional output path for SCPK index")
+    p_ext.add_argument("--force", action="store_true", help="Ignore existing cache files and re-read from ISO")
+
     args = parser.parse_args(argv)
 
-    if args.cmd == "verify-iso":
-        ok, msg = verify_iso(args.iso)
-        print(msg, file=sys.stdout if ok else sys.stderr)
-        return 0 if ok else 1
+    try:
+        if args.cmd == "verify-iso":
+            ok, msg = verify_iso(args.iso)
+            print(msg, file=sys.stdout if ok else sys.stderr)
+            return 0 if ok else 1
 
-    if args.cmd == "emit-test-blob":
-        magic = args.magic.encode("ascii")
-        payload = struct.pack("<4I", 0x00000001, 0x11223344, 0x55667788, 0xCAFEBABE)
-        blob = pack_sc_blob(magic, payload, flags=0x0003)
-        args.output.parent.mkdir(parents=True, exist_ok=True)
-        args.output.write_bytes(blob)
-        return 0
+        if args.cmd == "emit-test-blob":
+            magic = args.magic.encode("ascii")
+            payload = struct.pack("<4I", 0x00000001, 0x11223344, 0x55667788, 0xCAFEBABE)
+            blob = pack_sc_blob(magic, payload, flags=0x0003)
+            args.output.parent.mkdir(parents=True, exist_ok=True)
+            args.output.write_bytes(blob)
+            return 0
+
+        if args.cmd == "emit-test-scpk":
+            entries = [
+                (0x0002, 0, 88832, SC_KIND_PAK, 213),
+                (0x0171, 0, 6231936, SC_KIND_PAK, 25),
+                (0x0590, 0, 742592, SC_KIND_PAK, 252),
+                (0x0598, 0, 1043392, SC_KIND_PAK, 440),
+            ]
+            blob = pack_scpk(entries)
+            args.output.parent.mkdir(parents=True, exist_ok=True)
+            args.output.write_bytes(blob)
+            return 0
+
+        if args.cmd == "inspect-afs":
+            return _cmd_inspect_afs(args)
+
+        if args.cmd == "extract":
+            return _cmd_extract(args)
+    except (ValueError, IndexError) as exc:
+        print(f"Error: {exc}", file=sys.stderr)
+        return 1
 
     return 2
 
