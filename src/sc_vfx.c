@@ -42,10 +42,11 @@ static void build_glow_rgba4444(uint16_t *out) {
                 float dx = ((float)sx + 0.5f) / (float)VFX_TEX_SIZE * 2.0f - 1.0f;
                 float dy = ((float)sy + 0.5f) / (float)VFX_TEX_SIZE * 2.0f - 1.0f;
                 float r2 = dx * dx + dy * dy;
-                float glow = (r2 < 1.0f) ? expf(-r2 * 4.2f) * (1.0f - r2) : 0.0f;
-                float core = (r2 < 0.25f) ? (1.0f - r2 * 4.0f) : 0.0f;
-                uint32_t a = (uint32_t)(glow * 15.0f + 0.5f);
-                uint32_t c = (uint32_t)((0.65f + 0.35f * core) * 15.0f + 0.5f);
+                float glow = (r2 < 1.0f) ? expf(-r2 * 2.2f) * (1.0f - r2) : 0.0f;
+                float core = (r2 < 0.20f) ? 1.0f : ((r2 < 0.45f) ? (1.0f - (r2 - 0.20f) * 4.0f) : 0.0f);
+                float alpha_f = core > glow ? core : glow;
+                uint32_t a = (uint32_t)(alpha_f * 15.0f + 0.5f);
+                uint32_t c = (uint32_t)((0.75f + 0.25f * core) * 15.0f + 0.5f);
                 if (a > 15u) a = 15u;
                 if (c > 15u) c = 15u;
                 out[pos++] = (uint16_t)((c << 12) | (c << 8) | (c << 4) | a);
@@ -191,12 +192,15 @@ uint32_t sc_vfx_draw(const C3D_Mtx *mvp_world, const C3D_Mtx *view_world, int u_
             uint8_t cb = (obj_id == 0) ? 95u  : 75u;
 
             if (type == 0) {
-                /* Ki blast: bright orb + motion trail */
-                push_billboard(p[0], p[1], p[2], 3.2f, 3.2f, right, up, cr, cg, cb, 240u);
-                push_billboard(p[0], p[1], p[2], 1.6f, 1.6f, right, up, 255u, 255u, 255u, 255u);
+                /* Ki blast: vivid outer glow + white-hot core + elongated motion trail */
+                push_billboard(p[0], p[1], p[2], 6.5f, 6.5f, right, up, cr, cg, cb, 255u);
+                push_billboard(p[0], p[1], p[2], 3.2f, 3.2f, right, up, 255u, 255u, 255u, 255u);
                 float dx = p[0] - prev[0], dy = p[1] - prev[1], dz = p[2] - prev[2];
-                if (dx * dx + dy * dy + dz * dz > 0.25f) {
-                    push_beam_segment(prev, p, 1.8f, cam_fwd, cr, cg, cb, 180u);
+                float d2 = dx * dx + dy * dy + dz * dz;
+                if (d2 > 0.04f) {
+                    float tail[3] = { p[0] - dx * 2.2f, p[1] - dy * 2.2f, p[2] - dz * 2.2f };
+                    push_beam_segment(tail, p, 3.2f, cam_fwd, cr, cg, cb, 220u);
+                    push_beam_segment(prev, p, 1.5f, cam_fwd, 255u, 255u, 255u, 240u);
                 }
             } else if (type == 1) {
                 int32_t shape_type = *(const int32_t *)(rec + 0x070);
@@ -208,19 +212,28 @@ uint32_t sc_vfx_draw(const C3D_Mtx *mvp_world, const C3D_Mtx *view_world, int u_
                     const float *a_ps2 = (const float *)(sa + pos_ofs);
                     const float *b_ps2 = (const float *)(sb + pos_ofs);
                     float rad = *(const float *)(sb + rad_ofs);
-                    if (rad < 1.2f) rad = 1.2f;
-                    if (rad > 18.0f) rad = 18.0f;
+                    if (rad < 1.5f) rad = 1.5f;
+                    if (rad > 20.0f) rad = 20.0f;
                     float a[3] = { a_ps2[0], -a_ps2[1], -a_ps2[2] };
                     float b[3] = { b_ps2[0], -b_ps2[1], -b_ps2[2] };
                     float dx = b[0] - a[0], dy = b[1] - a[1], dz = b[2] - a[2];
-                    if (dx * dx + dy * dy + dz * dz > 6.25f) {
-                        /* Energy beam / rush trail */
-                        push_beam_segment(a, b, rad * 1.15f, cam_fwd, 120u, 200u, 255u, 210u);
-                        push_beam_segment(a, b, rad * 0.50f, cam_fwd, 255u, 255u, 255u, 240u);
-                    } else if (rad > 2.0f) {
-                        push_billboard(b[0], b[1], b[2], rad, rad, right, up, cr, cg, cb, 200u);
+                    if (dx * dx + dy * dy + dz * dz > 4.0f) {
+                        /* Energy beam / Super wave + bright origin/head flares */
+                        push_beam_segment(a, b, rad * 1.45f, cam_fwd, 100u, 200u, 255u, 235u);
+                        push_beam_segment(a, b, rad * 0.65f, cam_fwd, 255u, 255u, 255u, 255u);
+                        push_billboard(a[0], a[1], a[2], rad * 1.2f, rad * 1.2f, right, up, 140u, 220u, 255u, 230u);
+                        push_billboard(b[0], b[1], b[2], rad * 1.5f, rad * 1.5f, right, up, 255u, 255u, 255u, 255u);
+                    } else {
+                        /* Melee / energy impact flash */
+                        float flare = (rad > 2.0f) ? rad * 1.35f : 4.2f;
+                        push_billboard(b[0], b[1], b[2], flare, flare, right, up, cr, cg, cb, 230u);
+                        push_billboard(b[0], b[1], b[2], flare * 0.45f, flare * 0.45f, right, up, 255u, 255u, 255u, 255u);
                     }
                 }
+            } else {
+                /* Explosion / shockwave hit record */
+                push_billboard(p[0], p[1], p[2], 7.5f, 7.5f, right, up, 255u, 190u, 80u, 235u);
+                push_billboard(p[0], p[1], p[2], 3.5f, 3.5f, right, up, 255u, 255u, 255u, 255u);
             }
         }
     }
@@ -237,7 +250,7 @@ uint32_t sc_vfx_draw(const C3D_Mtx *mvp_world, const C3D_Mtx *view_world, int u_
                 float stretch = *(const float *)(flame + 0x20);
                 const float *pos = (const float *)(flame + 0x50);
                 const float *col = (const float *)(flame + 0x60);
-                float hw = (size > 0.2f ? size : 1.0f) * 2.2f;
+                float hw = (size > 0.2f ? size : 1.0f) * 2.8f;
                 float hh = hw * (stretch > 0.5f ? stretch : 1.0f);
                 uint8_t cr = clamp_u8_f(col[0] * 2.0f);
                 uint8_t cg = clamp_u8_f(col[1] * 2.0f);
@@ -257,7 +270,7 @@ uint32_t sc_vfx_draw(const C3D_Mtx *mvp_world, const C3D_Mtx *view_world, int u_
             float size = *(const float *)(spark + 0x18);
             const float *pos = (const float *)(spark + 0x30);
             const float *col = (const float *)(spark + 0x70);
-            float hw = (size > 0.1f ? size : 0.6f) * 1.6f;
+            float hw = (size > 0.1f ? size : 0.6f) * 2.4f;
             uint8_t cr = clamp_u8_f(col[0] * 2.0f);
             uint8_t cg = clamp_u8_f(col[1] * 2.0f);
             uint8_t cb = clamp_u8_f(col[2] * 2.0f);
