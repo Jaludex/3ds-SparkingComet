@@ -127,8 +127,10 @@ static ScAudioSystem g_audio;
 static ScAudioBank g_sfx_common;
 static ScAudioBank g_sfx_stage;
 static ScAudioBank g_sfx_voice[2];
+static ScAudioBank g_tf_voice_cache[2];
 static int32_t g_sfx_stage_id = -1;
 static int32_t g_sfx_voice_id[2] = { -1, -1 };
+static int32_t g_tf_voice_id[2] = { -1, -1 };
 static int g_audio_ok = 0;
 
 static C3D_RenderTarget *g_top = NULL;
@@ -144,6 +146,7 @@ static u32 g_live_fight_frames = 0u;
 static u64 g_live_prev_tick = 0u;
 static u64 g_live_hook_exit_tick = 0u;
 static float g_live_sim_ms = 0.0f;
+static u32 g_live_vfx_us = 0u;
 static u32 g_live_last_tris = 0u;
 static float g_live_fps = 0.0f;
 static float g_live_ms = 0.0f;
@@ -527,14 +530,45 @@ static void load_voice_bank_for_side(int side, int32_t chara_id) {
     if (!g_audio_ok || chara_id < 0 || g_sfx_voice_id[side] == chara_id) {
         return;
     }
+    uint32_t side_mask = (side == 0) ? 0x10u : 0x20u;
+    /* Fast path: O(1) swap from preloaded transform voice cache (0 ms I/O, 0 ms CRC32). */
+    if (g_tf_voice_id[side] == chara_id) {
+        sc_audio_stop_bank(&g_audio, side_mask);
+        ScAudioBank tmp = g_sfx_voice[side];
+        int32_t prev_id = g_sfx_voice_id[side];
+        g_sfx_voice[side] = g_tf_voice_cache[side];
+        g_sfx_voice_id[side] = chara_id;
+        g_tf_voice_cache[side] = tmp;
+        g_tf_voice_id[side] = prev_id;
+        return;
+    }
     char path[128];
     snprintf(path, sizeof(path), BASE_SD_DIR "/sfx_voice_%03d.scaud", (int)chara_id);
     ScAudioBank next_b;
     if (sc_audio_bank_load_file(path, &next_b) == SC_OK) {
-        sc_audio_stop_all(&g_audio);
+        sc_audio_stop_bank(&g_audio, side_mask);
         sc_audio_bank_free(&g_sfx_voice[side]);
         g_sfx_voice[side] = next_b;
         g_sfx_voice_id[side] = chara_id;
+    }
+}
+
+static void preload_tf_voice_for_side(int side, int32_t tf_chara_id) {
+    if (!g_audio_ok || tf_chara_id < 0 || g_tf_voice_id[side] == tf_chara_id ||
+        g_sfx_voice_id[side] == tf_chara_id) {
+        return;
+    }
+    /* Keep comfortable linear FCRAM headroom (> 3.5 MiB) before caching a ~1.5 MiB voice bank. */
+    if (linearSpaceFree() < (3584u << 10)) {
+        return;
+    }
+    char path[128];
+    snprintf(path, sizeof(path), BASE_SD_DIR "/sfx_voice_%03d.scaud", (int)tf_chara_id);
+    ScAudioBank next_b;
+    if (sc_audio_bank_load_file(path, &next_b) == SC_OK) {
+        sc_audio_bank_free(&g_tf_voice_cache[side]);
+        g_tf_voice_cache[side] = next_b;
+        g_tf_voice_id[side] = tf_chara_id;
     }
 }
 
@@ -643,8 +677,14 @@ static int live_pad_hook(int32_t socket, uint8_t data[18]) {
     sc_input_map_3ds_to_ps2(&in3ds, &g_input_cfg, &ps2);
 
     /* Forward PAD_START on B during stage/character intro so B skips intro cleanly. */
-    if (gBtlSeq != NULL && gBtlSeq->state < 2 && (in3ds.keys_held & SC_3DS_KEY_B)) {
+    if (gBtlSeq != NULL && gBtlSeq->state < 2 &&
+        ((in3ds.keys_held & SC_3DS_KEY_B) || (g_cap_enabled && (g_live_frames & 1u) != 0u))) {
         ps2.held |= SC_PS2_START;
+    }
+    /* In automated capture mode, hold L2 (Ki Charge) briefly on P1 to inspect aura VFX up close. */
+    if (g_cap_enabled && gBtlSeq != NULL && gBtlSeq->state == 3 &&
+        g_live_fight_frames >= 20u && g_live_fight_frames <= 90u) {
+        ps2.held |= SC_PS2_L2;
     }
 
     if (ps2.touch_zones_mask != g_drawn_touch_mask) {
@@ -691,6 +731,7 @@ static int32_t live_frame_hook(void) {
     C3D_FrameDrawOn(g_top);
 
     u32 tris = 0u;
+    u32 vfx_tris = 0u;
     if (gBtlCamView != NULL) {
         const uint8_t *view_bytes = (const uint8_t *)gBtlCamView;
         const float *world2view = (const float *)(view_bytes + 0x040);
@@ -728,7 +769,10 @@ static int32_t live_frame_hook(void) {
         C3D_TexEnvInit(env);
         C3D_TexEnvSrc(env, C3D_Both, GPU_TEXTURE0, GPU_PRIMARY_COLOR, 0);
         C3D_TexEnvFunc(env, C3D_Both, GPU_MODULATE);
-        tris += sc_vfx_draw(&mvp_world, &view_world, g_sh_stage.u_mvp);
+        u64 vfx_t0 = svcGetSystemTick();
+        vfx_tris = sc_vfx_draw(&mvp_world, &view_world, g_sh_stage.u_mvp);
+        g_live_vfx_us = (u32)(((svcGetSystemTick() - vfx_t0) * 1000u) / (u64)CPU_TICKS_PER_MSEC);
+        tris += vfx_tris;
     }
     g_live_last_tris = tris;
 
@@ -785,12 +829,16 @@ static int32_t live_frame_hook(void) {
     }
 
     if (g_cap_enabled) {
+        static u32 s_vfx_caps = 0u;
+        static u32 s_last_vfx_cap_frm = 0u;
         if (g_live_frames == 60u) {
             capture_top_ppm(g_live_frames);
             capture_bottom_ppm(g_live_frames);
-        } else if ((seq_now == 2 && g_live_frames == 460u) ||
-            (seq_now == 3 && (g_live_fight_frames == 15u || g_live_fight_frames == 90u || g_live_fight_frames == 180u))) {
+        } else if (seq_now == 3 && vfx_tris >= 24u && s_vfx_caps < 3u &&
+                   (g_live_frames - s_last_vfx_cap_frm) >= 45u) {
             capture_top_ppm(g_live_frames);
+            s_vfx_caps++;
+            s_last_vfx_cap_frm = g_live_frames;
         }
     }
 
@@ -814,10 +862,15 @@ static int32_t live_frame_hook(void) {
         if ((g_live_frames % 30u) == 0u) {
             FILE *tfp = fopen(BASE_SD_DIR "/live_telemetry.txt", "a");
             if (tfp != NULL) {
+                ScVfxStats vst;
+                sc_vfx_get_stats(&vst);
                 fprintf(tfp,
-                        "stg=%d frm=%lu fight=%lu seq=%d fps=%.1f ms=%.1f sim=%.1f cpu=%.1f gpu=%.1f tris=%lu hp0=%d hp1=%d ki0=%d ki1=%d ndsp=%u sfx=%lu heap_pk_kib=%lu lin_free_kib=%lu\n",
+                        "stg=%d frm=%lu fight=%lu seq=%d fps=%.1f ms=%.1f sim=%.1f vfx_us=%lu fl=%lu/%lu sp=%lu/%lu cpu=%.1f gpu=%.1f tris=%lu hp0=%d hp1=%d ki0=%d ki1=%d ndsp=%u sfx=%lu heap_pk_kib=%lu lin_free_kib=%lu\n",
                         (int)g_stage_id, (unsigned long)g_live_frames, (unsigned long)g_live_fight_frames, (int)seq,
-                        g_live_fps, g_live_ms, g_live_sim_ms, (double)C3D_GetProcessingTime(), (double)C3D_GetDrawingTime(),
+                        g_live_fps, g_live_ms, g_live_sim_ms, (unsigned long)g_live_vfx_us,
+                        (unsigned long)vst.flames_drawn, (unsigned long)vst.flames_seen,
+                        (unsigned long)vst.sparks_drawn, (unsigned long)vst.sparks_seen,
+                        (double)C3D_GetProcessingTime(), (double)C3D_GetDrawingTime(),
                         (unsigned long)g_live_last_tris, (int)hp0, (int)hp1, (int)ki0, (int)ki1,
                         (unsigned)g_audio.ndsp_available, (unsigned long)g_audio.sfx_played,
                         (unsigned long)(sc_bt3_heap_peak() >> 10), (unsigned long)(linearSpaceFree() >> 10));
@@ -855,9 +908,18 @@ static int hydrate_sim_scdb(void) {
 }
 
 static int32_t default_transform_target(int32_t chara_id) {
-    /* Curated 1-step transform preload (0 ms stall on transform). */
-    if (chara_id == 1) return 2; /* Goku (Mid) -> Goku (Mid) Super Saiyan */
-    return -1;
+    /* Curated 1-step transform preload (0 ms GPU/audio stall on in-battle transform). */
+    switch (chara_id) {
+    case 1:   return 2;   /* Goku (Mid) -> Super Saiyan */
+    case 29:  return 30;  /* Vegeta (Scouter) -> Great Ape */
+    case 39:  return 40;  /* Trunks (Sword) -> Super Saiyan */
+    case 91:  return 92;  /* Frieza 1st -> 2nd */
+    case 92:  return 93;  /* Frieza 2nd -> 3rd */
+    case 93:  return 94;  /* Frieza 3rd -> Final */
+    case 94:  return 95;  /* Frieza Final -> Full Power */
+    case 107: return 108; /* Cell Perfect -> Super Perfect */
+    default:  return -1;
+    }
 }
 
 static int load_match_assets(const ScMatchConfig *cfg) {
@@ -917,6 +979,9 @@ static int load_match_assets(const ScMatchConfig *cfg) {
             }
         }
         load_voice_bank_for_side(s, want);
+        if (tf >= 0) {
+            preload_tf_voice_for_side(s, tf);
+        }
     }
 
     if (g_audio_ok && g_sfx_stage_id != (int32_t)cfg->stage_id) {
@@ -1238,9 +1303,11 @@ int main(void) {
         menu.config.stage_id = (uint16_t)(g_stage_id >= 0 ? g_stage_id : 0);
 
         if (g_cap_enabled) {
-            /* Automated capture mode: jump straight into live match with HUD enabled. */
+            /* Automated capture mode: jump straight into 1P vs CPU (infinite time) so P1 Ki-charge is framed. */
             ScMatchConfig cfg;
             sc_menu_get_config(&menu, &cfg);
+            cfg.mode = SC_MENU_MODE_1P_CPU;
+            cfg.time_limit = 0u;
             run_live_battle(&cfg);
         } else {
             int dirty = 1;
@@ -1327,6 +1394,8 @@ int main(void) {
         sc_audio_bank_free(&g_sfx_stage);
         sc_audio_bank_free(&g_sfx_voice[0]);
         sc_audio_bank_free(&g_sfx_voice[1]);
+        sc_audio_bank_free(&g_tf_voice_cache[0]);
+        sc_audio_bank_free(&g_tf_voice_cache[1]);
         sc_audio_fini(&g_audio);
         g_audio_ok = 0;
     }

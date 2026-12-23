@@ -85,7 +85,7 @@ sdmc:/
 | **Circle Pad** | Move |
 | **Y / X / A / B** | Melee / Ki Blast & Super / Guard / Dash *(also skips intro)* |
 | **L / R** | Charge Ki & Super modifier (`L2`) / Ascend (`R1`) |
-| **D-Pad Up / Down** | Lock-on (`L1`) / Descend (`R2`) |
+| **D-Pad Up / Down / Left-Right** | Lock-on (`L1`) / Descend (`R2`) / Transform (`R3`) |
 | **Bottom Touch Pad** | `TRANSF`, `BLAST1`, `BLAST2`, `ULTIM`, `ASCEND`, `DESCEN`, `GUARD`, `LOCKON` |
 | **START + SELECT** | Return to post-match / menu |
 

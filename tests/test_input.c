@@ -98,15 +98,17 @@ static void test_physical_and_touch_combinations(void) {
     ScInputPs2 out;
     memset(&in, 0, sizeof(in));
 
-    // Face buttons + shoulders + D-Pad + Start/Select.
+    // Face buttons + shoulders + D-Pad hybrid shortcuts + Start/Select.
     in.keys_held = SC_3DS_KEY_Y | SC_3DS_KEY_X | SC_3DS_KEY_L | SC_3DS_KEY_R |
-                   SC_3DS_KEY_DUP | SC_3DS_KEY_START;
+                   SC_3DS_KEY_DUP | SC_3DS_KEY_DDOWN | SC_3DS_KEY_DLEFT | SC_3DS_KEY_START;
     sc_input_map_3ds_to_ps2(&in, &cfg, &out);
     assert((out.held & SC_PS2_SQUARE) != 0u);
     assert((out.held & SC_PS2_TRIANGLE) != 0u);
     assert((out.held & SC_PS2_L2) != 0u);
     assert((out.held & SC_PS2_R1) != 0u);
-    assert((out.held & SC_PS2_UP) != 0u);
+    assert((out.held & SC_PS2_L1) != 0u);
+    assert((out.held & SC_PS2_R2) != 0u);
+    assert((out.held & SC_PS2_R3) != 0u);
     assert((out.held & SC_PS2_START) != 0u);
     assert(out.touch_zones_mask == 0u);
 

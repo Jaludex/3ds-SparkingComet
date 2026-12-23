@@ -160,7 +160,8 @@ int32_t Sc_BattleFrameHook(void) {
 #define SC_ADXF_STAT_END  3
 
 typedef struct ScAdxfHandle {
-    char rel[160];
+    FILE *fp;
+    long file_size;
     int32_t size_sct;
     int32_t pos_sct;
     int32_t stat;
@@ -209,6 +210,8 @@ static FILE *vfs_open_rel(const char *rel, long *out_size) {
     if (fp == NULL) {
         return NULL;
     }
+    /* 64 KiB stdio buffering avoids multi-hundred-ms sdmc: stalls on Old 3DS transforms. */
+    setvbuf(fp, NULL, _IOFBF, 64u << 10);
     if (out_size != NULL) {
         fseek(fp, 0, SEEK_END);
         *out_size = ftell(fp);
@@ -266,42 +269,41 @@ void *ADXF_OpenAfs(int32_t ptid, int32_t flid) {
         }
         return NULL;
     }
-    fclose(fp);
     ScAdxfHandle *h = (ScAdxfHandle *)calloc(1u, sizeof(ScAdxfHandle));
     if (h == NULL) {
+        fclose(fp);
         return NULL;
     }
-    snprintf(h->rel, sizeof(h->rel), "%s", rel);
+    h->fp = fp;
+    h->file_size = sz;
     h->size_sct = (int32_t)((sz + SC_ADXF_SECTOR - 1) / SC_ADXF_SECTOR);
     h->stat = SC_ADXF_STAT_STOP;
     return h;
 }
 
 void ADXF_Close(void *hn) {
-    free(hn);
+    ScAdxfHandle *h = (ScAdxfHandle *)hn;
+    if (h != NULL) {
+        if (h->fp != NULL) {
+            fclose(h->fp);
+        }
+        free(h);
+    }
 }
 
 int32_t ADXF_ReadNw(void *hn, int32_t nsct, void *buf) {
     ScAdxfHandle *h = (ScAdxfHandle *)hn;
-    if (h == NULL || buf == NULL || nsct <= 0) {
-        return 0;
-    }
-    long fsz = 0;
-    FILE *fp = vfs_open_rel(h->rel, &fsz);
-    if (fp == NULL) {
-        h->stat = 4;
+    if (h == NULL || h->fp == NULL || buf == NULL || nsct <= 0) {
         return 0;
     }
     long ofs = (long)h->pos_sct * SC_ADXF_SECTOR;
     size_t want = (size_t)nsct * SC_ADXF_SECTOR;
-    if (ofs >= fsz) {
-        fclose(fp);
+    if (ofs >= h->file_size) {
         h->stat = SC_ADXF_STAT_END;
         return 0;
     }
-    fseek(fp, ofs, SEEK_SET);
-    size_t got = fread(buf, 1u, want, fp);
-    fclose(fp);
+    fseek(h->fp, ofs, SEEK_SET);
+    size_t got = fread(buf, 1u, want, h->fp);
     if (got < want) {
         memset((uint8_t *)buf + got, 0, want - got);
     }
