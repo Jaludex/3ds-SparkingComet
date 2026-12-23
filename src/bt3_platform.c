@@ -590,14 +590,26 @@ void Port_WallMesh(const void *key, int second, int culled, const float *screen,
 }
 
 static ScSndPlayFn g_snd_hook = NULL;
+static ScSndCtrlFn g_snd_ctrl_hook = NULL;
 
 void sc_bt3_set_snd_hook(ScSndPlayFn fn) {
     g_snd_hook = fn;
 }
 
-void Sc_SndPlayHook(int32_t mask, uint32_t id, uint32_t volume, uint32_t pan) {
+void sc_bt3_set_snd_ctrl_hook(ScSndCtrlFn fn) {
+    g_snd_ctrl_hook = fn;
+}
+
+void Sc_SndPlayHook(int32_t mask, uint32_t id, uint32_t volume, uint32_t pan,
+                    int32_t handle, int32_t loop) {
     if (g_snd_hook != NULL) {
-        g_snd_hook(mask, id, volume, pan);
+        g_snd_hook(mask, id, volume, pan, handle, loop);
+    }
+}
+
+void Sc_SndCtrlHook(int32_t op, int32_t arg0, int32_t arg1) {
+    if (g_snd_ctrl_hook != NULL) {
+        g_snd_ctrl_hook((ScSndCtrlOp)op, arg0, arg1);
     }
 }
 
