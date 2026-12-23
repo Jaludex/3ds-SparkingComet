@@ -9,6 +9,7 @@
 #include "bt3_platform.h"
 #include "fighter_skin2_shbin.h"
 #include "pica_assets.h"
+#include "sc_audio.h"
 #include "sc_data_manifest.h"
 #include "sc_formats.h"
 #include "sc_hud.h"
@@ -118,6 +119,9 @@ static ScInputConfig g_input_cfg;
 static uint32_t g_drawn_touch_mask = 0xFFFFFFFFu;
 static int32_t g_last_hp[2] = { 40000, 40000 };
 static int g_live_user_quit = 0;
+static ScAudioSystem g_audio;
+static ScAudioBank g_sfx_bank;
+static int g_audio_ok = 0;
 
 static C3D_RenderTarget *g_top = NULL;
 static C3D_Mtx g_proj_sky;
@@ -471,7 +475,19 @@ static void capture_top_ppm(u32 frame_idx) {
     fclose(fp);
 }
 
-// ---- Live BT3 pad + frame hooks ----
+// ---- Live BT3 pad + snd + frame hooks ----
+
+static void live_snd_hook(int32_t mask, uint32_t id, uint32_t volume, uint32_t pan) {
+    (void)mask;
+    if (!g_audio_ok || !g_sfx_bank.loaded || g_sfx_bank.header.entry_count == 0u) {
+        return;
+    }
+    /* Prefer exact sound_id; fall back to modulo mapping over loaded SFX bank. */
+    if (sc_audio_play_sfx(&g_audio, &g_sfx_bank, id, (uint8_t)volume, (uint8_t)pan) < 0) {
+        uint32_t mapped = 1u + (id % g_sfx_bank.header.entry_count);
+        (void)sc_audio_play_sfx(&g_audio, &g_sfx_bank, mapped, (uint8_t)volume, (uint8_t)pan);
+    }
+}
 
 static int live_pad_hook(int32_t socket, uint8_t data[18]) {
     if (socket != 0) {
@@ -606,6 +622,10 @@ static int32_t live_frame_hook(void) {
             hud.timer_seconds = tleft;
         }
         sc_hud_draw(&hud);
+    }
+
+    if (g_audio_ok) {
+        sc_audio_tick(&g_audio, &g_sfx_bank);
     }
 
     C3D_FrameEnd(0);
@@ -748,6 +768,7 @@ static int run_live_battle(const ScMatchConfig *cfg) {
     sc_bt3_set_frame_limit(0, 1);
     sc_bt3_set_frame_hook(live_frame_hook);
     sc_bt3_set_pad_hook(live_pad_hook);
+    sc_bt3_set_snd_hook(live_snd_hook);
 
     if (setjmp(g_live_missing_jmp) != 0) {
         FILE *tfp = fopen(BASE_SD_DIR "/live_telemetry.txt", "a");
@@ -758,6 +779,10 @@ static int run_live_battle(const ScMatchConfig *cfg) {
         sc_vfs_set_missing_hook(NULL);
         sc_bt3_set_frame_hook(NULL);
         sc_bt3_set_pad_hook(NULL);
+        sc_bt3_set_snd_hook(NULL);
+        if (g_audio_ok) {
+            sc_audio_stop_all(&g_audio);
+        }
         sc_bt3_shutdown();
         return 0;
     }
@@ -802,6 +827,10 @@ static int run_live_battle(const ScMatchConfig *cfg) {
     sc_vfs_set_missing_hook(NULL);
     sc_bt3_set_frame_hook(NULL);
     sc_bt3_set_pad_hook(NULL);
+    sc_bt3_set_snd_hook(NULL);
+    if (g_audio_ok) {
+        sc_audio_stop_all(&g_audio);
+    }
     sc_bt3_shutdown();
     return 1;
 }
@@ -896,7 +925,11 @@ static void run_showcase_loop(void) {
             last_tris = tris;
         }
 
-        C3D_FrameEnd(0);
+        if (g_audio_ok) {
+        sc_audio_tick(&g_audio, &g_sfx_bank);
+    }
+
+    C3D_FrameEnd(0);
         frames++;
         if (g_assets_ok && (frames % 15u) == 0u) {
             u64 now = svcGetSystemTick();
@@ -939,6 +972,10 @@ int main(void) {
     (void)vfx_ok;
     g_hud_ok = shaders_ok ? sc_hud_init() : 0;
     sc_input_config_default(&g_input_cfg);
+    g_audio_ok = sc_audio_init(&g_audio);
+    if (g_audio_ok) {
+        (void)sc_audio_bank_load_file(BASE_SD_DIR "/sfx_battle.scaud", &g_sfx_bank);
+    }
     Mtx_PerspTilt(&g_proj_sky, C3D_AngleFromDegrees(55.0f), C3D_AspectRatioTop, 10.0f, 80000.0f, false);
     Mtx_PerspTilt(&g_proj_world, C3D_AngleFromDegrees(55.0f), C3D_AspectRatioTop, 1.5f, 12000.0f, false);
 
@@ -1040,7 +1077,11 @@ int main(void) {
                 /* Keep top screen cleared while navigating the bottom menu. */
                 C3D_FrameBegin(C3D_FRAME_SYNCDRAW);
                 C3D_RenderTargetClear(g_top, C3D_CLEAR_ALL, CLEAR_COLOR, 0);
-                C3D_FrameEnd(0);
+                if (g_audio_ok) {
+        sc_audio_tick(&g_audio, &g_sfx_bank);
+    }
+
+    C3D_FrameEnd(0);
 
                 if (act == SC_MENU_ACT_QUIT) {
                     break;
@@ -1076,6 +1117,11 @@ int main(void) {
     if (g_hud_ok) {
         sc_hud_fini();
         g_hud_ok = 0;
+    }
+    if (g_audio_ok) {
+        sc_audio_bank_free(&g_sfx_bank);
+        sc_audio_fini(&g_audio);
+        g_audio_ok = 0;
     }
     C3D_RenderTargetDelete(g_top);
     C3D_Fini();
