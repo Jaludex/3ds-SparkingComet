@@ -24,8 +24,9 @@ BANNERTOOL  ?= $(shell command -v bannertool 2>/dev/null)
 MAKEROM     ?= $(shell command -v makerom 2>/dev/null)
 
 # ---- 3DS sources & flags (C11, ARMv6K hard-float, strict 0-warning policy) ----
-3DS_C_SRCS  := src/main_3ds.c src/sc_formats.c src/pica_assets.c src/bt3_platform.c src/sc_vfx.c
-3DS_SHADERS := src/fighter_skin2.v.pica src/stage.v.pica
+3DS_C_SRCS  := src/main_3ds.c src/sc_formats.c src/pica_assets.c src/bt3_platform.c src/sc_vfx.c \
+               src/sc_input.c src/sc_hud.c src/sc_menu.c
+3DS_SHADERS := src/fighter_skin2.v.pica src/stage.v.pica src/hud_2d.v.pica
 
 3DS_OBJS    := $(patsubst %.c,$(BUILD_3DS)/%.o,$(3DS_C_SRCS))
 SHBIN_H     := $(patsubst src/%.v.pica,$(BUILD_3DS)/%_shbin.h,$(3DS_SHADERS))
@@ -258,10 +259,6 @@ HUD_OBJS        := $(BUILD_HOST)/tests/test_hud.o $(BUILD_HOST)/src/sc_hud.o
 
 $(HUD_BIN): $(HUD_OBJS)
 	$(HOST_CC) $(HOST_CFLAGS) $^ -lm -o $@
-
-$(BUILD_3DS)/src/sc_hud.o: src/sc_hud.c $(BUILD_3DS)/hud_2d_shbin.h
-	@mkdir -p $(dir $@)
-	$(ARM_CC) $(3DS_CFLAGS) -c $< -o $@
 
 check-hud-arm: $(BUILD_3DS)/src/sc_hud.o $(BUILD_3DS)/hud_2d_shbin.o
 	@echo "check-hud-arm: OK (sc_hud.c + hud_2d.v.pica compiled for ARMv6K with 0 warnings)"
