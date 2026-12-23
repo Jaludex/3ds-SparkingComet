@@ -1,16 +1,20 @@
-; Minimal PICA200 vertex shader for Phase 0 bring-up.
+; PICA200 stage vertex shader with vertex color modulation.
 ; Rule: write every declared output component on every path to avoid hardware GPU hangs.
 
 .fvec mvp[4]
 
-.constf c_one(0.0, 1.0, 0.0, 0.0)
-.alias  one c_one.yyyy
+.constf c_scale(0.0, 1.0, 0.0039215686, 0.0) ; 0, 1, 1/255, 0
+.alias zero  c_scale.xxxx
+.alias one   c_scale.yyyy
+.alias invU8 c_scale.zzzz
 
 .out outpos position
 .out outclr color
+.out outtc0 texcoord0
 
 .alias inpos v0
-.alias inclr v1
+.alias inuv  v1
+.alias inclr v2
 
 .proc main
 	mov r0.xyz, inpos
@@ -21,6 +25,8 @@
 	dp4 outpos.z, mvp[2], r0
 	dp4 outpos.w, mvp[3], r0
 
-	mov outclr, inclr
+	mul outclr,    invU8, inclr
+	mov outtc0.xy, inuv
+	mov outtc0.zw, zero
 	end
 .end

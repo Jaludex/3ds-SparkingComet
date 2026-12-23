@@ -1,0 +1,86 @@
+; PICA200 2-bone linear blend skinning shader with branchless cel shading.
+; Rule: write every declared output component on every path to avoid hardware GPU hangs.
+
+.fvec mvp[4]
+.fvec mtxA[4]
+.fvec mtxB[4]
+.fvec ofsA
+.fvec ofsB
+.fvec lightDir
+.fvec tintColor
+
+.constf c_scale(0.0, 1.0, 0.0039215686, 0.0078740157) ; 0, 1, 1/255, 1/127
+.constf c_toon(0.55, 2.5, 0.60, 0.0001)              ; bias, slope, min_shade, eps
+.alias zero  c_scale.xxxx
+.alias one   c_scale.yyyy
+.alias invU8 c_scale.zzzz
+.alias invS8 c_scale.wwww
+
+.out outpos position
+.out outclr color
+.out outtc0 texcoord0
+
+.alias inpos v0
+.alias inuv  v1
+.alias innrm v2
+.alias inwgt v3
+
+.proc main
+	; Transform position relative to bone A pivot (uniforms in source1 per PICA200 rules)
+	add r0.xyz, -ofsA, inpos
+	mov r0.w,   one
+	dp4 r1.x,   mtxA[0], r0
+	dp4 r1.y,   mtxA[1], r0
+	dp4 r1.z,   mtxA[2], r0
+	mov r1.w,   one
+
+	; Transform position relative to bone B pivot
+	add r0.xyz, -ofsB, inpos
+	mov r0.w,   one
+	dp4 r2.x,   mtxB[0], r0
+	dp4 r2.y,   mtxB[1], r0
+	dp4 r2.z,   mtxB[2], r0
+	mov r2.w,   one
+
+	; Blend p = pB + (pA - pB) * weightA
+	mul r3,     invU8, inwgt.xxxx
+	add r4,     r1, -r2
+	mad r4,     r4, r3, r2
+	mov r4.w,   one
+
+	; Project to clip space
+	dp4 outpos.x, mvp[0], r4
+	dp4 outpos.y, mvp[1], r4
+	dp4 outpos.z, mvp[2], r4
+	dp4 outpos.w, mvp[3], r4
+
+	; Blend rotated normal (safe against zero-length normals via eps)
+	mul r0.xyz, invS8, innrm
+	mov r0.w,   zero
+	dp3 r1.x,   mtxA[0], r0
+	dp3 r1.y,   mtxA[1], r0
+	dp3 r1.z,   mtxA[2], r0
+	dp3 r2.x,   mtxB[0], r0
+	dp3 r2.y,   mtxB[1], r0
+	dp3 r2.z,   mtxB[2], r0
+	add r4.xyz, r1, -r2
+	mad r4.xyz, r4, r3, r2
+	dp3 r5.x,   r4, r4
+	add r5.x,   c_toon.w, r5.x
+	rsq r5.x,   r5.x
+	mul r4.xyz, r4, r5.xxxx
+
+	; Branchless 2-band cel shading
+	dp3 r0.x,   lightDir, r4
+	mul r0.x,   c_toon.y, r0.x
+	add r0.x,   c_toon.x, r0.x
+	max r0.x,   c_toon.z, r0.x
+	min r0.x,   one, r0.x
+
+	mul outclr.xyz, tintColor, r0.xxxx
+	mov outclr.w,   tintColor.w
+
+	mov outtc0.xy, inuv
+	mov outtc0.zw, zero
+	end
+.end

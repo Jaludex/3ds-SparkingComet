@@ -1,123 +1,1110 @@
 #include <3ds.h>
 #include <citro3d.h>
 #include <math.h>
+#include <setjmp.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
+#include "bt3_platform.h"
+#include "fighter_skin2_shbin.h"
+#include "pica_assets.h"
+#include "sc_audio.h"
+#include "sc_data_manifest.h"
 #include "sc_formats.h"
-#include "vshader_shbin.h"
+#include "sc_hud.h"
+#include "sc_input.h"
+#include "sc_menu.h"
+#include "sc_vfx.h"
+#include "stage_shbin.h"
 
-// ---- Display & render constants ----
+/* BT3 combat stacks exceed 32 KiB; keep linear heap at 16 MiB so malloc() gets 40+ MiB on Old 3DS. */
+u32 __stacksize__ = 128u * 1024u;
+u32 __ctru_linear_heap_size = 16u * 1024u * 1024u;
 
-#define CLEAR_COLOR 0x101828FFu
+// ---- Constants ----
+
+#define CLEAR_COLOR      0x3C78C8FFu
+#define C3D_CMDBUF_BYTES (0x100000u)
+#define MAX_BONES        128u
+#define BASE_SD_DIR      "sdmc:/3ds/SparkingComet"
+#define SIM_SD_DIR       "sdmc:/3ds/SparkingComet/sim"
+#define CAP_FLAG_PATH    "sdmc:/3ds/SparkingComet/capture_frames.flag"
 
 #define DISPLAY_TRANSFER_FLAGS \
     (GX_TRANSFER_FLIP_VERT(0) | GX_TRANSFER_OUT_TILED(0) | GX_TRANSFER_RAW_COPY(0) | \
      GX_TRANSFER_IN_FORMAT(GX_TRANSFER_FMT_RGBA8) | GX_TRANSFER_OUT_FORMAT(GX_TRANSFER_FMT_RGB8) | \
      GX_TRANSFER_SCALING(GX_TRANSFER_SCALE_NO))
 
-typedef struct ScDemoVertex {
-    float x, y, z;
-    float r, g, b, a;
-} ScDemoVertex;
+// ---- BT3 core external APIs (kept opaque to preserve strict C11 in 3DS frontend) ----
 
-static const ScDemoVertex k_tri_verts[3] = {
-    {  0.0f,  0.65f, 0.0f,  1.00f, 0.55f, 0.12f, 1.0f },
-    { -0.65f, -0.50f, 0.0f, 0.98f, 0.82f, 0.18f, 1.0f },
-    {  0.65f, -0.50f, 0.0f, 0.20f, 0.65f, 1.00f, 1.0f },
-};
+extern void Heap_Init(void);
+extern void Gfx_Init(void);
+extern void Snd_Init(void);
+extern void File_Init(void);
+extern void Common_Init(void);
+extern void Common_LoadBoot(void);
+extern void Common_Reload(void);
+extern void Progress_Init(void);
+extern void Save_Init(void);
+extern void Job_Init(void);
+extern void Vu0_Init(void);
+extern void Rand_SeedFloat(float seed);
+extern void Rand_Init(void);
+extern void Dma_InitBuffers(void);
+extern void Dbg_Init(void);
+extern void Pad_Init(void);
+extern void Font_Init(int32_t unused);
+extern void FontIcon_Init(void);
+extern void Fade_Init(void);
+extern void PadWatch_Init(void);
 
-// ---- GPU state ----
+extern void Battle_ClearWork(void);
+extern void BattleSetup_SetRule(int32_t screen_mode, int32_t mode, int32_t bgm, int32_t time_limit,
+                                int32_t announcer, int32_t stage, int32_t unk10);
+extern void BattleSetup_SetSide(int32_t side_no, int32_t control, int32_t pad, int32_t member_count,
+                                int32_t unk1fc, int32_t unk200, int32_t lead, void *bits);
+extern int32_t CpuLevel_FromSetting(uint32_t setting);
+extern void BattleSetup_SetMember(int32_t side_no, int32_t idx, int32_t chara, int32_t costume,
+                                  int32_t variant, int32_t cpu_level, float health, void *items);
+extern void BattleSetup_Finish(void);
+extern int32_t Battle_Main(void);
 
-static DVLB_s *g_dvlb = NULL;
-static shaderProgram_s g_program;
-static int g_uloc_mvp = -1;
-static C3D_Mtx g_proj;
-static void *g_vbo = NULL;
+typedef struct ScBtlSeqView {
+    int32_t state;
+} ScBtlSeqView;
 
-// ---- Self-check of shared binary header contract ----
+extern ScBtlSeqView *gBtlSeq;
+extern void *gBtlCamView;
+extern int32_t BattleSide_GetObjId(int32_t side);
+extern int32_t BtlCharApi_GetChara(int32_t obj_id);
+extern int32_t BtlCharApi_GetHp(int32_t obj_id);
+extern int32_t BtlCharApi_GetHpMax(int32_t obj_id);
+extern int32_t BtlCharApi_GetKi(int32_t obj_id);
+extern void BtlCharApi_GetPos(int32_t obj_id, float *out);
+extern int32_t BtlSide_GetBlast(int32_t side);
+extern int32_t BtlSide_GetBlastMax(int32_t side);
+extern int32_t BtlSide_IsPoweredUp(int32_t side);
+extern int32_t BtlSide_IsComboShown(int32_t side);
+extern int32_t BtlSide_GetComboHits(int32_t side);
+extern int32_t BtlSide_GetComboDamage(int32_t side);
+extern int32_t BtlSeq_GetTimeLeft(void);
+extern void *BtlObj_Get(int32_t obj_id);
+extern const uint8_t *BtlObj_GetNode(void *obj, int32_t node);
+extern int32_t BtlObj_IsNodeShown(void *obj, int32_t node);
 
-static int run_format_self_check(void) {
-    static const uint8_t payload[4] = { 0x42u, 0x54u, 0x33u, 0x00u };
-    uint8_t blob[sizeof(ScHeader) + sizeof(payload)];
-    ScHeader in_hdr = {
-        .magic = SC_MAGIC_SCPK,
-        .version = SC_FORMAT_VERSION,
-        .flags = 0u,
-        .payload_size = (uint32_t)sizeof(payload),
-        .crc32 = sc_crc32(payload, sizeof(payload)),
-    };
-    memcpy(blob, &in_hdr, sizeof(in_hdr));
-    memcpy(blob + sizeof(in_hdr), payload, sizeof(payload));
+// ---- Shader handles & assets ----
 
-    ScHeader parsed;
-    return sc_header_parse(blob, sizeof(blob), SC_MAGIC_SCPK, &parsed) == SC_OK;
-}
+typedef struct ScShaderPair {
+    DVLB_s *dvlb;
+    shaderProgram_s prog;
+    int u_mvp;
+    int u_mtx_a;
+    int u_mtx_b;
+    int u_ofs_a;
+    int u_ofs_b;
+    int u_light_dir;
+    int u_tint;
+} ScShaderPair;
 
-// ---- Scene lifecycle ----
+static ScShaderPair g_sh_stage;
+static ScShaderPair g_sh_fighter;
 
-static int scene_init(void) {
-    g_dvlb = DVLB_ParseFile((u32 *)vshader_shbin, vshader_shbin_size);
-    if (g_dvlb == NULL) {
+static ScStageAsset g_stage;
+static ScFighterAsset g_fighters[2];
+static ScFighterAsset g_tf_cache[2];
+static int g_assets_ok = 0;
+static int32_t g_stage_id = -1;
+static int32_t g_loaded_chara[2] = { -1, -1 };
+static int32_t g_tf_chara[2] = { -1, -1 };
+static int32_t g_tried_chara[2] = { -1, -1 };
+static int g_hud_ok = 0;
+static ScInputConfig g_input_cfg;
+static uint32_t g_drawn_touch_mask = 0xFFFFFFFFu;
+static int32_t g_last_hp[2] = { 40000, 40000 };
+static int g_live_user_quit = 0;
+static ScAudioSystem g_audio;
+static ScAudioBank g_sfx_common;
+static ScAudioBank g_sfx_stage;
+static ScAudioBank g_sfx_voice[2];
+static int32_t g_sfx_stage_id = -1;
+static int32_t g_sfx_voice_id[2] = { -1, -1 };
+static int g_audio_ok = 0;
+
+static C3D_RenderTarget *g_top = NULL;
+static C3D_Mtx g_proj_sky;
+static C3D_Mtx g_proj_world;
+static C3D_AttrInfo g_attr_stage;
+static C3D_AttrInfo g_attr_fighter;
+
+static uint8_t *g_cap_buf = NULL;
+static int g_cap_enabled = 0;
+static u32 g_live_frames = 0u;
+static u32 g_live_fight_frames = 0u;
+static u64 g_live_prev_tick = 0u;
+static u64 g_live_hook_exit_tick = 0u;
+static float g_live_sim_ms = 0.0f;
+static u32 g_live_last_tris = 0u;
+static float g_live_fps = 0.0f;
+static float g_live_ms = 0.0f;
+static jmp_buf g_live_missing_jmp;
+static int32_t g_live_missing_pt = -1;
+static int32_t g_live_missing_id = -1;
+
+// ---- Shader init / cleanup ----
+
+static int init_shaders(void) {
+    g_sh_stage.dvlb = DVLB_ParseFile((u32 *)stage_shbin, stage_shbin_size);
+    g_sh_fighter.dvlb = DVLB_ParseFile((u32 *)fighter_skin2_shbin, fighter_skin2_shbin_size);
+    if (g_sh_stage.dvlb == NULL || g_sh_fighter.dvlb == NULL) {
         return 0;
     }
 
-    shaderProgramInit(&g_program);
-    shaderProgramSetVsh(&g_program, &g_dvlb->DVLE[0]);
-    C3D_BindProgram(&g_program);
+    shaderProgramInit(&g_sh_stage.prog);
+    shaderProgramSetVsh(&g_sh_stage.prog, &g_sh_stage.dvlb->DVLE[0]);
+    g_sh_stage.u_mvp = shaderInstanceGetUniformLocation(g_sh_stage.prog.vertexShader, "mvp");
 
-    g_uloc_mvp = shaderInstanceGetUniformLocation(g_program.vertexShader, "mvp");
+    shaderProgramInit(&g_sh_fighter.prog);
+    shaderProgramSetVsh(&g_sh_fighter.prog, &g_sh_fighter.dvlb->DVLE[0]);
+    g_sh_fighter.u_mvp = shaderInstanceGetUniformLocation(g_sh_fighter.prog.vertexShader, "mvp");
+    g_sh_fighter.u_mtx_a = shaderInstanceGetUniformLocation(g_sh_fighter.prog.vertexShader, "mtxA");
+    g_sh_fighter.u_mtx_b = shaderInstanceGetUniformLocation(g_sh_fighter.prog.vertexShader, "mtxB");
+    g_sh_fighter.u_ofs_a = shaderInstanceGetUniformLocation(g_sh_fighter.prog.vertexShader, "ofsA");
+    g_sh_fighter.u_ofs_b = shaderInstanceGetUniformLocation(g_sh_fighter.prog.vertexShader, "ofsB");
+    g_sh_fighter.u_light_dir = shaderInstanceGetUniformLocation(g_sh_fighter.prog.vertexShader, "lightDir");
+    g_sh_fighter.u_tint = shaderInstanceGetUniformLocation(g_sh_fighter.prog.vertexShader, "tintColor");
 
-    C3D_AttrInfo *attr = C3D_GetAttrInfo();
-    AttrInfo_Init(attr);
-    AttrInfo_AddLoader(attr, 0, GPU_FLOAT, 3); // v0: position
-    AttrInfo_AddLoader(attr, 1, GPU_FLOAT, 4); // v1: color
+    AttrInfo_Init(&g_attr_stage);
+    AttrInfo_AddLoader(&g_attr_stage, 0, GPU_FLOAT, 3);         // v0: position
+    AttrInfo_AddLoader(&g_attr_stage, 1, GPU_FLOAT, 2);         // v1: uv
+    AttrInfo_AddLoader(&g_attr_stage, 2, GPU_UNSIGNED_BYTE, 4); // v2: rgba
 
-    Mtx_PerspTilt(&g_proj, C3D_AngleFromDegrees(45.0f), C3D_AspectRatioTop, 0.1f, 100.0f, false);
-
-    g_vbo = linearAlloc(sizeof(k_tri_verts));
-    if (g_vbo == NULL) {
-        return 0;
-    }
-    memcpy(g_vbo, k_tri_verts, sizeof(k_tri_verts));
-    GSPGPU_FlushDataCache(g_vbo, sizeof(k_tri_verts));
-
-    C3D_BufInfo *buf = C3D_GetBufInfo();
-    BufInfo_Init(buf);
-    BufInfo_Add(buf, g_vbo, sizeof(ScDemoVertex), 2, 0x10);
-
-    C3D_TexEnv *env = C3D_GetTexEnv(0);
-    C3D_TexEnvInit(env);
-    C3D_TexEnvSrc(env, C3D_Both, GPU_PRIMARY_COLOR, 0, 0);
-    C3D_TexEnvFunc(env, C3D_Both, GPU_REPLACE);
-
-    // Disable backface culling so both sides of the spinning triangle stay visible.
-    C3D_CullFace(GPU_CULL_NONE);
+    AttrInfo_Init(&g_attr_fighter);
+    AttrInfo_AddLoader(&g_attr_fighter, 0, GPU_FLOAT, 3);         // v0: position
+    AttrInfo_AddLoader(&g_attr_fighter, 1, GPU_FLOAT, 2);         // v1: uv
+    AttrInfo_AddLoader(&g_attr_fighter, 2, GPU_BYTE, 3);          // v2: normal
+    AttrInfo_AddLoader(&g_attr_fighter, 3, GPU_UNSIGNED_BYTE, 1); // v3: weight_a
     return 1;
 }
 
-static void scene_render(float angle_rad) {
-    C3D_Mtx model;
-    C3D_Mtx mvp;
-
-    Mtx_Identity(&model);
-    Mtx_Translate(&model, 0.0f, 0.0f, -2.5f, true);
-    Mtx_RotateY(&model, angle_rad, true);
-    Mtx_Multiply(&mvp, &g_proj, &model);
-
-    C3D_FVUnifMtx4x4(GPU_VERTEX_SHADER, g_uloc_mvp, &mvp);
-    C3D_DrawArrays(GPU_TRIANGLES, 0, 3);
+static void free_shaders(void) {
+    if (g_sh_stage.dvlb != NULL) {
+        shaderProgramFree(&g_sh_stage.prog);
+        DVLB_Free(g_sh_stage.dvlb);
+        g_sh_stage.dvlb = NULL;
+    }
+    if (g_sh_fighter.dvlb != NULL) {
+        shaderProgramFree(&g_sh_fighter.prog);
+        DVLB_Free(g_sh_fighter.dvlb);
+        g_sh_fighter.dvlb = NULL;
+    }
 }
 
-static void scene_exit(void) {
-    if (g_vbo != NULL) {
-        linearFree(g_vbo);
-        g_vbo = NULL;
+// ---- Coordinate conversion: PS2 Y-down row-major -> PICA200 Y-up C3D_Mtx ----
+
+static void ps2_mtx_to_c3d(const float ps2[16], C3D_Mtx *out) {
+    static const float kSign[4] = { 1.0f, -1.0f, -1.0f, 1.0f };
+    for (int row = 0; row < 4; ++row) {
+        float c0 = ps2[0 * 4 + row] * kSign[0] * kSign[row];
+        float c1 = ps2[1 * 4 + row] * kSign[1] * kSign[row];
+        float c2 = ps2[2 * 4 + row] * kSign[2] * kSign[row];
+        float c3 = ps2[3 * 4 + row] * kSign[3] * kSign[row];
+        out->r[row] = FVec4_New(c0, c1, c2, c3);
     }
-    if (g_dvlb != NULL) {
-        shaderProgramFree(&g_program);
-        DVLB_Free(g_dvlb);
-        g_dvlb = NULL;
+}
+
+// ---- Hierarchical idle pose (fallback when sim assets are absent) ----
+
+static void build_fighter_pose_idle(const ScFighterAsset *f, float anim_t, C3D_Mtx *out_world) {
+    uint32_t count = f->bone_count < MAX_BONES ? f->bone_count : MAX_BONES;
+    int16_t stack_idx[32];
+    int sp = 0;
+
+    for (uint32_t i = 0; i < count; ++i) {
+        const ScFighterBone *b = &f->bones[i];
+        int parent_idx = sp > 0 ? (int)stack_idx[sp - 1] : -1;
+        float rel_x = b->ofs_a[0];
+        float rel_y = b->ofs_a[1];
+        float rel_z = b->ofs_a[2];
+        if (parent_idx >= 0) {
+            const ScFighterBone *p = &f->bones[parent_idx];
+            rel_x -= p->ofs_a[0];
+            rel_y -= p->ofs_a[1];
+            rel_z -= p->ofs_a[2];
+        }
+
+        C3D_Mtx local;
+        Mtx_Identity(&local);
+        Mtx_Translate(&local, rel_x, rel_y, rel_z, true);
+
+        if (i == 0u) {
+            Mtx_Translate(&local, 0.0f, 0.35f * sinf(anim_t * 2.0f), 0.0f, true);
+        } else if (b->node_id == 0x03 || b->node_id == 0x04) {
+            Mtx_RotateX(&local, 0.06f * sinf(anim_t * 2.0f), true);
+        }
+
+        if (parent_idx >= 0) {
+            Mtx_Multiply(&out_world[i], &out_world[parent_idx], &local);
+        } else {
+            out_world[i] = local;
+        }
+
+        if (sp < 32) {
+            stack_idx[sp++] = (int16_t)i;
+        }
+        for (uint16_t pop = 0; pop < b->pop && sp > 0; ++pop) {
+            sp--;
+        }
+    }
+}
+
+// ---- Drawing passes ----
+
+static u32 draw_stage_pass(const C3D_Mtx *mvp_sky, const C3D_Mtx *mvp_world, const C3D_Mtx *view_world) {
+    u32 tris = 0u;
+    C3D_BindProgram(&g_sh_stage.prog);
+    C3D_SetAttrInfo(&g_attr_stage);
+    C3D_CullFace(GPU_CULL_NONE);
+
+    C3D_TexEnv *env = C3D_GetTexEnv(0);
+    C3D_TexEnvInit(env);
+    C3D_TexEnvSrc(env, C3D_Both, GPU_TEXTURE0, GPU_PRIMARY_COLOR, 0);
+    C3D_TexEnvFunc(env, C3D_Both, GPU_MODULATE);
+
+    uint16_t cur_layer = 0xFFFFu;
+    C3D_Tex *bound_tex = NULL;
+
+    for (uint32_t i = 0; i < g_stage.mesh_count; ++i) {
+        const ScStageMesh *m = &g_stage.meshes[i];
+        if (m->index_count < 3u) {
+            continue;
+        }
+        if (view_world != NULL && m->layer != SC_LAYER_SKY && g_stage.bounds != NULL) {
+            const ScStageBounds *b = &g_stage.bounds[i];
+            float zv = view_world->r[2].x * b->cx + view_world->r[2].y * b->cy +
+                       view_world->r[2].z * b->cz + view_world->r[2].w;
+            if (zv > b->radius + 1.5f) {
+                continue;
+            }
+        }
+
+        if (m->layer != cur_layer) {
+            cur_layer = m->layer;
+            if (cur_layer == SC_LAYER_SKY) {
+                C3D_DepthTest(false, GPU_ALWAYS, GPU_WRITE_COLOR);
+                C3D_AlphaTest(true, GPU_GREATER, 4);
+                C3D_AlphaBlend(GPU_BLEND_ADD, GPU_BLEND_ADD,
+                               GPU_SRC_ALPHA, GPU_ONE_MINUS_SRC_ALPHA,
+                               GPU_SRC_ALPHA, GPU_ONE_MINUS_SRC_ALPHA);
+                C3D_FVUnifMtx4x4(GPU_VERTEX_SHADER, g_sh_stage.u_mvp, mvp_sky);
+            } else if (cur_layer == SC_LAYER_OPAQUE) {
+                C3D_DepthTest(true, GPU_GEQUAL, GPU_WRITE_ALL);
+                C3D_AlphaTest(false, GPU_ALWAYS, 0);
+                C3D_AlphaBlend(GPU_BLEND_ADD, GPU_BLEND_ADD, GPU_ONE, GPU_ZERO, GPU_ONE, GPU_ZERO);
+                C3D_FVUnifMtx4x4(GPU_VERTEX_SHADER, g_sh_stage.u_mvp, mvp_world);
+            } else if (cur_layer == SC_LAYER_ALPHATEST) {
+                C3D_DepthTest(true, GPU_GEQUAL, GPU_WRITE_ALL);
+                C3D_AlphaTest(true, GPU_GEQUAL, 160);
+                C3D_AlphaBlend(GPU_BLEND_ADD, GPU_BLEND_ADD, GPU_ONE, GPU_ZERO, GPU_ONE, GPU_ZERO);
+                C3D_FVUnifMtx4x4(GPU_VERTEX_SHADER, g_sh_stage.u_mvp, mvp_world);
+            } else {
+                C3D_DepthTest(true, GPU_GEQUAL, GPU_WRITE_COLOR);
+                C3D_AlphaTest(true, GPU_GREATER, 4);
+                C3D_AlphaBlend(GPU_BLEND_ADD, GPU_BLEND_ADD,
+                               GPU_SRC_ALPHA, GPU_ONE_MINUS_SRC_ALPHA,
+                               GPU_SRC_ALPHA, GPU_ONE_MINUS_SRC_ALPHA);
+                C3D_FVUnifMtx4x4(GPU_VERTEX_SHADER, g_sh_stage.u_mvp, mvp_world);
+            }
+        }
+
+        C3D_Tex *tex = sc_tex_pack_find(&g_stage.tex_pack, m->tex_index);
+        if (tex != NULL && tex != bound_tex) {
+            C3D_TexBind(0, tex);
+            bound_tex = tex;
+        }
+
+        C3D_BufInfo *buf = C3D_GetBufInfo();
+        BufInfo_Init(buf);
+        const uint8_t *vptr = (const uint8_t *)g_stage.vbo + (size_t)m->vertex_base * sizeof(ScStageVertex);
+        BufInfo_Add(buf, vptr, sizeof(ScStageVertex), 3, 0x210);
+        C3D_DrawElements(GPU_TRIANGLES, (int)m->index_count, C3D_UNSIGNED_SHORT, g_stage.ibo + m->index_offset);
+        tris += m->index_count / 3u;
+    }
+
+    return tris;
+}
+
+static void setup_fighter_draw_state(const C3D_Mtx *mvp) {
+    C3D_BindProgram(&g_sh_fighter.prog);
+    C3D_SetAttrInfo(&g_attr_fighter);
+    C3D_DepthTest(true, GPU_GEQUAL, GPU_WRITE_ALL);
+    C3D_AlphaTest(false, GPU_ALWAYS, 0);
+    C3D_AlphaBlend(GPU_BLEND_ADD, GPU_BLEND_ADD, GPU_ONE, GPU_ZERO, GPU_ONE, GPU_ZERO);
+    C3D_CullFace(GPU_CULL_NONE);
+
+    C3D_TexEnv *env = C3D_GetTexEnv(0);
+    C3D_TexEnvInit(env);
+    C3D_TexEnvSrc(env, C3D_Both, GPU_TEXTURE0, GPU_PRIMARY_COLOR, 0);
+    C3D_TexEnvFunc(env, C3D_Both, GPU_MODULATE);
+
+    C3D_FVUnifMtx4x4(GPU_VERTEX_SHADER, g_sh_fighter.u_mvp, mvp);
+    C3D_FVUnifSet(GPU_VERTEX_SHADER, g_sh_fighter.u_light_dir, 0.35f, 0.72f, 0.60f, 0.0f);
+    C3D_FVUnifSet(GPU_VERTEX_SHADER, g_sh_fighter.u_tint, 1.0f, 1.0f, 1.0f, 1.0f);
+}
+
+static u32 draw_fighter_idle(ScFighterAsset *f, const C3D_Mtx *mvp, float anim_t) {
+    static C3D_Mtx bone_world[MAX_BONES];
+    u32 tris = 0u;
+
+    build_fighter_pose_idle(f, anim_t, bone_world);
+    setup_fighter_draw_state(mvp);
+
+    C3D_Tex *bound_tex = NULL;
+    for (uint32_t i = 0; i < f->part_count; ++i) {
+        const ScFighterPart *part = &f->parts[i];
+        if (part->index_count < 3u) {
+            continue;
+        }
+        uint32_t bi = part->bone_index < f->bone_count && part->bone_index < MAX_BONES ? part->bone_index : 0u;
+        const ScFighterBone *b = &f->bones[bi];
+
+        C3D_Tex *tex = sc_tex_pack_find(&f->tex_pack, part->tex_index);
+        if (tex != NULL && tex != bound_tex) {
+            C3D_TexBind(0, tex);
+            bound_tex = tex;
+        }
+
+        C3D_FVUnifMtx4x4(GPU_VERTEX_SHADER, g_sh_fighter.u_mtx_a, &bone_world[bi]);
+        C3D_FVUnifMtx4x4(GPU_VERTEX_SHADER, g_sh_fighter.u_mtx_b, &bone_world[bi]);
+        C3D_FVUnifSet(GPU_VERTEX_SHADER, g_sh_fighter.u_ofs_a, b->ofs_a[0], b->ofs_a[1], b->ofs_a[2], 1.0f);
+        C3D_FVUnifSet(GPU_VERTEX_SHADER, g_sh_fighter.u_ofs_b, b->ofs_a[0], b->ofs_a[1], b->ofs_a[2], 1.0f);
+
+        C3D_BufInfo *buf = C3D_GetBufInfo();
+        BufInfo_Init(buf);
+        const uint8_t *vptr = (const uint8_t *)f->vbo + (size_t)part->vertex_base * sizeof(ScFighterVertex);
+        BufInfo_Add(buf, vptr, sizeof(ScFighterVertex), 4, 0x3210);
+        C3D_DrawElements(GPU_TRIANGLES, (int)part->index_count, C3D_UNSIGNED_SHORT, f->ibo + part->index_offset);
+        tris += part->index_count / 3u;
+    }
+
+    return tris;
+}
+
+static u32 draw_fighter_live(ScFighterAsset *f, int32_t obj_id, const C3D_Mtx *mvp) {
+    void *obj = (obj_id >= 0) ? BtlObj_Get(obj_id) : NULL;
+    if (obj == NULL) {
+        return 0u;
+    }
+
+    setup_fighter_draw_state(mvp);
+    C3D_Tex *bound_tex = NULL;
+    u32 tris = 0u;
+
+    for (uint32_t i = 0; i < f->part_count; ++i) {
+        const ScFighterPart *part = &f->parts[i];
+        if (part->index_count < 3u) {
+            continue;
+        }
+        uint32_t bi = (part->bone_index < f->bone_count) ? part->bone_index : 0u;
+        const ScFighterBone *b = &f->bones[bi];
+        int32_t node_id = (int32_t)b->node_id;
+
+        if (!BtlObj_IsNodeShown(obj, node_id)) {
+            continue;
+        }
+        const uint8_t *node = BtlObj_GetNode(obj, node_id);
+        if (node == NULL || node[0x0C] == 0u) {
+            continue;
+        }
+
+        C3D_Tex *tex = sc_tex_pack_find(&f->tex_pack, part->tex_index);
+        if (tex != NULL && tex != bound_tex) {
+            C3D_TexBind(0, tex);
+            bound_tex = tex;
+        }
+
+        C3D_Mtx mtx_a;
+        C3D_Mtx mtx_b;
+        ps2_mtx_to_c3d((const float *)(node + 0x10), &mtx_a);
+        if (b->parent_id >= 0) {
+            ps2_mtx_to_c3d((const float *)(node + 0x50), &mtx_b);
+            C3D_FVUnifSet(GPU_VERTEX_SHADER, g_sh_fighter.u_ofs_b, b->ofs_b[0], b->ofs_b[1], b->ofs_b[2], 1.0f);
+        } else {
+            mtx_b = mtx_a;
+            C3D_FVUnifSet(GPU_VERTEX_SHADER, g_sh_fighter.u_ofs_b, b->ofs_a[0], b->ofs_a[1], b->ofs_a[2], 1.0f);
+        }
+        C3D_FVUnifMtx4x4(GPU_VERTEX_SHADER, g_sh_fighter.u_mtx_a, &mtx_a);
+        C3D_FVUnifMtx4x4(GPU_VERTEX_SHADER, g_sh_fighter.u_mtx_b, &mtx_b);
+        C3D_FVUnifSet(GPU_VERTEX_SHADER, g_sh_fighter.u_ofs_a, b->ofs_a[0], b->ofs_a[1], b->ofs_a[2], 1.0f);
+
+        C3D_BufInfo *buf = C3D_GetBufInfo();
+        BufInfo_Init(buf);
+        const uint8_t *vptr = (const uint8_t *)f->vbo + (size_t)part->vertex_base * sizeof(ScFighterVertex);
+        BufInfo_Add(buf, vptr, sizeof(ScFighterVertex), 4, 0x3210);
+        C3D_DrawElements(GPU_TRIANGLES, (int)part->index_count, C3D_UNSIGNED_SHORT, f->ibo + part->index_offset);
+        tris += part->index_count / 3u;
+    }
+
+    return tris;
+}
+
+// ---- Frame capture (only active when capture_frames.flag exists on SDMC) ----
+
+static void capture_top_ppm(u32 frame_idx) {
+    if (!g_cap_enabled || g_cap_buf == NULL || g_top == NULL) {
+        return;
+    }
+    C3D_SyncDisplayTransfer(
+        (u32 *)g_top->frameBuf.colorBuf, GX_BUFFER_DIM(240, 400),
+        (u32 *)g_cap_buf, GX_BUFFER_DIM(240, 400),
+        DISPLAY_TRANSFER_FLAGS);
+    GSPGPU_InvalidateDataCache(g_cap_buf, 400u * 240u * 3u);
+
+    char path[128];
+    snprintf(path, sizeof(path), BASE_SD_DIR "/cap_%04lu.ppm", (unsigned long)frame_idx);
+    FILE *fp = fopen(path, "wb");
+    if (fp == NULL) {
+        return;
+    }
+    setvbuf(fp, NULL, _IOFBF, 64u << 10);
+    fprintf(fp, "P6\n400 240\n255\n");
+
+    uint8_t row_rgb[400 * 3];
+    for (int y = 0; y < 240; ++y) {
+        int src_col = 239 - y;
+        for (int x = 0; x < 400; ++x) {
+            const uint8_t *px = g_cap_buf + (size_t)(x * 240 + src_col) * 3u;
+            row_rgb[x * 3 + 0] = px[2];
+            row_rgb[x * 3 + 1] = px[1];
+            row_rgb[x * 3 + 2] = px[0];
+        }
+        fwrite(row_rgb, 1u, sizeof(row_rgb), fp);
+    }
+    fclose(fp);
+}
+
+static void capture_bottom_ppm(u32 frame_idx) {
+    if (!g_cap_enabled) {
+        return;
+    }
+    uint8_t *fb = gfxGetFramebuffer(GFX_BOTTOM, GFX_LEFT, NULL, NULL);
+    if (fb == NULL) {
+        return;
+    }
+    GSPGPU_FramebufferFormat fmt = gfxGetScreenFormat(GFX_BOTTOM);
+    char path[128];
+    snprintf(path, sizeof(path), BASE_SD_DIR "/cap_bot_%04lu.ppm", (unsigned long)frame_idx);
+    FILE *fp = fopen(path, "wb");
+    if (fp == NULL) {
+        return;
+    }
+    setvbuf(fp, NULL, _IOFBF, 64u << 10);
+    fprintf(fp, "P6\n320 240\n255\n");
+
+    uint8_t row_rgb[320 * 3];
+    for (int y = 0; y < 240; ++y) {
+        int src_col = 239 - y;
+        for (int x = 0; x < 320; ++x) {
+            uint32_t idx = (uint32_t)(x * 240 + src_col);
+            if (fmt == GSP_RGB565_OES) {
+                uint16_t p = ((const uint16_t *)fb)[idx];
+                row_rgb[x * 3 + 0] = (uint8_t)(((p >> 11) & 0x1Fu) * 255u / 31u);
+                row_rgb[x * 3 + 1] = (uint8_t)(((p >> 5) & 0x3Fu) * 255u / 63u);
+                row_rgb[x * 3 + 2] = (uint8_t)((p & 0x1Fu) * 255u / 31u);
+            } else {
+                const uint8_t *px = fb + (size_t)idx * 3u;
+                row_rgb[x * 3 + 0] = px[2];
+                row_rgb[x * 3 + 1] = px[1];
+                row_rgb[x * 3 + 2] = px[0];
+            }
+        }
+        fwrite(row_rgb, 1u, sizeof(row_rgb), fp);
+    }
+    fclose(fp);
+}
+
+static void load_voice_bank_for_side(int side, int32_t chara_id) {
+    if (!g_audio_ok || chara_id < 0 || g_sfx_voice_id[side] == chara_id) {
+        return;
+    }
+    char path[128];
+    snprintf(path, sizeof(path), BASE_SD_DIR "/sfx_voice_%03d.scaud", (int)chara_id);
+    ScAudioBank next_b;
+    if (sc_audio_bank_load_file(path, &next_b) == SC_OK) {
+        sc_audio_stop_all(&g_audio);
+        sc_audio_bank_free(&g_sfx_voice[side]);
+        g_sfx_voice[side] = next_b;
+        g_sfx_voice_id[side] = chara_id;
+    }
+}
+
+static void maybe_hotswap_fighter(int side, int32_t obj_id) {
+    int32_t want = BtlCharApi_GetChara(obj_id);
+    if (want < 0 || want == g_loaded_chara[side] || want == g_tried_chara[side]) {
+        return;
+    }
+    g_tried_chara[side] = want;
+
+    /* Fast path: O(1) swap from preloaded transform cache (0 ms stall, 0 VRAM churn). */
+    if (g_tf_chara[side] == want) {
+        C3D_FrameSync();
+        ScFighterAsset tmp = g_fighters[side];
+        int32_t prev_id = g_loaded_chara[side];
+        g_fighters[side] = g_tf_cache[side];
+        g_loaded_chara[side] = want;
+        g_tf_cache[side] = tmp;
+        g_tf_chara[side] = prev_id;
+        load_voice_bank_for_side(side, want);
+        return;
+    }
+
+    char p_geo[128];
+    char p_tex[128];
+    snprintf(p_geo, sizeof(p_geo), BASE_SD_DIR "/fighter_%03d.scmdl", (int)want);
+    snprintf(p_tex, sizeof(p_tex), BASE_SD_DIR "/fighter_%03d.sctex", (int)want);
+    /* Wait for PICA200 GPU idle BEFORE freeing/allocating VRAM textures. */
+    C3D_FrameSync();
+    C3D_TexBind(0, NULL);
+    ScFighterAsset next_f;
+    memset(&next_f, 0, sizeof(next_f));
+    if (sc_fighter_load(p_geo, p_tex, &next_f)) {
+        if (g_loaded_chara[side] >= 0) {
+            sc_fighter_free(&g_fighters[side]);
+        }
+        g_fighters[side] = next_f;
+        g_loaded_chara[side] = want;
+        load_voice_bank_for_side(side, want);
+    }
+}
+
+// ---- Live BT3 pad + snd + frame hooks ----
+
+static void live_snd_hook(int32_t mask, uint32_t id, uint32_t volume, uint32_t pan) {
+    if (!g_audio_ok) {
+        return;
+    }
+    /* Route by exact BT3 bank slot mask (battle_load.c:514-517):
+     * 0x04 = Battle Common SE, 0x08 = Stage SE, 0x10 = P1 Voice/SE, 0x20 = P2 Voice/SE. */
+    const ScAudioBank *bank = NULL;
+    if (mask & 0x04) {
+        bank = &g_sfx_common;
+    } else if (mask & 0x08) {
+        bank = &g_sfx_stage;
+    } else if (mask & 0x10) {
+        bank = &g_sfx_voice[0];
+    } else if (mask & 0x20) {
+        bank = &g_sfx_voice[1];
+    }
+    if (bank != NULL && bank->loaded) {
+        (void)sc_audio_play_sfx(&g_audio, bank, id, (uint8_t)volume, (uint8_t)pan);
+    }
+}
+
+static int live_pad_hook(int32_t socket, uint8_t data[18]) {
+    if (socket != 0) {
+        return 0;
+    }
+    ScInput3dsState in3ds;
+    ScInputPs2 ps2;
+    sc_input_poll_3ds(&in3ds);
+    sc_input_map_3ds_to_ps2(&in3ds, &g_input_cfg, &ps2);
+
+    /* Forward PAD_START on B during stage/character intro so B skips intro cleanly. */
+    if (gBtlSeq != NULL && gBtlSeq->state < 2 && (in3ds.keys_held & SC_3DS_KEY_B)) {
+        ps2.held |= SC_PS2_START;
+    }
+
+    if (ps2.touch_zones_mask != g_drawn_touch_mask) {
+        sc_input_draw_touch_grid_bottom(&g_input_cfg, ps2.touch_zones_mask);
+        gfxFlushBuffers();
+        g_drawn_touch_mask = ps2.touch_zones_mask;
+    }
+
+    sc_input_to_ps2_report(&ps2, data);
+    return 1;
+}
+
+static void live_missing_hook(int32_t ptid, int32_t flid, const char *rel) {
+    (void)rel;
+    g_live_missing_pt = ptid;
+    g_live_missing_id = flid;
+    longjmp(g_live_missing_jmp, 1);
+}
+
+static int32_t live_frame_hook(void) {
+    u64 enter_tick = svcGetSystemTick();
+    if (g_live_hook_exit_tick != 0u) {
+        g_live_sim_ms = (float)(enter_tick - g_live_hook_exit_tick) / (float)CPU_TICKS_PER_MSEC;
+    }
+    if (!aptMainLoop()) {
+        g_live_user_quit = 1;
+        return 1 | 2;
+    }
+    hidScanInput();
+    u32 held_now = hidKeysHeld();
+    if ((held_now & (KEY_START | KEY_SELECT)) == (KEY_START | KEY_SELECT)) {
+        g_live_user_quit = 1;
+        return 1 | 2;
+    }
+
+    /* Check fighter transformations BEFORE C3D_FrameBegin so GPU is idle if VRAM swaps. */
+    int32_t oid0 = BattleSide_GetObjId(0);
+    int32_t oid1 = BattleSide_GetObjId(1);
+    maybe_hotswap_fighter(0, oid0);
+    maybe_hotswap_fighter(1, oid1);
+
+    C3D_FrameBegin(C3D_FRAME_SYNCDRAW);
+    C3D_RenderTargetClear(g_top, C3D_CLEAR_ALL, CLEAR_COLOR, 0);
+    C3D_FrameDrawOn(g_top);
+
+    u32 tris = 0u;
+    if (gBtlCamView != NULL) {
+        const uint8_t *view_bytes = (const uint8_t *)gBtlCamView;
+        const float *world2view = (const float *)(view_bytes + 0x040);
+        float screen_dist = *(const float *)(view_bytes + 0x234);
+        float aspect_y = *(const float *)(view_bytes + 0x23C);
+        float fovy = 2.0f * atanf(224.0f / ((screen_dist > 1.0f ? screen_dist : 433.0f) *
+                                            (aspect_y > 0.1f ? aspect_y : 1.166667f)));
+        if (fovy < 0.45f) fovy = 0.45f;
+        if (fovy > 1.40f) fovy = 1.40f;
+
+        C3D_Mtx proj_sky;
+        C3D_Mtx proj_world;
+        Mtx_PerspTilt(&proj_sky, fovy, C3D_AspectRatioTop, 10.0f, 80000.0f, false);
+        Mtx_PerspTilt(&proj_world, fovy, C3D_AspectRatioTop, 1.5f, 12000.0f, false);
+
+        C3D_Mtx view_world;
+        ps2_mtx_to_c3d(world2view, &view_world);
+        C3D_Mtx view_sky = view_world;
+        view_sky.r[0].w = 0.0f;
+        view_sky.r[1].w = 0.0f;
+        view_sky.r[2].w = 0.0f;
+
+        C3D_Mtx mvp_sky;
+        C3D_Mtx mvp_world;
+        Mtx_Multiply(&mvp_sky, &proj_sky, &view_sky);
+        Mtx_Multiply(&mvp_world, &proj_world, &view_world);
+
+        tris += draw_stage_pass(&mvp_sky, &mvp_world, &view_world);
+        tris += draw_fighter_live(&g_fighters[0], oid0, &mvp_world);
+        tris += draw_fighter_live(&g_fighters[1], oid1, &mvp_world);
+
+        C3D_BindProgram(&g_sh_stage.prog);
+        C3D_SetAttrInfo(&g_attr_stage);
+        C3D_TexEnv *env = C3D_GetTexEnv(0);
+        C3D_TexEnvInit(env);
+        C3D_TexEnvSrc(env, C3D_Both, GPU_TEXTURE0, GPU_PRIMARY_COLOR, 0);
+        C3D_TexEnvFunc(env, C3D_Both, GPU_MODULATE);
+        tris += sc_vfx_draw(&mvp_world, &view_world, g_sh_stage.u_mvp);
+    }
+    g_live_last_tris = tris;
+
+    int32_t seq_now = (gBtlSeq != NULL) ? gBtlSeq->state : -1;
+    if (g_hud_ok && seq_now >= 2 && seq_now <= 4) {
+        ScHudState hud;
+        memset(&hud, 0, sizeof(hud));
+        hud.visible = 1u;
+        for (int s = 0; s < 2; ++s) {
+            int32_t oid = BattleSide_GetObjId(s);
+            int32_t hp = BtlCharApi_GetHp(oid);
+            int32_t max_hp = BtlCharApi_GetHpMax(oid);
+            int32_t ki = BtlCharApi_GetKi(oid);
+            int32_t blast = BtlSide_GetBlast(s);
+            int32_t blast_max = BtlSide_GetBlastMax(s);
+            if (max_hp <= 0) max_hp = 40000;
+            if (blast < 0) blast = 0;
+            g_last_hp[s] = hp;
+
+            hud.fighters[s].hp = hp;
+            hud.fighters[s].max_hp = max_hp;
+            hud.fighters[s].ki = ki;
+            hud.fighters[s].max_ki = 100000;
+            hud.fighters[s].blast_stock = (uint8_t)(blast / 100000);
+            hud.fighters[s].max_blast_stock = (uint8_t)(blast_max > 0 ? blast_max / 100000 : 5);
+            hud.fighters[s].blast_gauge_pct = (uint8_t)((blast % 100000) / 1000);
+            hud.fighters[s].max_power = (uint8_t)(BtlSide_IsPoweredUp(s) != 0);
+            if (BtlSide_IsComboShown(s)) {
+                int32_t hits = BtlSide_GetComboHits(s);
+                int32_t dmg = BtlSide_GetComboDamage(s);
+                hud.fighters[s].combo_hits = (uint16_t)(hits > 0 ? (hits > 999 ? 999 : hits) : 0);
+                hud.fighters[s].combo_damage = (uint16_t)(dmg > 0 ? (dmg > 65535 ? 65535 : dmg) : 0);
+            }
+        }
+        int32_t tleft = BtlSeq_GetTimeLeft();
+        if (tleft < 0) {
+            hud.infinite_time = 1u;
+            hud.timer_seconds = 0;
+        } else {
+            hud.infinite_time = 0u;
+            hud.timer_seconds = tleft;
+        }
+        sc_hud_draw(&hud);
+    }
+
+    if (g_audio_ok) {
+        sc_audio_tick(&g_audio, &g_sfx_common);
+    }
+
+    C3D_FrameEnd(0);
+    g_live_frames++;
+    if (seq_now == 3) {
+        g_live_fight_frames++;
+    }
+
+    if (g_cap_enabled) {
+        if (g_live_frames == 60u) {
+            capture_top_ppm(g_live_frames);
+            capture_bottom_ppm(g_live_frames);
+        } else if ((seq_now == 2 && g_live_frames == 460u) ||
+            (seq_now == 3 && (g_live_fight_frames == 15u || g_live_fight_frames == 90u || g_live_fight_frames == 180u))) {
+            capture_top_ppm(g_live_frames);
+        }
+    }
+
+    if ((g_live_frames % 15u) == 0u) {
+        u64 now = svcGetSystemTick();
+        float elapsed_ms = (float)(now - g_live_prev_tick) / (float)CPU_TICKS_PER_MSEC;
+        g_live_ms = elapsed_ms / 15.0f;
+        g_live_fps = g_live_ms > 0.01f ? 1000.0f / g_live_ms : 0.0f;
+        g_live_prev_tick = now;
+
+        int32_t id0 = BattleSide_GetObjId(0);
+        int32_t id1 = BattleSide_GetObjId(1);
+        int32_t hp0 = BtlCharApi_GetHp(id0);
+        int32_t hp1 = BtlCharApi_GetHp(id1);
+        int32_t ki0 = BtlCharApi_GetKi(id0);
+        int32_t ki1 = BtlCharApi_GetKi(id1);
+        int32_t seq = seq_now;
+        g_last_hp[0] = hp0;
+        g_last_hp[1] = hp1;
+
+        if ((g_live_frames % 30u) == 0u) {
+            FILE *tfp = fopen(BASE_SD_DIR "/live_telemetry.txt", "a");
+            if (tfp != NULL) {
+                fprintf(tfp,
+                        "stg=%d frm=%lu fight=%lu seq=%d fps=%.1f ms=%.1f sim=%.1f cpu=%.1f gpu=%.1f tris=%lu hp0=%d hp1=%d ki0=%d ki1=%d ndsp=%u sfx=%lu heap_pk_kib=%lu lin_free_kib=%lu\n",
+                        (int)g_stage_id, (unsigned long)g_live_frames, (unsigned long)g_live_fight_frames, (int)seq,
+                        g_live_fps, g_live_ms, g_live_sim_ms, (double)C3D_GetProcessingTime(), (double)C3D_GetDrawingTime(),
+                        (unsigned long)g_live_last_tris, (int)hp0, (int)hp1, (int)ki0, (int)ki1,
+                        (unsigned)g_audio.ndsp_available, (unsigned long)g_audio.sfx_played,
+                        (unsigned long)(sc_bt3_heap_peak() >> 10), (unsigned long)(linearSpaceFree() >> 10));
+                fclose(tfp);
+            }
+        }
+    }
+    g_live_hook_exit_tick = svcGetSystemTick();
+    return 1;
+}
+
+static int hydrate_sim_scdb(void) {
+    FILE *fp = fopen(SIM_SD_DIR "/slus_data.scdb", "rb");
+    if (fp == NULL) {
+        return 0;
+    }
+    setvbuf(fp, NULL, _IOFBF, 64u << 10);
+    fseek(fp, 0, SEEK_END);
+    long sz = ftell(fp);
+    fseek(fp, 0, SEEK_SET);
+    if (sz <= 0 || sz > 4 * 1024 * 1024) {
+        fclose(fp);
+        return 0;
+    }
+    uint8_t *buf = (uint8_t *)malloc((size_t)sz);
+    if (buf == NULL) {
+        fclose(fp);
+        return 0;
+    }
+    size_t got = fread(buf, 1u, (size_t)sz, fp);
+    fclose(fp);
+    ScStatus st = (got == (size_t)sz) ? sc_scdb_hydrate(buf, got) : SC_ERR_BAD_SIZE;
+    free(buf);
+    return st == SC_OK;
+}
+
+static int32_t default_transform_target(int32_t chara_id) {
+    /* Curated 1-step transform preload (0 ms stall on transform). */
+    if (chara_id == 1) return 2; /* Goku (Mid) -> Goku (Mid) Super Saiyan */
+    return -1;
+}
+
+static int load_match_assets(const ScMatchConfig *cfg) {
+    char p_geo[128];
+    char p_tex[128];
+
+    C3D_FrameSync();
+    C3D_TexBind(0, NULL);
+
+    if (g_stage_id != (int32_t)cfg->stage_id) {
+        if (g_stage_id >= 0) {
+            sc_stage_free(&g_stage);
+            g_stage_id = -1;
+        }
+        snprintf(p_geo, sizeof(p_geo), BASE_SD_DIR "/stage_%02u.scstg", (unsigned)cfg->stage_id);
+        snprintf(p_tex, sizeof(p_tex), BASE_SD_DIR "/stage_%02u.sctex", (unsigned)cfg->stage_id);
+        if (!sc_stage_load(p_geo, p_tex, &g_stage)) {
+            return 0;
+        }
+        g_stage_id = (int32_t)cfg->stage_id;
+    }
+
+    for (int s = 0; s < 2; ++s) {
+        int32_t want = (int32_t)cfg->chara[s];
+        if (g_loaded_chara[s] != want) {
+            if (g_tf_chara[s] == want) {
+                /* Already in transform cache: O(1) swap! */
+                ScFighterAsset tmp = g_fighters[s];
+                int32_t prev = g_loaded_chara[s];
+                g_fighters[s] = g_tf_cache[s];
+                g_loaded_chara[s] = want;
+                g_tf_cache[s] = tmp;
+                g_tf_chara[s] = prev;
+            } else {
+                if (g_loaded_chara[s] >= 0) {
+                    sc_fighter_free(&g_fighters[s]);
+                    g_loaded_chara[s] = -1;
+                }
+                snprintf(p_geo, sizeof(p_geo), BASE_SD_DIR "/fighter_%03u.scmdl", (unsigned)want);
+                snprintf(p_tex, sizeof(p_tex), BASE_SD_DIR "/fighter_%03u.sctex", (unsigned)want);
+                if (!sc_fighter_load(p_geo, p_tex, &g_fighters[s])) {
+                    return 0;
+                }
+                g_loaded_chara[s] = want;
+            }
+        }
+        int32_t tf = default_transform_target(want);
+        if (tf >= 0 && g_tf_chara[s] != tf) {
+            if (g_tf_chara[s] >= 0) {
+                sc_fighter_free(&g_tf_cache[s]);
+                g_tf_chara[s] = -1;
+            }
+            snprintf(p_geo, sizeof(p_geo), BASE_SD_DIR "/fighter_%03d.scmdl", (int)tf);
+            snprintf(p_tex, sizeof(p_tex), BASE_SD_DIR "/fighter_%03d.sctex", (int)tf);
+            if (sc_fighter_load(p_geo, p_tex, &g_tf_cache[s])) {
+                g_tf_chara[s] = tf;
+            }
+        }
+        load_voice_bank_for_side(s, want);
+    }
+
+    if (g_audio_ok && g_sfx_stage_id != (int32_t)cfg->stage_id) {
+        char spath[128];
+        snprintf(spath, sizeof(spath), BASE_SD_DIR "/sfx_stage_%02u.scaud", (unsigned)cfg->stage_id);
+        ScAudioBank next_s;
+        if (sc_audio_bank_load_file(spath, &next_s) == SC_OK) {
+            sc_audio_stop_all(&g_audio);
+            sc_audio_bank_free(&g_sfx_stage);
+            g_sfx_stage = next_s;
+            g_sfx_stage_id = (int32_t)cfg->stage_id;
+        }
+    }
+    return 1;
+}
+
+static int32_t time_limit_to_bt3_setting(uint16_t seconds) {
+    /* BT3 Duel time settings: 0=60s, 1=90s, 2=180s, 3=240s, 4=300s, 5=Infinite */
+    if (seconds == 0u) return 5;
+    if (seconds <= 60u) return 0;
+    if (seconds <= 120u) return 1;
+    if (seconds <= 180u) return 2;
+    return 4;
+}
+
+static int run_live_battle(const ScMatchConfig *cfg) {
+    g_live_frames = 0u;
+    g_live_fight_frames = 0u;
+    g_live_hook_exit_tick = 0u;
+    g_live_user_quit = 0;
+    g_last_hp[0] = 40000;
+    g_last_hp[1] = 40000;
+    g_tried_chara[0] = g_loaded_chara[0];
+    g_tried_chara[1] = g_loaded_chara[1];
+
+    /* Draw labeled combat touch shortcut grid onto bottom framebuffer (format-safe). */
+    g_drawn_touch_mask = 0xFFFFFFFFu;
+    sc_input_draw_touch_grid_bottom(&g_input_cfg, 0u);
+    gfxFlushBuffers();
+    g_drawn_touch_mask = 0u;
+
+    sc_vfs_clear_missing();
+    sc_vfs_set_root(SIM_SD_DIR);
+    sc_vfs_set_missing_hook(live_missing_hook);
+    sc_bt3_set_heap_size(20u * 1024u * 1024u);
+    sc_bt3_set_seed(0x12345678u);
+    sc_bt3_set_frame_limit(0, 1);
+    sc_bt3_set_frame_hook(live_frame_hook);
+    sc_bt3_set_pad_hook(live_pad_hook);
+    sc_bt3_set_snd_hook(live_snd_hook);
+
+    if (setjmp(g_live_missing_jmp) != 0) {
+        FILE *tfp = fopen(BASE_SD_DIR "/live_telemetry.txt", "a");
+        if (tfp != NULL) {
+            fprintf(tfp, "MISSING pt=%d id=%d\n", (int)g_live_missing_pt, (int)g_live_missing_id);
+            fclose(tfp);
+        }
+        sc_vfs_set_missing_hook(NULL);
+        sc_bt3_set_frame_hook(NULL);
+        sc_bt3_set_pad_hook(NULL);
+        sc_bt3_set_snd_hook(NULL);
+        if (g_audio_ok) {
+            sc_audio_stop_all(&g_audio);
+        }
+        sc_bt3_shutdown();
+        return 0;
+    }
+
+    Heap_Init();
+    Gfx_Init();
+    Snd_Init();
+    File_Init();
+    Common_Init();
+    Common_LoadBoot();
+    Common_Reload();
+    Progress_Init();
+    Save_Init();
+    Job_Init();
+    Vu0_Init();
+    Rand_SeedFloat(0.1234141f);
+    Rand_Init();
+    Dma_InitBuffers();
+    Dbg_Init();
+    Pad_Init();
+    Font_Init(1);
+    FontIcon_Init();
+    Fade_Init();
+    PadWatch_Init();
+
+    g_live_prev_tick = svcGetSystemTick();
+
+    int32_t p1_ctrl = (cfg->mode == SC_MENU_MODE_CPU_VS_CPU) ? 2 : 0;
+    int32_t p2_ctrl = 2;
+    int32_t cpu_lvl = CpuLevel_FromSetting(cfg->cpu_level);
+    int32_t t_set = time_limit_to_bt3_setting(cfg->time_limit);
+
+    Battle_ClearWork();
+    BattleSetup_SetRule(0, 0, 8, t_set, 4, (int32_t)cfg->stage_id, 0);
+    BattleSetup_SetSide(0, p1_ctrl, 0, 1, 1, 1, 0, NULL);
+    BattleSetup_SetSide(1, p2_ctrl, 1, 1, 1, 1, 0, NULL);
+    BattleSetup_SetMember(0, 0, (int32_t)cfg->chara[0], (int32_t)cfg->costume[0], 0, cpu_lvl, 100.0f, NULL);
+    BattleSetup_SetMember(1, 0, (int32_t)cfg->chara[1], (int32_t)cfg->costume[1], 0, cpu_lvl, 100.0f, NULL);
+    BattleSetup_Finish();
+    Battle_Main();
+
+    sc_vfs_set_missing_hook(NULL);
+    sc_bt3_set_frame_hook(NULL);
+    sc_bt3_set_pad_hook(NULL);
+    sc_bt3_set_snd_hook(NULL);
+    if (g_audio_ok) {
+        sc_audio_stop_all(&g_audio);
+    }
+    sc_bt3_shutdown();
+    return 1;
+}
+
+// ---- Fallback showcase (Phase 1 / missing sim) ----
+
+static void run_showcase_loop(void) {
+    float yaw = 0.0f;
+    float pitch = 0.14f;
+    float dist = 54.0f;
+    float anim_t = 0.0f;
+    int paused = 0;
+
+    u64 prev_tick = svcGetSystemTick();
+    u32 frames = 0u;
+    u32 last_tris = 0u;
+
+    while (aptMainLoop()) {
+        hidScanInput();
+        u32 k_down = hidKeysDown();
+        u32 k_held = hidKeysHeld();
+        if (k_down & KEY_START) {
+            break;
+        }
+        if (k_down & KEY_A) {
+            paused = !paused;
+        }
+
+        circlePosition cpad;
+        hidCircleRead(&cpad);
+        if (abs(cpad.dx) > 15) {
+            yaw += (float)cpad.dx * 0.00028f;
+        }
+        if (abs(cpad.dy) > 15) {
+            pitch += (float)cpad.dy * 0.00018f;
+            if (pitch < -0.25f) pitch = -0.25f;
+            if (pitch > 0.85f) pitch = 0.85f;
+        }
+        if (k_held & KEY_L) {
+            dist -= 0.8f;
+            if (dist < 18.0f) dist = 18.0f;
+        }
+        if (k_held & KEY_R) {
+            dist += 0.8f;
+            if (dist > 140.0f) dist = 140.0f;
+        }
+
+        if (!paused) {
+            anim_t += 1.0f / 60.0f;
+        }
+
+        C3D_FrameBegin(C3D_FRAME_SYNCDRAW);
+        C3D_RenderTargetClear(g_top, C3D_CLEAR_ALL, CLEAR_COLOR, 0);
+        C3D_FrameDrawOn(g_top);
+
+        if (g_assets_ok) {
+            float target_y = 12.0f;
+            float cam_x = dist * cosf(pitch) * sinf(yaw);
+            float cam_y = target_y + dist * sinf(pitch);
+            float cam_z = dist * cosf(pitch) * cosf(yaw);
+
+            C3D_Mtx view_sky;
+            C3D_Mtx view_world;
+            C3D_FVec eye_sky = FVec3_New(0.0f, 0.0f, 0.0f);
+            C3D_FVec look_sky = FVec3_New(-cam_x, -cam_y + target_y, -cam_z);
+            C3D_FVec up = FVec3_New(0.0f, 1.0f, 0.0f);
+            Mtx_LookAt(&view_sky, eye_sky, look_sky, up, false);
+
+            C3D_FVec eye = FVec3_New(cam_x, cam_y, cam_z);
+            C3D_FVec target = FVec3_New(0.0f, target_y, 0.0f);
+            Mtx_LookAt(&view_world, eye, target, up, false);
+
+            C3D_Mtx mvp_sky;
+            C3D_Mtx mvp_world;
+            Mtx_Multiply(&mvp_sky, &g_proj_sky, &view_sky);
+            Mtx_Multiply(&mvp_world, &g_proj_world, &view_world);
+
+            u32 tris = draw_stage_pass(&mvp_sky, &mvp_world, &view_world);
+
+            C3D_Mtx m0, m1, mvp0, mvp1;
+            Mtx_Identity(&m0);
+            Mtx_Translate(&m0, -14.0f, 0.0f, 0.0f, true);
+            Mtx_RotateY(&m0, C3D_AngleFromDegrees(90.0f), true);
+            Mtx_Multiply(&mvp0, &mvp_world, &m0);
+            tris += draw_fighter_idle(&g_fighters[0], &mvp0, anim_t);
+
+            Mtx_Identity(&m1);
+            Mtx_Translate(&m1, 14.0f, 0.0f, 0.0f, true);
+            Mtx_RotateY(&m1, C3D_AngleFromDegrees(-90.0f), true);
+            Mtx_Multiply(&mvp1, &mvp_world, &m1);
+            tris += draw_fighter_idle(&g_fighters[1], &mvp1, anim_t + 1.5f);
+            last_tris = tris;
+        }
+
+        if (g_audio_ok) {
+        sc_audio_tick(&g_audio, &g_sfx_common);
+    }
+
+    C3D_FrameEnd(0);
+        frames++;
+        if (g_assets_ok && (frames % 15u) == 0u) {
+            u64 now = svcGetSystemTick();
+            float elapsed_ms = (float)(now - prev_tick) / (float)CPU_TICKS_PER_MSEC;
+            float avg_ms = elapsed_ms / 15.0f;
+            float fps = avg_ms > 0.01f ? 1000.0f / avg_ms : 0.0f;
+            prev_tick = now;
+            printf("\x1b[7;1HFPS: %5.1f (%5.1f ms)  Tris: %5lu",
+                   fps, avg_ms, (unsigned long)last_tris);
+        }
     }
 }
 
@@ -125,60 +1112,197 @@ static void scene_exit(void) {
 
 int main(void) {
     gfxInitDefault();
-    gfxSet3D(false); // Old 3DS combat target: 2D mono top screen only.
-    consoleInit(GFX_BOTTOM, NULL); // Depthless bottom screen console.
+    gfxSet3D(false); // Old 3DS target: 2D mono top screen only.
+    consoleInit(GFX_BOTTOM, NULL); // Depthless bottom console.
 
-    C3D_Init(C3D_DEFAULT_CMDBUF_SIZE);
+    C3D_Init(C3D_CMDBUF_BYTES);
 
     // Mandatory hardware rule: GPU_RB_DEPTH24_STENCIL8 (never W-buffer or DEPTH16).
-    C3D_RenderTarget *top = C3D_RenderTargetCreate(240, 400, GPU_RB_RGBA8, GPU_RB_DEPTH24_STENCIL8);
-    if (top == NULL) {
-        printf("3ds-SparkingComet: failed to create top render target\n");
+    g_top = C3D_RenderTargetCreate(240, 400, GPU_RB_RGBA8, GPU_RB_DEPTH24_STENCIL8);
+    if (g_top == NULL) {
+        printf("3ds-SparkingComet: render target alloc failed\n");
         C3D_Fini();
         gfxExit();
         return 1;
     }
-    C3D_RenderTargetSetOutput(top, GFX_TOP, GFX_LEFT, DISPLAY_TRANSFER_FLAGS);
+    C3D_RenderTargetSetOutput(g_top, GFX_TOP, GFX_LEFT, DISPLAY_TRANSFER_FLAGS);
 
-    int format_ok = run_format_self_check();
-    int scene_ok = scene_init();
+    printf("\x1b[1;1H=== 3ds-SparkingComet (Phase 3) ===");
+    printf("\x1b[3;1HLoading stage & fighters...");
+    gfxFlushBuffers();
+    gfxSwapBuffers();
 
-    printf("\x1b[1;1H=== 3ds-SparkingComet ===");
-    printf("\x1b[3;1HPhase 0: PICA200 & Contract Bring-Up");
-    printf("\x1b[5;1HFormat self-check : %s", format_ok ? "PASS" : "FAIL");
-    printf("\x1b[6;1HScene init        : %s", scene_ok ? "PASS" : "FAIL");
-    printf("\x1b[7;1HLinear heap free  : %lu KiB", (unsigned long)(linearSpaceFree() >> 10));
-    printf("\x1b[9;1HPress START to exit.");
+    int shaders_ok = init_shaders();
+    int vfx_ok = shaders_ok ? sc_vfx_init() : 0;
+    (void)vfx_ok;
+    g_hud_ok = shaders_ok ? sc_hud_init() : 0;
+    sc_input_config_default(&g_input_cfg);
+    g_audio_ok = sc_audio_init(&g_audio);
+    if (g_audio_ok) {
+        (void)sc_audio_bank_load_file(BASE_SD_DIR "/sfx_common.scaud", &g_sfx_common);
+    }
+    Mtx_PerspTilt(&g_proj_sky, C3D_AngleFromDegrees(55.0f), C3D_AspectRatioTop, 10.0f, 80000.0f, false);
+    Mtx_PerspTilt(&g_proj_world, C3D_AngleFromDegrees(55.0f), C3D_AspectRatioTop, 1.5f, 12000.0f, false);
 
-    float angle = 0.0f;
-    u32 frames = 0u;
-
-    while (aptMainLoop()) {
-        hidScanInput();
-        u32 k_down = hidKeysDown();
-        if (k_down & KEY_START) {
-            break;
+    /* Pace live combat to BT3's native 30 Hz simulation rate (sim+cpu ~11.4 ms < 33.3 ms). */
+    C3D_FrameRate(30.0f);
+    if (shaders_ok) {
+        ScMatchConfig init_cfg;
+        memset(&init_cfg, 0, sizeof(init_cfg));
+        init_cfg.stage_id = 8u;
+        init_cfg.chara[0] = 0u;
+        init_cfg.chara[1] = 1u;
+        if (!load_match_assets(&init_cfg)) {
+            init_cfg.stage_id = 0u;
+            g_assets_ok = load_match_assets(&init_cfg);
+        } else {
+            g_assets_ok = 1;
         }
+    }
 
-        if (scene_ok) {
-            C3D_FrameBegin(C3D_FRAME_SYNCDRAW);
-            C3D_RenderTargetClear(top, C3D_CLEAR_ALL, CLEAR_COLOR, 0);
-            C3D_FrameDrawOn(top);
-            scene_render(angle);
-            C3D_FrameEnd(0);
+    int sim_ok = g_assets_ok ? hydrate_sim_scdb() : 0;
+    if (sim_ok) {
+        FILE *tfp = fopen(BASE_SD_DIR "/live_telemetry.txt", "w");
+        if (tfp != NULL) {
+            fclose(tfp);
+        }
+    }
 
-            angle += 0.03f;
-            frames++;
-            if ((frames % 30u) == 0u) {
-                printf("\x1b[11;1HFrames rendered   : %lu   ", (unsigned long)frames);
+    FILE *cap_fp = fopen(CAP_FLAG_PATH, "rb");
+    if (cap_fp != NULL) {
+        fclose(cap_fp);
+        g_cap_buf = (uint8_t *)linearAlloc(400u * 240u * 3u);
+        g_cap_enabled = (g_cap_buf != NULL);
+    }
+
+    u32 total_vram_kb = (g_stage.tex_pack.vram_bytes + g_fighters[0].tex_pack.vram_bytes +
+                         g_fighters[1].tex_pack.vram_bytes) >> 10;
+    u32 total_spill_kb = (g_stage.tex_pack.fcram_bytes + g_fighters[0].tex_pack.fcram_bytes +
+                          g_fighters[1].tex_pack.fcram_bytes) >> 10;
+
+    printf("\x1b[2J\x1b[1;1H=== 3ds-SparkingComet (Phase 3) ===");
+    if (!g_assets_ok) {
+        printf("\x1b[3;1HShaders: %s  Assets: MISSING", shaders_ok ? "OK" : "FAIL");
+        printf("\x1b[5;1HCook assets with tools/cooker.py:");
+        printf("\x1b[6;1H  cook-slice <iso> --out sdmc:/3ds/");
+        printf("\x1b[7;1H  SparkingComet");
+        printf("\x1b[10;1HPress START to exit.");
+        run_showcase_loop();
+    } else if (!sim_ok) {
+        printf("\x1b[3;1HShowcase Mode (no sim/slus_data.scdb)");
+        printf("\x1b[4;1HTex VRAM : %4lu KiB  Spill: %3lu KiB",
+               (unsigned long)total_vram_kb, (unsigned long)total_spill_kb);
+        printf("\x1b[5;1HLinearFr : %5lu KiB", (unsigned long)(linearSpaceFree() >> 10));
+        printf("\x1b[10;1HC-Pad: Orbit  L/R: Zoom");
+        printf("\x1b[11;1HA: Pause Anim  START: Exit");
+        run_showcase_loop();
+    } else {
+        ScMenuState menu;
+        sc_menu_init(&menu);
+        menu.config.stage_id = (uint16_t)(g_stage_id >= 0 ? g_stage_id : 0);
+
+        if (g_cap_enabled) {
+            /* Automated capture mode: jump straight into live match with HUD enabled. */
+            ScMatchConfig cfg;
+            sc_menu_get_config(&menu, &cfg);
+            run_live_battle(&cfg);
+        } else {
+            int dirty = 1;
+            const char *status_msg = NULL;
+            while (aptMainLoop()) {
+                if (dirty) {
+                    sc_menu_draw_bottom(&menu);
+                    printf("\x1b[24;1HDSP: %s  SFX: %s",
+                           g_audio.ndsp_available ? "OK" : "NO dspfirm.cdc",
+                           g_sfx_common.loaded ? "OK" : "NONE");
+                    if (status_msg != NULL) {
+                        printf("\x1b[25;1H%s", status_msg);
+                    }
+                    gfxFlushBuffers();
+                    dirty = 0;
+                }
+
+                hidScanInput();
+                u32 down = hidKeysDown();
+                ScMenuInput min;
+                memset(&min, 0, sizeof(min));
+                min.keys_down = (uint32_t)down;
+                if (down & KEY_TOUCH) {
+                    touchPosition tp;
+                    hidTouchRead(&tp);
+                    min.touch_down = 1u;
+                    min.touch_x = (uint16_t)tp.px;
+                    min.touch_y = (uint16_t)tp.py;
+                }
+
+                ScMenuAction act = SC_MENU_ACT_NONE;
+                if (min.keys_down != 0u || min.touch_down != 0u) {
+                    status_msg = NULL;
+                    act = sc_menu_update(&menu, &min);
+                    dirty = 1;
+                }
+
+                /* Keep top screen cleared while navigating the bottom menu. */
+                C3D_FrameBegin(C3D_FRAME_SYNCDRAW);
+                C3D_RenderTargetClear(g_top, C3D_CLEAR_ALL, CLEAR_COLOR, 0);
+                if (g_audio_ok) {
+        sc_audio_tick(&g_audio, &g_sfx_common);
+    }
+
+    C3D_FrameEnd(0);
+
+                if (act == SC_MENU_ACT_QUIT) {
+                    break;
+                }
+                if (act == SC_MENU_ACT_START_MATCH || act == SC_MENU_ACT_REMATCH) {
+                    ScMatchConfig cfg;
+                    sc_menu_get_config(&menu, &cfg);
+                    if (!load_match_assets(&cfg)) {
+                        status_msg = "Asset not cooked on SDMC! Pick another.";
+                        dirty = 1;
+                        continue;
+                    }
+                    int ok = run_live_battle(&cfg);
+                    consoleInit(GFX_BOTTOM, NULL);
+                    if (!ok) {
+                        status_msg = "Missing sim AFS file for selection.";
+                    } else if (!g_live_user_quit) {
+                        int32_t winner = (g_last_hp[0] > g_last_hp[1]) ? 0
+                                       : (g_last_hp[1] > g_last_hp[0]) ? 1 : -1;
+                        sc_menu_enter_post_match(&menu, winner);
+                    } else {
+                        sc_menu_enter_post_match(&menu, -1);
+                    }
+                    dirty = 1;
+                }
             }
         }
     }
 
-    // Shutdown citro3d before freeing the shader program so nothing touches a freed bound shader.
-    C3D_RenderTargetDelete(top);
+    if (g_cap_buf != NULL) {
+        linearFree(g_cap_buf);
+    }
+    if (g_hud_ok) {
+        sc_hud_fini();
+        g_hud_ok = 0;
+    }
+    if (g_audio_ok) {
+        sc_audio_bank_free(&g_sfx_common);
+        sc_audio_bank_free(&g_sfx_stage);
+        sc_audio_bank_free(&g_sfx_voice[0]);
+        sc_audio_bank_free(&g_sfx_voice[1]);
+        sc_audio_fini(&g_audio);
+        g_audio_ok = 0;
+    }
+    C3D_RenderTargetDelete(g_top);
     C3D_Fini();
-    scene_exit();
+    sc_vfx_free();
+    sc_fighter_free(&g_fighters[0]);
+    sc_fighter_free(&g_fighters[1]);
+    if (g_tf_chara[0] >= 0) sc_fighter_free(&g_tf_cache[0]);
+    if (g_tf_chara[1] >= 0) sc_fighter_free(&g_tf_cache[1]);
+    sc_stage_free(&g_stage);
+    free_shaders();
     gfxExit();
     return 0;
 }

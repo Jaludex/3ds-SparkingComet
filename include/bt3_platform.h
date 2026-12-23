@@ -1,0 +1,41 @@
+#ifndef SC_BT3_PLATFORM_H
+#define SC_BT3_PLATFORM_H
+
+#include <stddef.h>
+#include <stdint.h>
+
+typedef int32_t (*ScFrameHookFn)(void);
+typedef void (*ScVfsMissingFn)(int32_t ptid, int32_t flid, const char *rel);
+typedef int (*ScPadReadFn)(int32_t socket, uint8_t data[18]);
+typedef void (*ScSndPlayFn)(int32_t mask, uint32_t id, uint32_t volume, uint32_t pan);
+
+void sc_bt3_set_heap_size(uint32_t bytes);
+void sc_bt3_heap_stats(uint32_t *used_bytes, uint32_t *total_bytes);
+uint32_t sc_bt3_heap_peak(void);
+int32_t sc_bt3_heap_failed_allocs(void);
+uint32_t sc_bt3_vblanks(void);
+void sc_bt3_shutdown(void);
+
+void sc_vfs_set_root(const char *dir);
+void sc_vfs_set_missing_hook(ScVfsMissingFn fn);
+int sc_vfs_last_missing(int32_t *ptid_out, int32_t *flid_out);
+void sc_vfs_clear_missing(void);
+
+void sc_bt3_set_seed(uint32_t seed);
+uint64_t sc_bt3_rng_digest(void);
+
+void sc_bt3_set_frame_hook(ScFrameHookFn fn);
+void sc_bt3_set_frame_limit(int32_t max_frames, int skip_draw);
+int32_t sc_bt3_frames_run(void);
+void sc_bt3_set_pad_hook(ScPadReadFn fn);
+void sc_bt3_set_snd_hook(ScSndPlayFn fn);
+
+/* Platform hooks called directly by third_party/bt3/ sources. */
+uint32_t Port_GetHeapSize(void);
+void *Port_GameMalloc(uint32_t size);
+int Port_GameBigFree(unsigned int addr);
+volatile uint32_t *Port_DmaChcr(int channel);
+int32_t Sc_BattleFrameHook(void);
+int Sc_IsDrawSkipped(void);
+
+#endif /* SC_BT3_PLATFORM_H */
