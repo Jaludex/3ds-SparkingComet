@@ -23,20 +23,14 @@ Milestones follow a strict **kill-gate** discipline: each phase must pass its ob
 - [x] Isolate simulation RNG from visual RNG, move `EftTechEvtTask_Draw` timer advancement into `Update`, and fix the 13 `ClipPoly_ClipPlane` stack overflows
 - [ ] **Kill gate:** Run ≥ 1,800 frames (60 s) of real CPU vs CPU combat in headless Linux `-m32` with **0 ASan/UBSan errors**, **bit-identical SHA-256 state determinism** across runs, and game heap `< 20 MiB` *(verified on ARMv6K Azahar across 2 cold boots: 1,800 frames, `fight_frames=1715`, `pos_delta_sum=12280.334`, `HP1 40000->17190`, `heap_peak=19.09 MiB < 20 MiB`, bit-identical `SHA-256=71fd66b3...`; CI `-m32` ASan/UBSan synthetic tests pass; local `-m32` ASan/UBSan real-ISO run awaiting `glibc-devel.i686`/`libasan`/`libubsan`)*
 
-## Phase 3 — Playable 1v1 vs CPU on Old 3DS
+## Phase 3 — Playable 1v1 vs CPU on Old 3DS (`v0.1.0` Milestone)
 - [x] Compile `third_party/bt3/` with `devkitARM` and bridge high-level battle draw seams (`obj_render`, `stg_model_draw`, `hud`, `effects`) to PICA200/`citro3d`
-- [x] Implement & wire hybrid Old 3DS controls (`src/sc_input.c` + bottom BGR8 touch shortcut grid in `src/main_3ds.c`)
-- [x] Build & wire native 3DS HUD (`src/sc_hud.c` + `src/hud_2d.v.pica`) and budgeted Old 3DS VFX (`src/sc_vfx.c`: enlarged Ki blasts, beams, impact flashes, explosions, and auras)
-- [x] Cook & wire `ndsp` `PCM16` audio (`tools/cook_audio.py` + `src/sc_audio.c` hooked to `Snd_QueuePlay()`; full-length BGM double-buffer streaming deferred to Phase 4)
-- [x] Add & wire lightweight native 3DS fighter/stage/difficulty selector and post-match rematch flow (`src/sc_menu.c`, bypassing `DBZP.BIN`)
-- [ ] **Kill gate (physical Old 3DS):** Complete 1v1 human vs CPU match from Intro to KO + Rematch at **≥ 30 FPS**, 10 min continuous audio without `ndsp` hangs, total FCRAM `< 52 MiB` / `64 MiB`
-
-### Phase 3 — Interactive Playtest Findings & Initial Fix Proposals
-- [x] **Intro skip with `B` does not work** *(fixed in `cbfa49a` and preserved in `sc_input` wiring)*
-- [x] **`L`/`R` controls do not charge Ki, fly, or trigger Supers** *(fixed via `src/sc_input.c` + bottom touch grid)*
-- [x] **Ki blast visuals are invisible or too small; multiple combat VFX still missing** *(polished `src/sc_vfx.c` core glow texture, 2× Ki blast scale + motion tails, beam flares, melee impact flashes, explosions, and aura scale; additional environmental dust/ribbons can be expanded post-`v0.1.0`)*
-- [x] **Post-match flow automatically starts another fight (no summary/rematch prompt)** *(fixed by wiring `sc_menu_enter_post_match()` on `Battle_Main()` return)*
-- [x] **Performance sits at ~20 FPS average in Azahar (goal: ≥ 30 FPS)** *(resolved: `sim` dropped from `32.4 ms` → `8.0 ms` via `SC_VU0_FAST_IEEE` + local bone stack, achieving **locked 30.0 FPS** with `> 21 ms` headroom — no stage shrinking needed!)*
+- [x] Implement & wire hybrid Old 3DS controls (`src/sc_input.c` + labeled 8-button bottom touch pad in `src/main_3ds.c`)
+- [x] Build & wire native BT3-style HUD (`src/sc_hud.c` + `src/hud_2d.v.pica`) and budgeted Old 3DS VFX (`src/sc_vfx.c`: Ki blasts, `muzzle → head` beams, impact bursts, auras)
+- [x] Cook & wire 4-slot `ndsp` `PCM16` SFX & voice banks (`tools/cook_audio.py` + `src/sc_audio.c` routed via `Snd_QueuePlay()`)
+- [x] Add & wire lightweight native 3DS fighter/stage/difficulty selector, post-match rematch flow (`src/sc_menu.c`), and O(1) GPU-safe transformation hot-swap
+- [x] Unlock locked **30.0 FPS** (`~8.0 ms` sim via `SC_VU0_FAST_IEEE` + local bone stack)
+- [ ] **Kill gate (physical Old 3DS):** Verify 1v1 match from Intro to KO + Rematch at **≥ 30 FPS**, 10 min continuous audio without `ndsp` hangs, and total FCRAM `< 52 MiB` / `64 MiB` on real hardware *(verified in Azahar across multi-minute matches to KO + Rematch; real hardware pass pending)*
 
 ## Phase 4 — Content Scaling, Stress Testing & `v0.1.0` Release
 - [ ] Scale cooker to a curated fighter roster (including in-battle transformations) and multiple stages
