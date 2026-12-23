@@ -603,5 +603,76 @@ class AudioCookerTests(unittest.TestCase):
             self.assertNotEqual(bad.returncode, 0)
 
 
+class RosterScalingCookerTests(unittest.TestCase):
+    def _make_tex(self, index: int, w: int, h: int, alpha: int = 255) -> gs_tex.DecodedTexture:
+        info = gs_tex.TexEntryInfo(index, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, w, h, 1, 0, 0, 0)
+        rgba = bytes([200, 120, 60, alpha]) * (w * h)
+        return gs_tex.DecodedTexture(info=info, width=w, height=h, rgba=rgba)
+
+    def test_prune_unused_textures_and_pow2_normalization(self) -> None:
+        import cook_3ds
+
+        tex_used_tiny = self._make_tex(0, 4, 4, alpha=255)      # < 8 px -> normalized to 8x8
+        tex_used_npot = self._make_tex(2, 12, 20, alpha=128)    # non-pow2 -> normalized to 16x32
+        tex_unused = self._make_tex(5, 64, 64, alpha=255)       # unreferenced -> pruned
+
+        chunks = [
+            vif_mesh.MeshChunk("c0", tex_index=0, bone_id=2, vertices=[], indices=[0, 1, 2]),
+            vif_mesh.MeshChunk("c1", tex_index=2, bone_id=2, vertices=[], indices=[0, 1, 2]),
+            vif_mesh.MeshChunk("empty", tex_index=5, bone_id=2, vertices=[], indices=[]),
+        ]
+        pruned = cook_3ds.prune_unused_textures([tex_used_tiny, tex_used_npot, tex_unused], chunks)
+        self.assertEqual([t.info.index for t in pruned], [0, 2])
+
+        blob, meta = cook_3ds.cook_sctx(pruned, use_tex3ds=False)
+        self.assertEqual([(m[0], m[1], m[2]) for m in meta], [(0, 8, 8), (2, 16, 32)])
+
+        with tempfile.TemporaryDirectory() as tmp:
+            path = pathlib.Path(tmp) / "norm.sctex"
+            path.write_bytes(blob)
+            res = subprocess.run([str(C_VALIDATOR), "--sctx", str(path)], check=False, capture_output=True, text=True)
+            self.assertEqual(res.returncode, 0, res.stderr)
+            self.assertIn("SCTX OK count=2", res.stdout)
+
+    def test_sctx_vram_budget_adaptive_downscale(self) -> None:
+        import cook_3ds
+
+        # 4 textures of 128x128 RGBA4444 (32 KiB each = 128 KiB total) constrained to 48 KiB budget.
+        textures = [self._make_tex(i, 128, 128, alpha=255 if i % 2 == 0 else 128) for i in range(4)]
+        blob, meta = cook_3ds.cook_sctx(textures, max_w=256, max_h=256, use_tex3ds=False, vram_budget_bytes=48 * 1024)
+        total_bytes = sum(sz for _, _, _, sz in meta)
+        self.assertLessEqual(total_bytes, 48 * 1024)
+        for _, w, h, _ in meta:
+            self.assertGreaterEqual(w, 16)
+            self.assertGreaterEqual(h, 16)
+            self.assertEqual(w & (w - 1), 0)
+            self.assertEqual(h & (h - 1), 0)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            path = pathlib.Path(tmp) / "budget.sctex"
+            path.write_bytes(blob)
+            res = subprocess.run([str(C_VALIDATOR), "--sctx", str(path)], check=False, capture_output=True, text=True)
+            self.assertEqual(res.returncode, 0, res.stderr)
+            self.assertIn("SCTX OK count=4", res.stdout)
+
+    def test_u16_chunk_splitter_preserves_triangles(self) -> None:
+        import cook_3ds
+
+        # 10 independent triangles (30 unique vertices), split with max_verts=9 -> at least 4 subchunks.
+        verts = [vif_mesh.MeshVertex(float(i), float(i * 2), 0.0) for i in range(30)]
+        indices = list(range(30))
+        big = vif_mesh.MeshChunk("big_stage", tex_index=1, bone_id=2, vertices=verts, indices=indices)
+        parts = cook_3ds.split_chunk_u16(big, max_verts=9)
+        self.assertGreaterEqual(len(parts), 4)
+        total_tris = 0
+        for part in parts:
+            self.assertLessEqual(len(part.vertices), 9)
+            self.assertEqual(len(part.indices) % 3, 0)
+            for idx in part.indices:
+                self.assertLess(idx, len(part.vertices))
+            total_tris += len(part.indices) // 3
+        self.assertEqual(total_tris, 10)
+
+
 if __name__ == "__main__":
     unittest.main()

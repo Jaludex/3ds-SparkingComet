@@ -607,6 +607,36 @@ def _cmd_cook_slice(args: argparse.Namespace) -> int:
         fighter_ids=fighters,
         extracted_dir=args.extracted_dir,
         force=args.force,
+        prune_unused=not args.no_prune_unused,
+        stage_tex_budget_kb=args.stage_tex_budget_kb,
+        fighter_tex_budget_kb=args.fighter_tex_budget_kb,
+    )
+    return 0
+
+
+def _cmd_cook_roster(args: argparse.Namespace) -> int:
+    import cook_3ds
+
+    if args.stages:
+        stages = [parse_id(tok) for tok in args.stages.split(",") if tok.strip()]
+    else:
+        stages = list(cook_3ds.CURATED_STAGES)
+    if args.fighters:
+        fighters = [parse_id(tok) for tok in args.fighters.split(",") if tok.strip()]
+    else:
+        fighters = list(cook_3ds.CURATED_FIGHTERS)
+    if not stages and not fighters:
+        raise ValueError("Provide at least one stage or fighter ID")
+    cook_3ds.cook_roster(
+        args.iso,
+        args.out,
+        stage_ids=stages,
+        fighter_ids=fighters,
+        extracted_dir=args.extracted_dir,
+        force=args.force,
+        prune_unused=not args.no_prune_unused,
+        stage_tex_budget_kb=args.stage_tex_budget_kb,
+        fighter_tex_budget_kb=args.fighter_tex_budget_kb,
     )
     return 0
 
@@ -765,8 +795,22 @@ def main(argv: list[str] | None = None) -> int:
     p_slice.add_argument("--out", type=pathlib.Path, required=True, help="Output directory (e.g. sdmc:/3ds/SparkingComet)")
     p_slice.add_argument("--stage", type=int, default=0, help="Stage index (default: 0)")
     p_slice.add_argument("--fighters", default="0,1", help="Comma-separated fighter indices (default: 0,1)")
+    p_slice.add_argument("--stage-tex-budget-kb", type=int, default=1536, help="Max stage texture VRAM KiB (0=unlimited)")
+    p_slice.add_argument("--fighter-tex-budget-kb", type=int, default=256, help="Max fighter texture VRAM KiB (0=unlimited)")
+    p_slice.add_argument("--no-prune-unused", action="store_true", help="Keep textures unreferenced by active mesh chunks")
     p_slice.add_argument("--extracted-dir", type=pathlib.Path, default=None, help="Optional AFS extraction cache dir")
     p_slice.add_argument("--force", action="store_true", help="Ignore existing cache files and re-read from ISO")
+
+    p_roster = sub.add_parser("cook-roster", help="Cook curated multi-stage & multi-fighter roster with VRAM budgets")
+    p_roster.add_argument("iso", type=pathlib.Path, help="Path to SLUS-21678 .iso image")
+    p_roster.add_argument("--out", type=pathlib.Path, required=True, help="Output directory (e.g. sdmc:/3ds/SparkingComet)")
+    p_roster.add_argument("--stages", default="", help="Comma-separated stage IDs (default: curated 7 menu stages)")
+    p_roster.add_argument("--fighters", default="", help="Comma-separated fighter IDs (default: curated 17 fighters+transforms)")
+    p_roster.add_argument("--stage-tex-budget-kb", type=int, default=1536, help="Max stage texture VRAM KiB (0=unlimited)")
+    p_roster.add_argument("--fighter-tex-budget-kb", type=int, default=256, help="Max fighter texture VRAM KiB (0=unlimited)")
+    p_roster.add_argument("--no-prune-unused", action="store_true", help="Keep textures unreferenced by active mesh chunks")
+    p_roster.add_argument("--extracted-dir", type=pathlib.Path, default=None, help="Optional AFS extraction cache dir")
+    p_roster.add_argument("--force", action="store_true", help="Ignore existing cache files and re-read from ISO")
 
     p_t3ds = sub.add_parser("emit-test-3ds", help="Emit synthetic SCTX/SCMD/SCST binaries for CI round-trip tests")
     p_t3ds.add_argument("out_dir", type=pathlib.Path, help="Destination directory")
@@ -848,6 +892,9 @@ def main(argv: list[str] | None = None) -> int:
 
         if args.cmd == "cook-slice":
             return _cmd_cook_slice(args)
+
+        if args.cmd == "cook-roster":
+            return _cmd_cook_roster(args)
 
         if args.cmd == "emit-test-3ds":
             return _cmd_emit_test_3ds(args)

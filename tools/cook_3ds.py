@@ -91,6 +91,103 @@ def _downsample_rgba(rgba: bytes, w: int, h: int, max_w: int = 256, max_h: int =
     return cur, w, h
 
 
+def _nearest_pow2(dim: int, min_dim: int = 8, max_dim: int = 256) -> int:
+    val = min_dim
+    while val < dim and val < max_dim:
+        val <<= 1
+    if val > max_dim:
+        val = max_dim
+    return val
+
+
+def _resize_rgba_nearest(rgba: bytes, src_w: int, src_h: int, dst_w: int, dst_h: int) -> bytes:
+    out = bytearray(dst_w * dst_h * 4)
+    for y in range(dst_h):
+        sy = (y * src_h) // dst_h
+        row_src = sy * src_w * 4
+        row_dst = y * dst_w * 4
+        for x in range(dst_w):
+            sx = (x * src_w) // dst_w
+            si = row_src + sx * 4
+            di = row_dst + x * 4
+            out[di : di + 4] = rgba[si : si + 4]
+    return bytes(out)
+
+
+def _normalize_pow2_rgba(rgba: bytes, w: int, h: int, max_w: int = 256, max_h: int = 256) -> tuple[bytes, int, int]:
+    """Ensure RGBA texture dimensions are powers of two in [8, max_w] x [8, max_h] for PICA200."""
+    is_pow2_w = w >= 8 and (w & (w - 1)) == 0
+    is_pow2_h = h >= 8 and (h & (h - 1)) == 0
+    if is_pow2_w and is_pow2_h:
+        return _downsample_rgba(rgba, w, h, max_w=max_w, max_h=max_h)
+    tw = _nearest_pow2(max(1, w), min_dim=8, max_dim=max_w)
+    th = _nearest_pow2(max(1, h), min_dim=8, max_dim=max_h)
+    return _resize_rgba_nearest(rgba, max(1, w), max(1, h), tw, th), tw, th
+
+
+def _estimate_pica_tex_bytes(w: int, h: int, has_alpha: bool, use_tex3ds: bool) -> int:
+    if not use_tex3ds or w < 32 or h < 32:
+        return w * h * 2  # RGBA4444
+    return w * h if has_alpha else (w * h) // 2  # ETC1A4 vs ETC1
+
+
+def prune_unused_textures(
+    textures: list[gs_tex.DecodedTexture],
+    chunks: list[vif_mesh.MeshChunk],
+) -> list[gs_tex.DecodedTexture]:
+    """Keep only textures referenced by active (non-empty) mesh chunks."""
+    used_indices = {ch.tex_index for ch in chunks if ch.indices}
+    if not used_indices:
+        return list(textures)
+    return [t for t in textures if t.info.index in used_indices]
+
+
+def split_chunk_u16(chunk: vif_mesh.MeshChunk, max_verts: int = 65535) -> list[vif_mesh.MeshChunk]:
+    """Split a triangle mesh chunk exceeding PICA200's u16 index limit into u16-safe subchunks."""
+    if not chunk.indices or len(chunk.vertices) <= max_verts:
+        return [chunk]
+    if max_verts < 3:
+        raise ValueError(f"max_verts must be >= 3, got {max_verts}")
+
+    out: list[vif_mesh.MeshChunk] = []
+    cur_verts: list[vif_mesh.MeshVertex] = []
+    cur_indices: list[int] = []
+    remap: dict[int, int] = {}
+
+    def flush() -> None:
+        if cur_indices:
+            part_idx = len(out)
+            out.append(
+                vif_mesh.MeshChunk(
+                    name=f"{chunk.name}_p{part_idx}",
+                    tex_index=chunk.tex_index,
+                    bone_id=chunk.bone_id,
+                    vertices=list(cur_verts),
+                    indices=list(cur_indices),
+                )
+            )
+            cur_verts.clear()
+            cur_indices.clear()
+            remap.clear()
+
+    tri_count = len(chunk.indices) // 3
+    for t in range(tri_count):
+        i0, i1, i2 = chunk.indices[t * 3 : t * 3 + 3]
+        needed = sum(1 for idx in {i0, i1, i2} if idx not in remap)
+        if len(cur_verts) + needed > max_verts:
+            flush()
+        for idx in (i0, i1, i2):
+            mapped = remap.get(idx)
+            if mapped is None:
+                mapped = len(cur_verts)
+                remap[idx] = mapped
+                cur_verts.append(chunk.vertices[idx])
+            cur_indices.append(mapped)
+
+    flush()
+    return out
+
+
 def _encode_rgba4_raw(rgba: bytes, w: int, h: int) -> bytes:
     """Fallback pure-Python RGBA4444 encoder (for CI host tests without tex3ds)."""
     out = bytearray(w * h * 2)
@@ -144,20 +241,70 @@ def cook_sctx(
     max_w: int = 256,
     max_h: int = 256,
     use_tex3ds: bool = True,
+    vram_budget_bytes: int | None = None,
 ) -> tuple[bytes, list[tuple[int, int, int, int]]]:
-    """Pack decoded textures into an SCTX binary. Returns (blob, [(src_idx, w, h, size), ...])."""
+    """Pack decoded textures into an SCTX binary. Returns (blob, [(src_idx, w, h, size), ...]).
+
+    When `vram_budget_bytes` is set and estimated texture data exceeds the budget,
+    progressively halves the largest textures (down to 32x32) to stay inside Old 3DS VRAM limits.
+    """
     tex3ds_exe = _find_tex3ds() if use_tex3ds else None
+    has_tex3ds = tex3ds_exe is not None
     count = len(textures)
     table_end = _align_up(SC_TEX_HEADER.size + count * SC_TEX_ENTRY.size, 16)
+
+    prepared: list[list[object]] = []
+    for tex in textures:
+        rgba, w, h = _normalize_pow2_rgba(tex.rgba, tex.width, tex.height, max_w=max_w, max_h=max_h)
+        has_alpha = any(rgba[i + 3] < 250 for i in range(0, len(rgba), 4))
+        prepared.append([tex.info.index, rgba, w, h, has_alpha])
+
+    # Adaptive VRAM budget enforcement: shrink largest textures first until within budget.
+    if vram_budget_bytes is not None and vram_budget_bytes > 0 and prepared:
+        min_shrink_dim = 32 if has_tex3ds else 16
+        while True:
+            est_total = sum(
+                _estimate_pica_tex_bytes(int(item[2]), int(item[3]), bool(item[4]), has_tex3ds)
+                for item in prepared
+            )
+            if est_total <= vram_budget_bytes:
+                break
+            # Find largest texture that can still be halved cleanly without falling below min_shrink_dim.
+            best_idx = -1
+            best_bytes = 0
+            for idx, item in enumerate(prepared):
+                w = int(item[2])
+                h = int(item[3])
+                if w <= min_shrink_dim and h <= min_shrink_dim:
+                    continue
+                sz = _estimate_pica_tex_bytes(w, h, bool(item[4]), has_tex3ds)
+                if sz > best_bytes:
+                    best_bytes = sz
+                    best_idx = idx
+            if best_idx < 0:
+                break
+            item = prepared[best_idx]
+            w = int(item[2])
+            h = int(item[3])
+            target_w = w // 2 if (w >= h and w > min_shrink_dim) else w
+            target_h = h // 2 if (h > w and h > min_shrink_dim) else (h // 2 if target_w == w and h > min_shrink_dim else h)
+            new_rgba, nw, nh = _downsample_rgba(bytes(item[1]), w, h, max_w=target_w, max_h=target_h)
+            item[1] = new_rgba
+            item[2] = nw
+            item[3] = nh
+            item[4] = any(new_rgba[i + 3] < 250 for i in range(0, len(new_rgba), 4))
 
     entry_blobs: list[bytes] = []
     data_chunks = bytearray()
     meta: list[tuple[int, int, int, int]] = []
     cur_ofs = table_end
 
-    for tex in textures:
-        rgba, w, h = _downsample_rgba(tex.rgba, tex.width, tex.height, max_w=max_w, max_h=max_h)
-        has_alpha = any(rgba[i + 3] < 250 for i in range(0, len(rgba), 4))
+    for item in prepared:
+        src_index = int(item[0])
+        rgba = bytes(item[1])
+        w = int(item[2])
+        h = int(item[3])
+        has_alpha = bool(item[4])
         flags = 1 if has_alpha else 0
 
         if tex3ds_exe is not None:
@@ -179,11 +326,11 @@ def cook_sctx(
             data_chunks.extend(b"\x00" * pad)
             cur_ofs += pad
         entry_blobs.append(
-            SC_TEX_ENTRY.pack(tex.info.index, w, h, sc_fmt, cur_ofs, len(raw), flags, 0)
+            SC_TEX_ENTRY.pack(src_index, w, h, sc_fmt, cur_ofs, len(raw), flags, 0)
         )
         data_chunks.extend(raw)
         cur_ofs += len(raw)
-        meta.append((tex.info.index, w, h, len(raw)))
+        meta.append((src_index, w, h, len(raw)))
 
     header_pad = b"\x00" * (table_end - (SC_TEX_HEADER.size + count * SC_TEX_ENTRY.size))
     payload = SC_TEX_HEADER.pack(count, 0, 0, 0) + b"".join(entry_blobs) + header_pad + bytes(data_chunks)
@@ -217,30 +364,29 @@ def cook_scmd(model: vif_mesh.ParsedModel) -> bytes:
     idx_count = 0
     part_count = 0
 
-    for ch in model.chunks:
-        if not ch.indices:
+    for raw_ch in model.chunks:
+        if not raw_ch.indices:
             continue
-        if len(ch.vertices) > 65535:
-            raise ValueError(f"Fighter chunk {ch.name} exceeds u16 vertex cap: {len(ch.vertices)}")
-        vbase = vert_count
-        iofs = idx_count
-        bidx = bone_map.get(ch.bone_id, 0)
-        for v in ch.vertices:
-            px, py, pz = _ps2_to_pica_vec(v.px, v.py, v.pz)
-            nx, ny, nz = _ps2_to_pica_vec(v.nx, v.ny, v.nz)
-            vert_bytes.extend(
-                SC_FIGHTER_VERTEX.pack(
-                    px, py, pz,
-                    v.u, -v.v,
-                    _clamp_s8(nx), _clamp_s8(ny), _clamp_s8(nz),
-                    _clamp_u8(v.weight_a),
+        for ch in split_chunk_u16(raw_ch):
+            vbase = vert_count
+            iofs = idx_count
+            bidx = bone_map.get(ch.bone_id, 0)
+            for v in ch.vertices:
+                px, py, pz = _ps2_to_pica_vec(v.px, v.py, v.pz)
+                nx, ny, nz = _ps2_to_pica_vec(v.nx, v.ny, v.nz)
+                vert_bytes.extend(
+                    SC_FIGHTER_VERTEX.pack(
+                        px, py, pz,
+                        v.u, -v.v,
+                        _clamp_s8(nx), _clamp_s8(ny), _clamp_s8(nz),
+                        _clamp_u8(v.weight_a),
+                    )
                 )
-            )
-        vert_count += len(ch.vertices)
-        idx_bytes.extend(struct.pack(f"<{len(ch.indices)}H", *ch.indices))
-        idx_count += len(ch.indices)
-        part_bytes.extend(SC_FIGHTER_PART.pack(bidx, ch.tex_index, 0, 0, iofs, len(ch.indices), vbase, 0))
-        part_count += 1
+            vert_count += len(ch.vertices)
+            idx_bytes.extend(struct.pack(f"<{len(ch.indices)}H", *ch.indices))
+            idx_count += len(ch.indices)
+            part_bytes.extend(SC_FIGHTER_PART.pack(bidx, ch.tex_index, 0, 0, iofs, len(ch.indices), vbase, 0))
+            part_count += 1
 
     bones_ofs = SC_FIGHTER_HEADER.size
     parts_ofs = bones_ofs + len(bone_bytes)
@@ -273,7 +419,10 @@ def cook_scst(model: vif_mesh.ParsedModel) -> bytes:
         for t in model.textures
         if any(t.rgba[i + 3] < 250 for i in range(0, len(t.rgba), 4))
     }
-    active = [ch for ch in model.chunks if ch.indices]
+    active: list[vif_mesh.MeshChunk] = []
+    for raw_ch in model.chunks:
+        if raw_ch.indices:
+            active.extend(split_chunk_u16(raw_ch))
     active.sort(
         key=lambda ch: (
             _stage_group_to_layer(ch.bone_id, ch.tex_index in alpha_tex_ids),
@@ -291,8 +440,6 @@ def cook_scst(model: vif_mesh.ParsedModel) -> bytes:
     groups_seen = set()
 
     for ch in active:
-        if len(ch.vertices) > 65535:
-            raise ValueError(f"Stage chunk {ch.name} exceeds u16 vertex cap: {len(ch.vertices)}")
         gid = ch.bone_id
         groups_seen.add(gid)
         layer = _stage_group_to_layer(gid, ch.tex_index in alpha_tex_ids)
@@ -321,40 +468,77 @@ def cook_scst(model: vif_mesh.ParsedModel) -> bytes:
     return cooker.pack_sc_blob(b"SCST", payload)
 
 
-def cook_vertical_slice(
+# Curated v0.1.0 roster (matching src/sc_menu.c base fighters + in-battle transformations) and stages.
+CURATED_STAGES: tuple[int, ...] = (0, 1, 2, 4, 6, 7, 8)
+CURATED_FIGHTERS: tuple[int, ...] = (
+    0, 1, 2,           # Goku (Early), Goku (Mid), SSJ Goku (Mid)
+    13,                # Kid Gohan
+    22,                # Piccolo (Early)
+    25,                # Krillin
+    29, 30,            # Vegeta (Scouter), Great Ape Vegeta
+    39, 40,            # Trunks (Sword), SSJ Trunks (Sword)
+    91, 92, 93, 94, 95, # Frieza 1st / 2nd / 3rd / Final / Full Power
+    107, 108,          # Cell (Perfect), Super Perfect Cell
+)
+
+# Old 3DS VRAM safety budgets: top RGBA8+D24S8 + bottom RGBA8 ~= 1050 KiB; 6 MiB total (two 3 MiB banks).
+DEFAULT_STAGE_TEX_BUDGET_KB = 1536
+DEFAULT_FIGHTER_TEX_BUDGET_KB = 256
+OLD_3DS_FRAMEBUFFER_VRAM_KB = 1050
+OLD_3DS_VRAM_KILL_GATE_KB = 5632  # 5.5 MiB
+
+
+def cook_roster(
     iso_path: pathlib.Path,
     out_dir: pathlib.Path,
-    stage_id: int,
+    stage_ids: list[int],
     fighter_ids: list[int],
     extracted_dir: pathlib.Path | None = None,
     force: bool = False,
+    prune_unused: bool = True,
+    stage_tex_budget_kb: int = DEFAULT_STAGE_TEX_BUDGET_KB,
+    fighter_tex_budget_kb: int = DEFAULT_FIGHTER_TEX_BUDGET_KB,
 ) -> dict[str, int]:
-    """Cook one stage and selected fighters into 3DS-ready .scstg/.scmdl/.sctex files."""
+    """Cook multiple stages and fighters with texture pruning and Old 3DS VRAM budget enforcement."""
     out_dir.mkdir(parents=True, exist_ok=True)
-    stats: dict[str, int] = {"total_tex_bytes": 0, "total_geo_bytes": 0}
+    stats: dict[str, int] = {
+        "total_tex_bytes": 0,
+        "total_geo_bytes": 0,
+        "worst_stage_tex_bytes": 0,
+        "worst_fighter_tex_bytes": 0,
+        "pruned_textures": 0,
+    }
+    stage_budget = stage_tex_budget_kb * 1024 if stage_tex_budget_kb > 0 else None
+    fighter_budget = fighter_tex_budget_kb * 1024 if fighter_tex_budget_kb > 0 else None
 
     with cooker.DiscReader(iso_path, extracted_dir=extracted_dir, force=force) as reader:
-        # Stage
-        s_fid = 0x0171 + stage_id
-        s_pak, _ = reader.read_file_id(s_fid)
-        s_spans = cooker.parse_pak(s_pak)
-        stg_bytes = s_pak[s_spans[0][0] : s_spans[0][0] + s_spans[0][1]]
-        stg_model = vif_mesh.parse_stage_model(stg_bytes)
-        stg_blob = cook_scst(stg_model)
-        stg_tex_blob, stg_tmeta = cook_sctx(stg_model.textures, max_w=256, max_h=256)
-        stg_stem = f"stage_{stage_id:02d}"
-        (out_dir / f"{stg_stem}.scstg").write_bytes(stg_blob)
-        (out_dir / f"{stg_stem}.sctex").write_bytes(stg_tex_blob)
-        stg_tex_bytes = sum(sz for _, _, _, sz in stg_tmeta)
-        stats["total_tex_bytes"] += stg_tex_bytes
-        stats["total_geo_bytes"] += len(stg_blob)
-        print(
-            f"{stg_stem}: geo={len(stg_blob) // 1024} KiB, tex={stg_tex_bytes // 1024} KiB "
-            f"({len(stg_tmeta)} textures, raw stage subfile={len(stg_bytes) // 1024} KiB -> "
-            f"non-geo est={(len(s_pak) - len(stg_bytes)) // 1024} KiB)"
-        )
+        for stage_id in stage_ids:
+            s_fid = 0x0171 + stage_id
+            s_pak, _ = reader.read_file_id(s_fid)
+            s_spans = cooker.parse_pak(s_pak)
+            stg_bytes = s_pak[s_spans[0][0] : s_spans[0][0] + s_spans[0][1]]
+            stg_model = vif_mesh.parse_stage_model(stg_bytes)
+            stg_blob = cook_scst(stg_model)
+            tex_list = prune_unused_textures(stg_model.textures, stg_model.chunks) if prune_unused else stg_model.textures
+            pruned = len(stg_model.textures) - len(tex_list)
+            stats["pruned_textures"] += pruned
+            stg_tex_blob, stg_tmeta = cook_sctx(
+                tex_list, max_w=256, max_h=256, vram_budget_bytes=stage_budget
+            )
+            stg_stem = f"stage_{stage_id:02d}"
+            (out_dir / f"{stg_stem}.scstg").write_bytes(stg_blob)
+            (out_dir / f"{stg_stem}.sctex").write_bytes(stg_tex_blob)
+            stg_tex_bytes = sum(sz for _, _, _, sz in stg_tmeta)
+            stats["total_tex_bytes"] += stg_tex_bytes
+            stats["total_geo_bytes"] += len(stg_blob)
+            if stg_tex_bytes > stats["worst_stage_tex_bytes"]:
+                stats["worst_stage_tex_bytes"] = stg_tex_bytes
+            print(
+                f"{stg_stem}: geo={len(stg_blob) // 1024} KiB, tex={stg_tex_bytes // 1024} KiB "
+                f"({len(stg_tmeta)} tex, pruned={pruned}, raw stage subfile={len(stg_bytes) // 1024} KiB -> "
+                f"non-geo est={(len(s_pak) - len(stg_bytes)) // 1024} KiB)"
+            )
 
-        # Fighters
         for cid in fighter_ids:
             f_fid = 0x0590 + cid * 10
             f_pak, _ = reader.read_file_id(f_fid)
@@ -363,17 +547,63 @@ def cook_vertical_slice(
             tex_bytes = f_pak[f_spans[11][0] : f_spans[11][0] + f_spans[11][1]]
             f_model = vif_mesh.parse_fighter_pmdl(pmdl, tex_bytes)
             f_blob = cook_scmd(f_model)
-            f_tex_blob, f_tmeta = cook_sctx(f_model.textures, max_w=256, max_h=256)
+            tex_list = prune_unused_textures(f_model.textures, f_model.chunks) if prune_unused else f_model.textures
+            pruned = len(f_model.textures) - len(tex_list)
+            stats["pruned_textures"] += pruned
+            f_tex_blob, f_tmeta = cook_sctx(
+                tex_list, max_w=256, max_h=256, vram_budget_bytes=fighter_budget
+            )
             f_stem = f"fighter_{cid:03d}"
             (out_dir / f"{f_stem}.scmdl").write_bytes(f_blob)
             (out_dir / f"{f_stem}.sctex").write_bytes(f_tex_blob)
             f_tex_bytes = sum(sz for _, _, _, sz in f_tmeta)
             stats["total_tex_bytes"] += f_tex_bytes
             stats["total_geo_bytes"] += len(f_blob)
-            print(f"{f_stem}: geo={len(f_blob) // 1024} KiB, tex={f_tex_bytes // 1024} KiB ({len(f_tmeta)} textures)")
+            if f_tex_bytes > stats["worst_fighter_tex_bytes"]:
+                stats["worst_fighter_tex_bytes"] = f_tex_bytes
+            print(
+                f"{f_stem}: geo={len(f_blob) // 1024} KiB, tex={f_tex_bytes // 1024} KiB "
+                f"({len(f_tmeta)} tex, pruned={pruned})"
+            )
 
+    worst_match_vram_kb = (
+        OLD_3DS_FRAMEBUFFER_VRAM_KB
+        + (stats["worst_stage_tex_bytes"] // 1024)
+        + 2 * (stats["worst_fighter_tex_bytes"] // 1024)
+    )
+    stats["worst_match_vram_kb"] = worst_match_vram_kb
     print(
-        f"Total slice footprint: geo={stats['total_geo_bytes'] // 1024} KiB, "
-        f"tex={stats['total_tex_bytes'] // 1024} KiB"
+        f"Total cooked footprint: geo={stats['total_geo_bytes'] // 1024} KiB, "
+        f"tex={stats['total_tex_bytes'] // 1024} KiB (pruned {stats['pruned_textures']} unused textures)"
+    )
+    print(
+        f"Old 3DS worst-case match VRAM: {worst_match_vram_kb} KiB "
+        f"({worst_match_vram_kb / 1024.0:.2f} MiB / 5.50 MiB budget) -> "
+        f"{'PASS' if worst_match_vram_kb < OLD_3DS_VRAM_KILL_GATE_KB else 'EXCEEDS'}"
     )
     return stats
+
+
+def cook_vertical_slice(
+    iso_path: pathlib.Path,
+    out_dir: pathlib.Path,
+    stage_id: int,
+    fighter_ids: list[int],
+    extracted_dir: pathlib.Path | None = None,
+    force: bool = False,
+    prune_unused: bool = True,
+    stage_tex_budget_kb: int = DEFAULT_STAGE_TEX_BUDGET_KB,
+    fighter_tex_budget_kb: int = DEFAULT_FIGHTER_TEX_BUDGET_KB,
+) -> dict[str, int]:
+    """Cook one stage and selected fighters into 3DS-ready .scstg/.scmdl/.sctex files."""
+    return cook_roster(
+        iso_path=iso_path,
+        out_dir=out_dir,
+        stage_ids=[stage_id],
+        fighter_ids=fighter_ids,
+        extracted_dir=extracted_dir,
+        force=force,
+        prune_unused=prune_unused,
+        stage_tex_budget_kb=stage_tex_budget_kb,
+        fighter_tex_budget_kb=fighter_tex_budget_kb,
+    )
