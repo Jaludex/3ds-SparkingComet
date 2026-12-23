@@ -76,6 +76,9 @@ typedef struct ScBtlSeqView {
 
 extern ScBtlSeqView *gBtlSeq;
 extern void *gBtlCamView;
+extern void *gHud;
+extern void Dma_ResetBuffers(void);
+extern void Hud_Draw(void);
 extern int32_t BattleSide_GetObjId(int32_t side);
 extern int32_t BtlCharApi_GetChara(int32_t obj_id);
 extern int32_t BtlCharApi_GetHp(int32_t obj_id);
@@ -113,6 +116,29 @@ static ScShaderPair g_sh_fighter;
 static ScStageAsset g_stage;
 static ScFighterAsset g_fighters[2];
 static ScFighterAsset g_tf_cache[2];
+static ScTexPack g_portraits[2];
+static ScTexPack g_tf_portraits[2];
+typedef struct ScBt3HudBatch {
+    C3D_Tex *tex;
+    uint16_t start;
+    uint16_t count;
+    uint8_t additive;
+    uint8_t is_tex;
+} ScBt3HudBatch;
+
+#define BT3_HUD_MAX_BATCHES 128u
+
+static ScTexPack g_hud_res[3];
+static int g_bt3_hud_ready = 0;
+static ScStageVertex *g_bt3_hud_vbo = NULL;
+static C3D_Mtx g_bt3_hud_ortho;
+static uint32_t g_bt3_hud_vcount = 0u;
+static ScBt3HudBatch g_bt3_hud_batches[BT3_HUD_MAX_BATCHES];
+static uint32_t g_bt3_hud_nbatches = 0u;
+static int32_t g_portrait_chara[2] = { -1, -1 };
+static int32_t g_tf_portrait_chara[2] = { -1, -1 };
+static ScStageVertex *g_portrait_vbo = NULL;
+static C3D_Mtx g_hud_ortho_mtx;
 static int g_assets_ok = 0;
 static int32_t g_stage_id = -1;
 static int32_t g_loaded_chara[2] = { -1, -1 };
@@ -572,6 +598,266 @@ static void preload_tf_voice_for_side(int side, int32_t tf_chara_id) {
     }
 }
 
+static void load_portrait_for_side(int side, int32_t chara_id) {
+    if (chara_id < 0 || g_portrait_chara[side] == chara_id) {
+        return;
+    }
+    if (g_tf_portrait_chara[side] == chara_id) {
+        ScTexPack tmp = g_portraits[side];
+        int32_t prev = g_portrait_chara[side];
+        g_portraits[side] = g_tf_portraits[side];
+        g_portrait_chara[side] = chara_id;
+        g_tf_portraits[side] = tmp;
+        g_tf_portrait_chara[side] = prev;
+        return;
+    }
+    char path[128];
+    snprintf(path, sizeof(path), BASE_SD_DIR "/portrait_%03d.sctex", (int)chara_id);
+    ScTexPack next_p;
+    memset(&next_p, 0, sizeof(next_p));
+    if (sc_tex_pack_load(path, &next_p)) {
+        if (g_portrait_chara[side] >= 0) {
+            sc_tex_pack_free(&g_portraits[side]);
+        }
+        g_portraits[side] = next_p;
+        g_portrait_chara[side] = chara_id;
+    }
+}
+
+static void preload_tf_portrait_for_side(int side, int32_t tf_chara_id) {
+    if (tf_chara_id < 0 || g_tf_portrait_chara[side] == tf_chara_id ||
+        g_portrait_chara[side] == tf_chara_id) {
+        return;
+    }
+    char path[128];
+    snprintf(path, sizeof(path), BASE_SD_DIR "/portrait_%03d.sctex", (int)tf_chara_id);
+    ScTexPack next_p;
+    memset(&next_p, 0, sizeof(next_p));
+    if (sc_tex_pack_load(path, &next_p)) {
+        if (g_tf_portrait_chara[side] >= 0) {
+            sc_tex_pack_free(&g_tf_portraits[side]);
+        }
+        g_tf_portraits[side] = next_p;
+        g_tf_portrait_chara[side] = tf_chara_id;
+    }
+}
+
+static void draw_hud_portraits(void) {
+    if (g_portrait_vbo == NULL) {
+        return;
+    }
+    int any = 0;
+    for (int s = 0; s < 2; ++s) {
+        if (g_portrait_chara[s] >= 0 && sc_tex_pack_find(&g_portraits[s], (uint16_t)s) != NULL) {
+            any = 1;
+        }
+    }
+    if (!any) {
+        return;
+    }
+
+    /* Authentic BT3 portrait boxes: P1 [6..52, 6..30], P2 [348..394, 6..30].
+     * BT3 64x32 portrait textures place the eye-strip in the lower ~66% (v=0.0..0.66 in PICA). */
+    const float rects[2][4] = {
+        {   6.0f, 6.0f,  52.0f, 30.0f },
+        { 348.0f, 6.0f, 394.0f, 30.0f },
+    };
+    const float u0 = 0.08f, u1 = 0.92f;
+    const float v_top = 0.38f, v_bot = 0.98f;
+
+    for (int s = 0; s < 2; ++s) {
+        ScStageVertex *v = &g_portrait_vbo[s * 6];
+        float x0 = rects[s][0], y0 = rects[s][1], x1 = rects[s][2], y1 = rects[s][3];
+        v[0] = (ScStageVertex){ x0, y0, 0.0f, u0, v_top, 255u, 255u, 255u, 255u };
+        v[1] = (ScStageVertex){ x0, y1, 0.0f, u0, v_bot, 255u, 255u, 255u, 255u };
+        v[2] = (ScStageVertex){ x1, y0, 0.0f, u1, v_top, 255u, 255u, 255u, 255u };
+        v[3] = (ScStageVertex){ x1, y0, 0.0f, u1, v_top, 255u, 255u, 255u, 255u };
+        v[4] = (ScStageVertex){ x0, y1, 0.0f, u0, v_bot, 255u, 255u, 255u, 255u };
+        v[5] = (ScStageVertex){ x1, y1, 0.0f, u1, v_bot, 255u, 255u, 255u, 255u };
+    }
+    GSPGPU_FlushDataCache(g_portrait_vbo, 12u * sizeof(ScStageVertex));
+
+    C3D_BindProgram(&g_sh_stage.prog);
+    C3D_SetAttrInfo(&g_attr_stage);
+    C3D_FVUnifMtx4x4(GPU_VERTEX_SHADER, g_sh_stage.u_mvp, &g_hud_ortho_mtx);
+    C3D_DepthTest(false, GPU_ALWAYS, GPU_WRITE_COLOR);
+    C3D_AlphaTest(false, GPU_ALWAYS, 0);
+    C3D_AlphaBlend(GPU_BLEND_ADD, GPU_BLEND_ADD,
+                   GPU_SRC_ALPHA, GPU_ONE_MINUS_SRC_ALPHA,
+                   GPU_SRC_ALPHA, GPU_ONE_MINUS_SRC_ALPHA);
+    C3D_CullFace(GPU_CULL_NONE);
+
+    C3D_TexEnv *env = C3D_GetTexEnv(0);
+    C3D_TexEnvInit(env);
+    C3D_TexEnvSrc(env, C3D_Both, GPU_TEXTURE0, 0, 0);
+    C3D_TexEnvFunc(env, C3D_Both, GPU_REPLACE);
+
+    C3D_BufInfo *buf = C3D_GetBufInfo();
+    BufInfo_Init(buf);
+    BufInfo_Add(buf, g_portrait_vbo, sizeof(ScStageVertex), 3, 0x210);
+
+    for (int s = 0; s < 2; ++s) {
+        if (g_portrait_chara[s] < 0) continue;
+        C3D_Tex *tex = sc_tex_pack_find(&g_portraits[s], (uint16_t)s);
+        if (tex != NULL) {
+            C3D_TexBind(0, tex);
+            C3D_DrawArrays(GPU_TRIANGLES, s * 6, 6);
+        }
+    }
+}
+
+#define BT3_HUD_MAX_VERTS (512u * 6u)
+
+static uint8_t ps2_hud_chan(uint32_t c) {
+    uint32_t v = c * 2u;
+    return (uint8_t)(v > 255u ? 255u : v);
+}
+
+static void live_hud_quad_hook(const void *res, int32_t tex_idx, int32_t tex_w, int32_t tex_h,
+                               int32_t additive, const float v[4][4], const int32_t uv[4][2],
+                               uint32_t col_l, uint32_t col_r) {
+    if (g_bt3_hud_vbo == NULL || gHud == NULL || g_bt3_hud_vcount + 6u > BT3_HUD_MAX_VERTS) {
+        return;
+    }
+
+    /* Skip untextured PS2 alpha-mask quads (e.g. HudNotice full-width wipe mask). */
+    if (tex_idx < 0 || tex_w <= 0 || tex_h <= 0) {
+        return;
+    }
+
+    C3D_Tex *tex = NULL;
+    int is_portrait = 0;
+    const void *const *hud_res_ptrs = (const void *const *)((const uint8_t *)gHud + 0x1Cu);
+    if (res == hud_res_ptrs[0]) {
+        tex = sc_tex_pack_find(&g_hud_res[0], (uint16_t)tex_idx);
+    } else if (res == hud_res_ptrs[1]) {
+        tex = sc_tex_pack_find(&g_hud_res[1], (uint16_t)tex_idx);
+    } else if (res == hud_res_ptrs[2]) {
+        tex = sc_tex_pack_find(&g_hud_res[2], (uint16_t)tex_idx);
+    } else if (res != hud_res_ptrs[3] && res != hud_res_ptrs[4]) {
+        /* Fighter portrait HudRes: pick P1 (left) or P2 (right) by screen X. */
+        int side = (v[0][0] + v[1][0]) >= 512.0f ? 1 : 0;
+        if (g_portrait_chara[side] >= 0) {
+            tex = sc_tex_pack_find(&g_portraits[side], (uint16_t)side);
+            is_portrait = 1;
+        }
+    }
+    if (tex == NULL) {
+        return;
+    }
+
+    uint8_t add_u8 = additive ? 1u : 0u;
+    if (g_bt3_hud_nbatches == 0u ||
+        g_bt3_hud_batches[g_bt3_hud_nbatches - 1u].tex != tex ||
+        g_bt3_hud_batches[g_bt3_hud_nbatches - 1u].additive != add_u8) {
+        if (g_bt3_hud_nbatches >= BT3_HUD_MAX_BATCHES) {
+            return;
+        }
+        ScBt3HudBatch *b = &g_bt3_hud_batches[g_bt3_hud_nbatches++];
+        b->tex = tex;
+        b->start = (uint16_t)g_bt3_hud_vcount;
+        b->count = 0u;
+        b->additive = add_u8;
+        b->is_tex = 1u;
+    }
+
+    float inv_w = 1.0f / (float)tex_w;
+    float inv_h = 1.0f / (float)tex_h;
+
+    uint8_t lr = ps2_hud_chan((col_l >> 24) & 0xFFu);
+    uint8_t lg = ps2_hud_chan((col_l >> 16) & 0xFFu);
+    uint8_t lb = ps2_hud_chan((col_l >>  8) & 0xFFu);
+    uint8_t la = ps2_hud_chan(col_l & 0xFFu);
+
+    uint8_t rr = ps2_hud_chan((col_r >> 24) & 0xFFu);
+    uint8_t rg = ps2_hud_chan((col_r >> 16) & 0xFFu);
+    uint8_t rb = ps2_hud_chan((col_r >>  8) & 0xFFu);
+    uint8_t ra = ps2_hud_chan(col_r & 0xFFu);
+
+    float u0_f = (float)uv[0][0] * inv_w, v0_f = (float)uv[0][1] * inv_h;
+    float u1_f = (float)uv[1][0] * inv_w, v1_f = (float)uv[1][1] * inv_h;
+    float u2_f = (float)uv[2][0] * inv_w, v2_f = (float)uv[2][1] * inv_h;
+    float u3_f = (float)uv[3][0] * inv_w, v3_f = (float)uv[3][1] * inv_h;
+    if (is_portrait) {
+        /* BT3 64x32 portrait textures have transparent padding at the very top; crop lightly to keep aspect. */
+        v0_f = 0.22f; v1_f = 0.22f;
+        v2_f = 0.98f; v3_f = 0.98f;
+    }
+
+    if (res == hud_res_ptrs[0] && col_l == 0x80808080u && !additive) {
+        /* Tone down pure white PS2 neutral tint on gauge frames so metallic/dark borders read clearly. */
+        lr = lg = lb = 195u;
+        rr = rg = rb = 195u;
+    }
+
+    ScStageVertex q0 = { v[0][0], v[0][1], 0.0f, u0_f, v0_f, lr, lg, lb, la };
+    ScStageVertex q1 = { v[1][0], v[1][1], 0.0f, u1_f, v1_f, rr, rg, rb, ra };
+    ScStageVertex q2 = { v[2][0], v[2][1], 0.0f, u2_f, v2_f, lr, lg, lb, la };
+    ScStageVertex q3 = { v[3][0], v[3][1], 0.0f, u3_f, v3_f, rr, rg, rb, ra };
+
+    ScStageVertex *dst = &g_bt3_hud_vbo[g_bt3_hud_vcount];
+    dst[0] = q0; dst[1] = q2; dst[2] = q1;
+    dst[3] = q1; dst[4] = q2; dst[5] = q3;
+    g_bt3_hud_vcount += 6u;
+    g_bt3_hud_batches[g_bt3_hud_nbatches - 1u].count += 6u;
+}
+
+static void draw_bt3_native_hud(void) {
+    if (!g_bt3_hud_ready || gHud == NULL || g_bt3_hud_vbo == NULL) {
+        return;
+    }
+
+    g_bt3_hud_vcount = 0u;
+    g_bt3_hud_nbatches = 0u;
+
+    Dma_ResetBuffers();
+    sc_bt3_set_hud_quad_hook(live_hud_quad_hook);
+    Hud_Draw();
+    sc_bt3_set_hud_quad_hook(NULL);
+
+    if (g_bt3_hud_vcount == 0u || g_bt3_hud_nbatches == 0u) {
+        return;
+    }
+
+    /* Single cache flush for the entire HUD frame (eliminates ~40 per-batch syscalls). */
+    GSPGPU_FlushDataCache(g_bt3_hud_vbo, g_bt3_hud_vcount * sizeof(ScStageVertex));
+
+    C3D_BindProgram(&g_sh_stage.prog);
+    C3D_SetAttrInfo(&g_attr_stage);
+    C3D_FVUnifMtx4x4(GPU_VERTEX_SHADER, g_sh_stage.u_mvp, &g_bt3_hud_ortho);
+    C3D_DepthTest(false, GPU_ALWAYS, GPU_WRITE_COLOR);
+    C3D_AlphaTest(false, GPU_ALWAYS, 0);
+    C3D_CullFace(GPU_CULL_NONE);
+
+    C3D_TexEnv *env = C3D_GetTexEnv(0);
+    C3D_TexEnvInit(env);
+    C3D_TexEnvSrc(env, C3D_Both, GPU_TEXTURE0, GPU_PRIMARY_COLOR, 0);
+    C3D_TexEnvFunc(env, C3D_Both, GPU_MODULATE);
+
+    C3D_BufInfo *buf = C3D_GetBufInfo();
+    BufInfo_Init(buf);
+    BufInfo_Add(buf, g_bt3_hud_vbo, sizeof(ScStageVertex), 3, 0x210);
+
+    int last_add = -1;
+    for (uint32_t i = 0u; i < g_bt3_hud_nbatches; ++i) {
+        const ScBt3HudBatch *b = &g_bt3_hud_batches[i];
+        if ((int)b->additive != last_add) {
+            if (b->additive) {
+                C3D_AlphaBlend(GPU_BLEND_ADD, GPU_BLEND_ADD,
+                               GPU_SRC_ALPHA, GPU_ONE,
+                               GPU_SRC_ALPHA, GPU_ONE);
+            } else {
+                C3D_AlphaBlend(GPU_BLEND_ADD, GPU_BLEND_ADD,
+                               GPU_SRC_ALPHA, GPU_ONE_MINUS_SRC_ALPHA,
+                               GPU_SRC_ALPHA, GPU_ONE_MINUS_SRC_ALPHA);
+            }
+            last_add = (int)b->additive;
+        }
+        C3D_TexBind(0, b->tex);
+        C3D_DrawArrays(GPU_TRIANGLES, (int)b->start, (int)b->count);
+    }
+}
+
 static void maybe_hotswap_fighter(int side, int32_t obj_id) {
     int32_t want = BtlCharApi_GetChara(obj_id);
     if (want < 0 || want == g_loaded_chara[side] || want == g_tried_chara[side]) {
@@ -588,6 +874,7 @@ static void maybe_hotswap_fighter(int side, int32_t obj_id) {
         g_loaded_chara[side] = want;
         g_tf_cache[side] = tmp;
         g_tf_chara[side] = prev_id;
+        load_portrait_for_side(side, want);
         load_voice_bank_for_side(side, want);
         return;
     }
@@ -607,6 +894,7 @@ static void maybe_hotswap_fighter(int side, int32_t obj_id) {
         }
         g_fighters[side] = next_f;
         g_loaded_chara[side] = want;
+        load_portrait_for_side(side, want);
         load_voice_bank_for_side(side, want);
     }
 }
@@ -777,7 +1065,9 @@ static int32_t live_frame_hook(void) {
     g_live_last_tris = tris;
 
     int32_t seq_now = (gBtlSeq != NULL) ? gBtlSeq->state : -1;
-    if (g_hud_ok && seq_now >= 2 && seq_now <= 4) {
+    if (g_bt3_hud_ready && gHud != NULL && seq_now >= 2 && seq_now <= 4) {
+        draw_bt3_native_hud();
+    } else if (g_hud_ok && seq_now >= 2 && seq_now <= 4) {
         ScHudState hud;
         memset(&hud, 0, sizeof(hud));
         hud.visible = 1u;
@@ -816,6 +1106,7 @@ static int32_t live_frame_hook(void) {
             hud.timer_seconds = tleft;
         }
         sc_hud_draw(&hud);
+        draw_hud_portraits();
     }
 
     if (g_audio_ok) {
@@ -978,8 +1269,10 @@ static int load_match_assets(const ScMatchConfig *cfg) {
                 g_tf_chara[s] = tf;
             }
         }
+        load_portrait_for_side(s, want);
         load_voice_bank_for_side(s, want);
         if (tf >= 0) {
+            preload_tf_portrait_for_side(s, tf);
             preload_tf_voice_for_side(s, tf);
         }
     }
@@ -1237,6 +1530,17 @@ int main(void) {
     int vfx_ok = shaders_ok ? sc_vfx_init() : 0;
     (void)vfx_ok;
     g_hud_ok = shaders_ok ? sc_hud_init() : 0;
+    Mtx_OrthoTilt(&g_hud_ortho_mtx, 0.0f, 400.0f, 240.0f, 0.0f, -1.0f, 1.0f, false);
+    Mtx_OrthoTilt(&g_bt3_hud_ortho, 0.0f, 512.0f, 448.0f, 0.0f, -1.0f, 1.0f, false);
+    g_portrait_vbo = (ScStageVertex *)linearAlloc(12u * sizeof(ScStageVertex));
+    g_bt3_hud_vbo = (ScStageVertex *)linearAlloc(BT3_HUD_MAX_VERTS * sizeof(ScStageVertex));
+    if (shaders_ok && g_bt3_hud_vbo != NULL) {
+        if (sc_tex_pack_load(BASE_SD_DIR "/hud_res0.sctex", &g_hud_res[0])) {
+            (void)sc_tex_pack_load(BASE_SD_DIR "/hud_res1.sctex", &g_hud_res[1]);
+            (void)sc_tex_pack_load(BASE_SD_DIR "/hud_res2.sctex", &g_hud_res[2]);
+            g_bt3_hud_ready = 1;
+        }
+    }
     sc_input_config_default(&g_input_cfg);
     g_audio_ok = sc_audio_init(&g_audio);
     if (g_audio_ok) {
@@ -1404,6 +1708,24 @@ int main(void) {
     sc_vfx_free();
     sc_fighter_free(&g_fighters[0]);
     sc_fighter_free(&g_fighters[1]);
+    if (g_bt3_hud_vbo != NULL) {
+        linearFree(g_bt3_hud_vbo);
+        g_bt3_hud_vbo = NULL;
+    }
+    if (g_bt3_hud_ready) {
+        sc_tex_pack_free(&g_hud_res[0]);
+        sc_tex_pack_free(&g_hud_res[1]);
+        sc_tex_pack_free(&g_hud_res[2]);
+        g_bt3_hud_ready = 0;
+    }
+    if (g_portrait_vbo != NULL) {
+        linearFree(g_portrait_vbo);
+        g_portrait_vbo = NULL;
+    }
+    if (g_portrait_chara[0] >= 0) sc_tex_pack_free(&g_portraits[0]);
+    if (g_portrait_chara[1] >= 0) sc_tex_pack_free(&g_portraits[1]);
+    if (g_tf_portrait_chara[0] >= 0) sc_tex_pack_free(&g_tf_portraits[0]);
+    if (g_tf_portrait_chara[1] >= 0) sc_tex_pack_free(&g_tf_portraits[1]);
     if (g_tf_chara[0] >= 0) sc_fighter_free(&g_tf_cache[0]);
     if (g_tf_chara[1] >= 0) sc_fighter_free(&g_tf_cache[1]);
     sc_stage_free(&g_stage);

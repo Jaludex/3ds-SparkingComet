@@ -638,6 +638,12 @@ def _cmd_cook_roster(args: argparse.Namespace) -> int:
         stage_tex_budget_kb=args.stage_tex_budget_kb,
         fighter_tex_budget_kb=args.fighter_tex_budget_kb,
     )
+    cook_3ds.cook_hud_sheets(
+        args.iso,
+        args.out,
+        extracted_dir=args.extracted_dir,
+        force=args.force,
+    )
     return 0
 
 
@@ -815,6 +821,12 @@ def _cmd_cook_all(args: argparse.Namespace) -> int:
         stage_tex_budget_kb=args.stage_tex_budget_kb,
         fighter_tex_budget_kb=args.fighter_tex_budget_kb,
     )
+    cook_3ds.cook_hud_sheets(
+        args.iso,
+        args.out,
+        extracted_dir=args.extracted_dir,
+        force=args.force,
+    )
     sim_dir = args.out / "sim"
     cook_roster_sim(
         args.iso,
@@ -937,6 +949,12 @@ def main(argv: list[str] | None = None) -> int:
     p_all.add_argument("--extracted-dir", type=pathlib.Path, default=None, help="Optional AFS extraction cache dir")
     p_all.add_argument("--force", action="store_true", help="Ignore existing cache files and re-read from ISO")
 
+    p_hud = sub.add_parser("cook-hud", help="Cook original BT3 HUD sprite sheets (0x0006 -> hud_res{0,1,2}.sctex)")
+    p_hud.add_argument("iso", type=pathlib.Path, help="Path to SLUS-21678 .iso image")
+    p_hud.add_argument("--out", type=pathlib.Path, required=True, help="Output directory (e.g. sdmc:/3ds/SparkingComet)")
+    p_hud.add_argument("--extracted-dir", type=pathlib.Path, default=None, help="Optional AFS extraction cache dir")
+    p_hud.add_argument("--force", action="store_true", help="Ignore existing cache files and re-read from ISO")
+
     p_t3ds = sub.add_parser("emit-test-3ds", help="Emit synthetic SCTX/SCMD/SCST binaries for CI round-trip tests")
     p_t3ds.add_argument("out_dir", type=pathlib.Path, help="Destination directory")
 
@@ -1023,6 +1041,12 @@ def main(argv: list[str] | None = None) -> int:
 
         if args.cmd == "cook-all":
             return _cmd_cook_all(args)
+
+        if args.cmd == "cook-hud":
+            import cook_3ds
+
+            cook_3ds.cook_hud_sheets(args.iso, args.out, extracted_dir=args.extracted_dir, force=args.force)
+            return 0
 
         if args.cmd == "emit-test-3ds":
             return _cmd_emit_test_3ds(args)
