@@ -112,9 +112,11 @@ static ScShaderPair g_sh_fighter;
 
 static ScStageAsset g_stage;
 static ScFighterAsset g_fighters[2];
+static ScFighterAsset g_tf_cache[2];
 static int g_assets_ok = 0;
 static int32_t g_stage_id = -1;
 static int32_t g_loaded_chara[2] = { -1, -1 };
+static int32_t g_tf_chara[2] = { -1, -1 };
 static int32_t g_tried_chara[2] = { -1, -1 };
 static int g_hud_ok = 0;
 static ScInputConfig g_input_cfg;
@@ -122,7 +124,11 @@ static uint32_t g_drawn_touch_mask = 0xFFFFFFFFu;
 static int32_t g_last_hp[2] = { 40000, 40000 };
 static int g_live_user_quit = 0;
 static ScAudioSystem g_audio;
-static ScAudioBank g_sfx_bank;
+static ScAudioBank g_sfx_common;
+static ScAudioBank g_sfx_stage;
+static ScAudioBank g_sfx_voice[2];
+static int32_t g_sfx_stage_id = -1;
+static int32_t g_sfx_voice_id[2] = { -1, -1 };
 static int g_audio_ok = 0;
 
 static C3D_RenderTarget *g_top = NULL;
@@ -517,16 +523,48 @@ static void capture_bottom_ppm(u32 frame_idx) {
     fclose(fp);
 }
 
+static void load_voice_bank_for_side(int side, int32_t chara_id) {
+    if (!g_audio_ok || chara_id < 0 || g_sfx_voice_id[side] == chara_id) {
+        return;
+    }
+    char path[128];
+    snprintf(path, sizeof(path), BASE_SD_DIR "/sfx_voice_%03d.scaud", (int)chara_id);
+    ScAudioBank next_b;
+    if (sc_audio_bank_load_file(path, &next_b) == SC_OK) {
+        sc_audio_stop_all(&g_audio);
+        sc_audio_bank_free(&g_sfx_voice[side]);
+        g_sfx_voice[side] = next_b;
+        g_sfx_voice_id[side] = chara_id;
+    }
+}
+
 static void maybe_hotswap_fighter(int side, int32_t obj_id) {
     int32_t want = BtlCharApi_GetChara(obj_id);
     if (want < 0 || want == g_loaded_chara[side] || want == g_tried_chara[side]) {
         return;
     }
     g_tried_chara[side] = want;
+
+    /* Fast path: O(1) swap from preloaded transform cache (0 ms stall, 0 VRAM churn). */
+    if (g_tf_chara[side] == want) {
+        C3D_FrameSync();
+        ScFighterAsset tmp = g_fighters[side];
+        int32_t prev_id = g_loaded_chara[side];
+        g_fighters[side] = g_tf_cache[side];
+        g_loaded_chara[side] = want;
+        g_tf_cache[side] = tmp;
+        g_tf_chara[side] = prev_id;
+        load_voice_bank_for_side(side, want);
+        return;
+    }
+
     char p_geo[128];
     char p_tex[128];
     snprintf(p_geo, sizeof(p_geo), BASE_SD_DIR "/fighter_%03d.scmdl", (int)want);
     snprintf(p_tex, sizeof(p_tex), BASE_SD_DIR "/fighter_%03d.sctex", (int)want);
+    /* Wait for PICA200 GPU idle BEFORE freeing/allocating VRAM textures. */
+    C3D_FrameSync();
+    C3D_TexBind(0, NULL);
     ScFighterAsset next_f;
     memset(&next_f, 0, sizeof(next_f));
     if (sc_fighter_load(p_geo, p_tex, &next_f)) {
@@ -535,20 +573,30 @@ static void maybe_hotswap_fighter(int side, int32_t obj_id) {
         }
         g_fighters[side] = next_f;
         g_loaded_chara[side] = want;
+        load_voice_bank_for_side(side, want);
     }
 }
 
 // ---- Live BT3 pad + snd + frame hooks ----
 
 static void live_snd_hook(int32_t mask, uint32_t id, uint32_t volume, uint32_t pan) {
-    (void)mask;
-    if (!g_audio_ok || !g_sfx_bank.loaded || g_sfx_bank.header.entry_count == 0u) {
+    if (!g_audio_ok) {
         return;
     }
-    /* Prefer exact sound_id; fall back to modulo mapping over loaded SFX bank. */
-    if (sc_audio_play_sfx(&g_audio, &g_sfx_bank, id, (uint8_t)volume, (uint8_t)pan) < 0) {
-        uint32_t mapped = 1u + (id % g_sfx_bank.header.entry_count);
-        (void)sc_audio_play_sfx(&g_audio, &g_sfx_bank, mapped, (uint8_t)volume, (uint8_t)pan);
+    /* Route by exact BT3 bank slot mask (battle_load.c:514-517):
+     * 0x04 = Battle Common SE, 0x08 = Stage SE, 0x10 = P1 Voice/SE, 0x20 = P2 Voice/SE. */
+    const ScAudioBank *bank = NULL;
+    if (mask & 0x04) {
+        bank = &g_sfx_common;
+    } else if (mask & 0x08) {
+        bank = &g_sfx_stage;
+    } else if (mask & 0x10) {
+        bank = &g_sfx_voice[0];
+    } else if (mask & 0x20) {
+        bank = &g_sfx_voice[1];
+    }
+    if (bank != NULL && bank->loaded) {
+        (void)sc_audio_play_sfx(&g_audio, bank, id, (uint8_t)volume, (uint8_t)pan);
     }
 }
 
@@ -599,6 +647,12 @@ static int32_t live_frame_hook(void) {
         return 1 | 2;
     }
 
+    /* Check fighter transformations BEFORE C3D_FrameBegin so GPU is idle if VRAM swaps. */
+    int32_t oid0 = BattleSide_GetObjId(0);
+    int32_t oid1 = BattleSide_GetObjId(1);
+    maybe_hotswap_fighter(0, oid0);
+    maybe_hotswap_fighter(1, oid1);
+
     C3D_FrameBegin(C3D_FRAME_SYNCDRAW);
     C3D_RenderTargetClear(g_top, C3D_CLEAR_ALL, CLEAR_COLOR, 0);
     C3D_FrameDrawOn(g_top);
@@ -630,11 +684,6 @@ static int32_t live_frame_hook(void) {
         C3D_Mtx mvp_world;
         Mtx_Multiply(&mvp_sky, &proj_sky, &view_sky);
         Mtx_Multiply(&mvp_world, &proj_world, &view_world);
-
-        int32_t oid0 = BattleSide_GetObjId(0);
-        int32_t oid1 = BattleSide_GetObjId(1);
-        maybe_hotswap_fighter(0, oid0);
-        maybe_hotswap_fighter(1, oid1);
 
         tris += draw_stage_pass(&mvp_sky, &mvp_world, &view_world);
         tris += draw_fighter_live(&g_fighters[0], oid0, &mvp_world);
@@ -693,7 +742,7 @@ static int32_t live_frame_hook(void) {
     }
 
     if (g_audio_ok) {
-        sc_audio_tick(&g_audio, &g_sfx_bank);
+        sc_audio_tick(&g_audio, &g_sfx_common);
     }
 
     C3D_FrameEnd(0);
@@ -772,9 +821,18 @@ static int hydrate_sim_scdb(void) {
     return st == SC_OK;
 }
 
+static int32_t default_transform_target(int32_t chara_id) {
+    /* Curated 1-step transform preload (0 ms stall on transform). */
+    if (chara_id == 1) return 2; /* Goku (Mid) -> Goku (Mid) Super Saiyan */
+    return -1;
+}
+
 static int load_match_assets(const ScMatchConfig *cfg) {
     char p_geo[128];
     char p_tex[128];
+
+    C3D_FrameSync();
+    C3D_TexBind(0, NULL);
 
     if (g_stage_id != (int32_t)cfg->stage_id) {
         if (g_stage_id >= 0) {
@@ -790,17 +848,53 @@ static int load_match_assets(const ScMatchConfig *cfg) {
     }
 
     for (int s = 0; s < 2; ++s) {
-        if (g_loaded_chara[s] != (int32_t)cfg->chara[s]) {
-            if (g_loaded_chara[s] >= 0) {
-                sc_fighter_free(&g_fighters[s]);
-                g_loaded_chara[s] = -1;
+        int32_t want = (int32_t)cfg->chara[s];
+        if (g_loaded_chara[s] != want) {
+            if (g_tf_chara[s] == want) {
+                /* Already in transform cache: O(1) swap! */
+                ScFighterAsset tmp = g_fighters[s];
+                int32_t prev = g_loaded_chara[s];
+                g_fighters[s] = g_tf_cache[s];
+                g_loaded_chara[s] = want;
+                g_tf_cache[s] = tmp;
+                g_tf_chara[s] = prev;
+            } else {
+                if (g_loaded_chara[s] >= 0) {
+                    sc_fighter_free(&g_fighters[s]);
+                    g_loaded_chara[s] = -1;
+                }
+                snprintf(p_geo, sizeof(p_geo), BASE_SD_DIR "/fighter_%03u.scmdl", (unsigned)want);
+                snprintf(p_tex, sizeof(p_tex), BASE_SD_DIR "/fighter_%03u.sctex", (unsigned)want);
+                if (!sc_fighter_load(p_geo, p_tex, &g_fighters[s])) {
+                    return 0;
+                }
+                g_loaded_chara[s] = want;
             }
-            snprintf(p_geo, sizeof(p_geo), BASE_SD_DIR "/fighter_%03u.scmdl", (unsigned)cfg->chara[s]);
-            snprintf(p_tex, sizeof(p_tex), BASE_SD_DIR "/fighter_%03u.sctex", (unsigned)cfg->chara[s]);
-            if (!sc_fighter_load(p_geo, p_tex, &g_fighters[s])) {
-                return 0;
+        }
+        int32_t tf = default_transform_target(want);
+        if (tf >= 0 && g_tf_chara[s] != tf) {
+            if (g_tf_chara[s] >= 0) {
+                sc_fighter_free(&g_tf_cache[s]);
+                g_tf_chara[s] = -1;
             }
-            g_loaded_chara[s] = (int32_t)cfg->chara[s];
+            snprintf(p_geo, sizeof(p_geo), BASE_SD_DIR "/fighter_%03d.scmdl", (int)tf);
+            snprintf(p_tex, sizeof(p_tex), BASE_SD_DIR "/fighter_%03d.sctex", (int)tf);
+            if (sc_fighter_load(p_geo, p_tex, &g_tf_cache[s])) {
+                g_tf_chara[s] = tf;
+            }
+        }
+        load_voice_bank_for_side(s, want);
+    }
+
+    if (g_audio_ok && g_sfx_stage_id != (int32_t)cfg->stage_id) {
+        char spath[128];
+        snprintf(spath, sizeof(spath), BASE_SD_DIR "/sfx_stage_%02u.scaud", (unsigned)cfg->stage_id);
+        ScAudioBank next_s;
+        if (sc_audio_bank_load_file(spath, &next_s) == SC_OK) {
+            sc_audio_stop_all(&g_audio);
+            sc_audio_bank_free(&g_sfx_stage);
+            g_sfx_stage = next_s;
+            g_sfx_stage_id = (int32_t)cfg->stage_id;
         }
     }
     return 1;
@@ -997,7 +1091,7 @@ static void run_showcase_loop(void) {
         }
 
         if (g_audio_ok) {
-        sc_audio_tick(&g_audio, &g_sfx_bank);
+        sc_audio_tick(&g_audio, &g_sfx_common);
     }
 
     C3D_FrameEnd(0);
@@ -1045,7 +1139,7 @@ int main(void) {
     sc_input_config_default(&g_input_cfg);
     g_audio_ok = sc_audio_init(&g_audio);
     if (g_audio_ok) {
-        (void)sc_audio_bank_load_file(BASE_SD_DIR "/sfx_battle.scaud", &g_sfx_bank);
+        (void)sc_audio_bank_load_file(BASE_SD_DIR "/sfx_common.scaud", &g_sfx_common);
     }
     Mtx_PerspTilt(&g_proj_sky, C3D_AngleFromDegrees(55.0f), C3D_AspectRatioTop, 10.0f, 80000.0f, false);
     Mtx_PerspTilt(&g_proj_world, C3D_AngleFromDegrees(55.0f), C3D_AspectRatioTop, 1.5f, 12000.0f, false);
@@ -1120,7 +1214,7 @@ int main(void) {
                     sc_menu_draw_bottom(&menu);
                     printf("\x1b[24;1HDSP: %s  SFX: %s",
                            g_audio.ndsp_available ? "OK" : "NO dspfirm.cdc",
-                           g_sfx_bank.loaded ? "OK" : "NONE");
+                           g_sfx_common.loaded ? "OK" : "NONE");
                     if (status_msg != NULL) {
                         printf("\x1b[25;1H%s", status_msg);
                     }
@@ -1152,7 +1246,7 @@ int main(void) {
                 C3D_FrameBegin(C3D_FRAME_SYNCDRAW);
                 C3D_RenderTargetClear(g_top, C3D_CLEAR_ALL, CLEAR_COLOR, 0);
                 if (g_audio_ok) {
-        sc_audio_tick(&g_audio, &g_sfx_bank);
+        sc_audio_tick(&g_audio, &g_sfx_common);
     }
 
     C3D_FrameEnd(0);
@@ -1193,7 +1287,10 @@ int main(void) {
         g_hud_ok = 0;
     }
     if (g_audio_ok) {
-        sc_audio_bank_free(&g_sfx_bank);
+        sc_audio_bank_free(&g_sfx_common);
+        sc_audio_bank_free(&g_sfx_stage);
+        sc_audio_bank_free(&g_sfx_voice[0]);
+        sc_audio_bank_free(&g_sfx_voice[1]);
         sc_audio_fini(&g_audio);
         g_audio_ok = 0;
     }
@@ -1202,6 +1299,8 @@ int main(void) {
     sc_vfx_free();
     sc_fighter_free(&g_fighters[0]);
     sc_fighter_free(&g_fighters[1]);
+    if (g_tf_chara[0] >= 0) sc_fighter_free(&g_tf_cache[0]);
+    if (g_tf_chara[1] >= 0) sc_fighter_free(&g_tf_cache[1]);
     sc_stage_free(&g_stage);
     free_shaders();
     gfxExit();

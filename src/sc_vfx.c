@@ -208,51 +208,67 @@ uint32_t sc_vfx_draw(const C3D_Mtx *mvp_world, const C3D_Mtx *view_world, int u_
                 const uint8_t *sa = *(const uint8_t *const *)(rec + 0x07C);
                 const uint8_t *sb = *(const uint8_t *const *)(rec + 0x080);
                 if (sa != NULL && sb != NULL && (shape_type == 0 || shape_type == 1)) {
-                    size_t pos_ofs = (shape_type == 1) ? 0x10u : 0x00u;
-                    size_t rad_ofs = (shape_type == 1) ? 0x20u : 0x10u;
-                    const float *a_ps2 = (const float *)(sa + pos_ofs);
-                    const float *b_ps2 = (const float *)(sb + pos_ofs);
-                    float rad = *(const float *)(sb + rad_ofs);
-                    if (rad < 1.8f) rad = 1.8f;
-                    if (rad > 20.0f) rad = 20.0f;
-                    float a[3] = { a_ps2[0], -a_ps2[1], -a_ps2[2] };
-                    float b[3] = { b_ps2[0], -b_ps2[1], -b_ps2[2] };
-
-                    /* For beam shapes (shape_type == 1), anchor beam origin to caster's hands
-                     * when the collision sweep is far from the caster (Kamehameha / Super waves). */
-                    float origin[3] = { a[0], a[1], a[2] };
-                    int is_beam = 0;
                     if (shape_type == 1) {
-                        float cpos[4] = { 0.0f, 0.0f, 0.0f, 0.0f };
-                        BtlCharApi_GetPos(obj_id, cpos);
-                        float caster[3] = { cpos[0], -cpos[1] + 9.5f, -cpos[2] };
-                        float cdx = b[0] - caster[0], cdy = b[1] - caster[1], cdz = b[2] - caster[2];
-                        float cdist2 = cdx * cdx + cdy * cdy + cdz * cdz;
-                        if (cdist2 > 64.0f && cdist2 < 250000.0f) {
-                            origin[0] = caster[0];
-                            origin[1] = caster[1];
-                            origin[2] = caster[2];
-                            is_beam = 1;
+                        /* Exact decomp layout (eft_j.c:785 ColCapsule_Set(a, &w->muzzle, &w->head, r)):
+                         * sa+0x00 = beam muzzle, sa+0x10 = beam head, sa+0x20 = radius. */
+                        const float *m_ps2 = (const float *)(sa + 0x00u);
+                        const float *h_ps2 = (const float *)(sa + 0x10u);
+                        float rad = *(const float *)(sa + 0x20u);
+                        if (rad < 2.2f) rad = 2.2f;
+                        if (rad > 22.0f) rad = 22.0f;
+                        float muzzle[3] = { m_ps2[0], -m_ps2[1], -m_ps2[2] };
+                        float head[3]   = { h_ps2[0], -h_ps2[1], -h_ps2[2] };
+
+                        float dx = head[0] - muzzle[0];
+                        float dy = head[1] - muzzle[1];
+                        float dz = head[2] - muzzle[2];
+                        float len = sqrtf(dx * dx + dy * dy + dz * dz);
+
+                        uint8_t br = (obj_id == 0) ? 60u  : 255u;
+                        uint8_t bg = (obj_id == 0) ? 185u : 155u;
+                        uint8_t bb = (obj_id == 0) ? 255u : 55u;
+
+                        if (len > 3.0f) {
+                            /* 3-layer Kamehameha cylinder (outer sheath + plasma + white-hot core) */
+                            push_beam_segment(muzzle, head, rad * 2.10f, cam_fwd, br, bg, bb, 190u);
+                            push_beam_segment(muzzle, head, rad * 1.30f, cam_fwd, 150u, 225u, 255u, 235u);
+                            push_beam_segment(muzzle, head, rad * 0.60f, cam_fwd, 255u, 255u, 255u, 255u);
+
+                            /* Energy surge nodes spaced along the beam shaft */
+                            int rings = (int)(len / 26.0f);
+                            if (rings > 10) rings = 10;
+                            for (int k = 1; k < rings; ++k) {
+                                float t = (float)k / (float)rings;
+                                float rx = muzzle[0] + dx * t;
+                                float ry = muzzle[1] + dy * t;
+                                float rz = muzzle[2] + dz * t;
+                                push_billboard(rx, ry, rz, rad * 1.75f, rad * 1.75f, right, up, br, bg, bb, 180u);
+                            }
+
+                            /* Muzzle charge sphere + massive beam head flare */
+                            push_billboard(muzzle[0], muzzle[1], muzzle[2], rad * 2.0f, rad * 2.0f, right, up, br, bg, bb, 240u);
+                            push_billboard(muzzle[0], muzzle[1], muzzle[2], rad * 0.95f, rad * 0.95f, right, up, 255u, 255u, 255u, 255u);
+                            push_billboard(head[0], head[1], head[2], rad * 2.6f, rad * 2.6f, right, up, br, bg, bb, 255u);
+                            push_billboard(head[0], head[1], head[2], rad * 1.25f, rad * 1.25f, right, up, 255u, 255u, 255u, 255u);
+                        } else {
+                            push_billboard(head[0], head[1], head[2], rad * 1.8f, rad * 1.8f, right, up, br, bg, bb, 240u);
+                            push_billboard(head[0], head[1], head[2], rad * 0.8f, rad * 0.8f, right, up, 255u, 255u, 255u, 255u);
                         }
-                    }
-                    float dx = b[0] - origin[0], dy = b[1] - origin[1], dz = b[2] - origin[2];
-                    if (is_beam || dx * dx + dy * dy + dz * dz > 9.0f) {
-                        /* Continuous Dragon Ball energy beam + origin charge + head flare */
-                        uint8_t br = (obj_id == 0) ? 70u  : 255u;
-                        uint8_t bg = (obj_id == 0) ? 190u : 150u;
-                        uint8_t bb = (obj_id == 0) ? 255u : 60u;
-                        push_beam_segment(origin, b, rad * 1.45f, cam_fwd, br, bg, bb, 220u);
-                        push_beam_segment(origin, b, rad * 0.85f, cam_fwd, 180u, 235u, 255u, 240u);
-                        push_beam_segment(origin, b, rad * 0.42f, cam_fwd, 255u, 255u, 255u, 255u);
-                        push_billboard(origin[0], origin[1], origin[2], rad * 1.45f, rad * 1.45f, right, up, br, bg, bb, 240u);
-                        push_billboard(origin[0], origin[1], origin[2], rad * 0.70f, rad * 0.70f, right, up, 255u, 255u, 255u, 255u);
-                        push_billboard(b[0], b[1], b[2], rad * 1.80f, rad * 1.80f, right, up, br, bg, bb, 250u);
-                        push_billboard(b[0], b[1], b[2], rad * 0.90f, rad * 0.90f, right, up, 255u, 255u, 255u, 255u);
                     } else {
-                        /* Sphere Super / Melee impact flash */
-                        float flare = (rad > 2.2f) ? rad * 1.50f : 4.5f;
-                        push_billboard(b[0], b[1], b[2], flare, flare, right, up, cr, cg, cb, 235u);
-                        push_billboard(b[0], b[1], b[2], flare * 0.50f, flare * 0.50f, right, up, 255u, 255u, 255u, 255u);
+                        /* shape_type == 0: Sphere Super (Spirit Bomb / Energy Ball) or melee impact */
+                        const float *h_ps2 = (const float *)(sa + 0x00u);
+                        const float *t_ps2 = (const float *)(sb + 0x00u);
+                        float rad = *(const float *)(sa + 0x10u);
+                        if (rad < 1.8f) rad = 1.8f;
+                        if (rad > 22.0f) rad = 22.0f;
+                        float h[3] = { h_ps2[0], -h_ps2[1], -h_ps2[2] };
+                        float t[3] = { t_ps2[0], -t_ps2[1], -t_ps2[2] };
+                        float dx = h[0] - t[0], dy = h[1] - t[1], dz = h[2] - t[2];
+                        if (dx * dx + dy * dy + dz * dz > 1.0f) {
+                            push_beam_segment(t, h, rad * 1.25f, cam_fwd, cr, cg, cb, 210u);
+                        }
+                        push_billboard(h[0], h[1], h[2], rad * 1.7f, rad * 1.7f, right, up, cr, cg, cb, 240u);
+                        push_billboard(h[0], h[1], h[2], rad * 0.8f, rad * 0.8f, right, up, 255u, 255u, 255u, 255u);
                     }
                 }
             } else {
