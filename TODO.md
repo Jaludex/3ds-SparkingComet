@@ -34,12 +34,18 @@ Milestones follow a strict **kill-gate** discipline: each phase must pass its ob
 - [x] Unlock locked **30.0 FPS** (`~8.0 ms` sim via `SC_VU0_FAST_IEEE` + local bone stack)
 - [ ] **Kill gate (physical Old 3DS):** Verify 1v1 match from Intro to KO + Rematch at **≥ 30 FPS**, 10 min continuous audio without `ndsp` hangs, and total FCRAM `< 52 MiB` / `64 MiB` on real hardware *(verified in Azahar across multi-minute matches to KO + Rematch; real hardware pass pending)*
 
-## Phase 4 — Content Scaling, Hardware Verification & `v0.2.0` Polish
+## Phase 4 — Bugfixes, Visual/UX Polish, Hardware Verification & `v0.2.0`
 - [x] Scale 3D graphic cooker (`cook-roster`, PR `#6`) to curated 7 stages + 17 fighters (with transforms), unused-texture pruning, u16 chunk splitting, and adaptive Old 3DS VRAM budgets (`2.81 MiB / 5.50 MiB` worst-case)
 - [x] Ship `v0.1.0` GitHub Release (`.3dsx`, `.cia`, `SHA256SUMS.txt`, bilingual `README.md`/`README.es.md`, `CHANGELOG.md`)
+- [x] **Bugfix (P0):** Fix `ndsp` audio saturation/stacking bugs (observed during Ki charge) and properly pause/resume active SFX/looping voices when the game is paused
+- [x] **Bugfix (P0):** Fix infinite battle time (`time_limit == 0`) being ignored and still counting down during matches
 - [ ] Extend `cook-roster` (or add `cook-all`) to also batch `sim/` (`cook-sim-slice`) and 4-slot `sfx_*.scaud` (`cook-audio`) for all curated stages & fighters in one command
+- [ ] Expand PICA200 combat VFX using original BT3 effect data/pools (`_refs`): fighter auras, Ki charge effects, beam/blast/ultimate variants, and hit sparks within Old 3DS budgets
+- [ ] Upgrade combat HUD to match authentic BT3 layout and styling (extracting/cooking original HUD textures from the USA ISO where Old 3DS VRAM budgets allow)
+- [ ] Redesign bottom touchscreen combat interface (layout, visual hierarchy, touch feedback)
+- [ ] Polish menus and UI presentation (title, fighter/stage select, pause, post-match) from demo style to full game feel, plus custom `meta/icon.png` + `meta/banner.png` + README logo and `site/` update for `v0.1.0+`
+- [ ] Verify all 7 curated stages & 17 fighters in-game (including `stage_04` / `stage_08` VRAM-budgeted textures)
 - [ ] Stress-test 10 consecutive matches + transformations + `.cia` install (FBI) on **physical Old 3DS** (`< 64 KiB` memory drift between match #1 and #10, 10 min continuous `ndsp` audio, `< 52 MiB` FCRAM)
-- [ ] Visual/UX polish: verify all 7 curated stages & 17 fighters in-game (including `stage_04` / `stage_08` VRAM-budgeted textures), custom `meta/icon.png` + `meta/banner.png` + README logo, optional BGM streaming, and update `site/` for `v0.1.0+`
 
 ## Phase 5 — Local Wireless Multiplayer (`nwm:UDS` 30 Hz Lockstep)
 - [x] Implement ad-hoc `nwm:UDS` host/client lobby and seed/setup handshake (`src/sc_uds.c`, PR `#5` merged; pending integration with `Battle_Loop()`)
@@ -47,3 +53,9 @@ Milestones follow a strict **kill-gate** discipline: each phase must pass its ob
 - [ ] Wire `sc_uds` lobby UI into `sc_menu` and 30 Hz lockstep input exchange into `Battle_Loop()` (`chr+0x8C0`)
 - [ ] Close known netplay desync sources (fixed transform/voice timing, disable local `PadWatch`, verify bit-identical state hashes across peers)
 - [ ] **Kill gate:** 0 desyncs over 5,400 frames in Linux loopback latency test + full 1v1 match across **2 physical 3DS consoles**
+
+## Phase 6 — Full BT3 Battle Content (All Fighters, Stages & BGM)
+- [ ] Scale the offline cooker and catalogs (`sc_menu` + `cook-all`) from the curated slice to the **full BT3 (`SLUS-21678`) battle roster** (all playable fighters and in-battle transformations) within Old 3DS VRAM/FCRAM budgets
+- [ ] Cook and validate **all BT3 battle stages** (including time-of-day variants and destructive/VRAM-budgeted textures)
+- [ ] Cook and stream **full BT3 battle BGM** (`PCM16` double-buffered `ndsp` streaming) with per-stage/selectable music tracks
+- [ ] **Kill gate:** Full-roster cooker completes cleanly from a legal USA ISO, any fighter/stage/BGM combination boots and plays at locked 30 FPS on Old 3DS within `< 5.5 MiB` VRAM and `< 52 MiB` FCRAM

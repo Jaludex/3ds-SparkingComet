@@ -135,6 +135,12 @@ void Snd_RpcTerm(void) {
 void Snd_RpcReset(void) {
     memset(&gSndRpc->queue, 0, sizeof(SndQueue));
     Snd_RpcCall(SND_RPC_RESET, &gSndRpcBuf, 4);
+#ifdef PORT
+    {
+        extern void Sc_SndCtrlHook(s32 op, s32 arg0, s32 arg1);
+        Sc_SndCtrlHook(4, 0, 0);
+    }
+#endif
 }
 
 /* RPC 3: tells the driver where a bank's sample data (SPU), header and third section (IOP) are. */
@@ -184,8 +190,8 @@ s32 Snd_QueuePlay(s32 mask, u32 id, u32 volume, u32 pan, s32 pitch, s32 loop) {
     gSndSerial++;
 #ifdef PORT
     {
-        extern void Sc_SndPlayHook(s32 mask, u32 id, u32 volume, u32 pan);
-        Sc_SndPlayHook(mask, id, volume, pan);
+        extern void Sc_SndPlayHook(s32 mask, u32 id, u32 volume, u32 pan, s32 handle, s32 loop);
+        Sc_SndPlayHook(mask, id, volume, pan, cmd->handle, loop);
     }
 #endif
     return cmd->handle;
@@ -202,6 +208,12 @@ void Snd_QueueStopId(s32 mask, u32 id) {
             cmd->bank = mask;
             cmd->id = id;
             gSndRpc->queue.count++;
+#ifdef PORT
+            {
+                extern void Sc_SndCtrlHook(s32 op, s32 arg0, s32 arg1);
+                Sc_SndCtrlHook(1, mask, (s32)id);
+            }
+#endif
         }
     }
 }
@@ -216,6 +228,12 @@ void Snd_QueueStopHandle(s32 handle) {
             cmd->type = SND_CMD_STOP_HANDLE;
             cmd->handle = handle;
             gSndRpc->queue.count++;
+#ifdef PORT
+            {
+                extern void Sc_SndCtrlHook(s32 op, s32 arg0, s32 arg1);
+                Sc_SndCtrlHook(0, handle, 0);
+            }
+#endif
         }
     }
 }
@@ -255,12 +273,24 @@ void Snd_RpcSetPause(s32 mask, s32 on) {
     gSndRpcBuf.w[0] = mask;
     gSndRpcBuf.w[1] = on;
     Snd_RpcCall(SND_RPC_SET_PAUSE, &gSndRpcBuf, 8);
+#ifdef PORT
+    {
+        extern void Sc_SndCtrlHook(s32 op, s32 arg0, s32 arg1);
+        Sc_SndCtrlHook(3, mask, on);
+    }
+#endif
 }
 
 /* RPC 0xA: stops the voices of the banks in mask. */
 void Snd_RpcStopBank(s32 mask) {
     gSndRpcBuf.w[0] = mask;
     Snd_RpcCall(SND_RPC_STOP_BANK, &gSndRpcBuf, 4);
+#ifdef PORT
+    {
+        extern void Sc_SndCtrlHook(s32 op, s32 arg0, s32 arg1);
+        Sc_SndCtrlHook(2, mask, 0);
+    }
+#endif
 }
 
 /* RPC 7: volume (0..0x7F) of the banks in mask. */

@@ -108,9 +108,58 @@ static void test_playback_voice_stealing_and_10min_stress(void) {
     sc_audio_bank_free(&bank);
 }
 
+static void test_voice_dedup_stop_and_pause(void) {
+    size_t len = 0u;
+    uint8_t *raw = build_test_scad_bank(&len);
+
+    ScAudioBank bank;
+    assert(sc_audio_bank_load_mem(raw, len, &bank) == SC_OK);
+    free(raw);
+
+    ScAudioSystem sys;
+    assert(sc_audio_init(&sys) == 1);
+
+    // Loop deduplication (e.g., Ki charge): repeated triggers reuse the exact same channel.
+    int ch0 = sc_audio_play_voice(&sys, &bank, 0x04u, 1u, 110u, 64u, 42, 1);
+    assert(ch0 >= 0);
+    int ch1 = sc_audio_play_voice(&sys, &bank, 0x04u, 1u, 120u, 64u, 43, 1);
+    assert(ch1 == ch0);
+    assert(sys.voices[ch0].handle == 43);
+    assert(sys.voices[ch0].looping == 1u);
+
+    // Pause freezes sample_pos; resume allows advancing again.
+    sc_audio_tick(&sys, &bank);
+    uint32_t pos_before = sys.voices[ch0].sample_pos;
+    assert(pos_before > 0u);
+    sc_audio_set_pause(&sys, 0x04u, 1);
+    assert(sys.voices[ch0].paused == 1u);
+    sc_audio_tick(&sys, &bank);
+    sc_audio_tick(&sys, &bank);
+    assert(sys.voices[ch0].sample_pos == pos_before);
+    sc_audio_set_pause(&sys, 0x04u, 0);
+    assert(sys.voices[ch0].paused == 0u);
+    sc_audio_tick(&sys, &bank);
+    assert(sys.voices[ch0].sample_pos > pos_before);
+
+    // Stop by handle clears only the matching voice.
+    int ch_stage = sc_audio_play_voice(&sys, &bank, 0x08u, 3u, 90u, 64u, 55, 0);
+    assert(ch_stage >= 0 && ch_stage != ch0);
+    sc_audio_stop_handle(&sys, 43);
+    assert(sys.voices[ch0].active == 0u);
+    assert(sys.voices[ch_stage].active == 1u);
+
+    // Stop by bank clears matching bank voices.
+    sc_audio_stop_bank(&sys, 0x08u);
+    assert(sys.voices[ch_stage].active == 0u);
+
+    sc_audio_fini(&sys);
+    sc_audio_bank_free(&bank);
+}
+
 int main(void) {
     test_mix_and_panning();
     test_playback_voice_stealing_and_10min_stress();
+    test_voice_dedup_stop_and_pause();
     printf("test_audio: PASS\n");
     return 0;
 }

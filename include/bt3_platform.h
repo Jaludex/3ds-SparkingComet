@@ -4,10 +4,20 @@
 #include <stddef.h>
 #include <stdint.h>
 
+typedef enum ScSndCtrlOp {
+    SC_SND_OP_STOP_HANDLE = 0,
+    SC_SND_OP_STOP_ID     = 1,
+    SC_SND_OP_STOP_BANK   = 2,
+    SC_SND_OP_SET_PAUSE   = 3,
+    SC_SND_OP_RESET       = 4
+} ScSndCtrlOp;
+
 typedef int32_t (*ScFrameHookFn)(void);
 typedef void (*ScVfsMissingFn)(int32_t ptid, int32_t flid, const char *rel);
 typedef int (*ScPadReadFn)(int32_t socket, uint8_t data[18]);
-typedef void (*ScSndPlayFn)(int32_t mask, uint32_t id, uint32_t volume, uint32_t pan);
+typedef void (*ScSndPlayFn)(int32_t mask, uint32_t id, uint32_t volume, uint32_t pan,
+                            int32_t handle, int32_t loop);
+typedef void (*ScSndCtrlFn)(ScSndCtrlOp op, int32_t arg0, int32_t arg1);
 
 void sc_bt3_set_heap_size(uint32_t bytes);
 void sc_bt3_heap_stats(uint32_t *used_bytes, uint32_t *total_bytes);
@@ -29,6 +39,7 @@ void sc_bt3_set_frame_limit(int32_t max_frames, int skip_draw);
 int32_t sc_bt3_frames_run(void);
 void sc_bt3_set_pad_hook(ScPadReadFn fn);
 void sc_bt3_set_snd_hook(ScSndPlayFn fn);
+void sc_bt3_set_snd_ctrl_hook(ScSndCtrlFn fn);
 
 /* Platform hooks called directly by third_party/bt3/ sources. */
 uint32_t Port_GetHeapSize(void);

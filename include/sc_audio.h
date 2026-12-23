@@ -23,6 +23,8 @@
 
 typedef struct ScAudioVoiceState {
     uint32_t sound_id;
+    uint32_t bank_mask;
+    int32_t handle;
     uint32_t sample_pos;
     uint32_t sample_count;
     uint32_t loop_start;
@@ -32,6 +34,8 @@ typedef struct ScAudioVoiceState {
     uint16_t channels;
     uint8_t active;
     uint8_t looping;
+    uint8_t paused;
+    uint8_t _pad[3];
     uint32_t age_ticks;
 } ScAudioVoiceState;
 
@@ -85,6 +89,22 @@ void sc_audio_bank_free(ScAudioBank *bank);
 /* Play an SFX entry by sound_id (returns channel index 0..7, or -1 on error). */
 int sc_audio_play_sfx(ScAudioSystem *sys, const ScAudioBank *bank,
                       uint32_t sound_id, uint8_t volume, uint8_t pan);
+
+/*
+ * Play a BT3-tracked voice with bank_mask, handle, and explicit loop control
+ * (loop_override < 0 uses bank entry flag). Deduplicates active loops and rapid
+ * identical re-triggers on the same channel to prevent clipping/stacking.
+ */
+int sc_audio_play_voice(ScAudioSystem *sys, const ScAudioBank *bank,
+                        uint32_t bank_mask, uint32_t sound_id,
+                        uint8_t volume, uint8_t pan,
+                        int32_t handle, int loop_override);
+
+/* Stop/pause helpers matching BT3 Snd_StopHandle / Snd_StopSe / Snd_StopBank / Snd_SetPause. */
+void sc_audio_stop_handle(ScAudioSystem *sys, int32_t handle);
+void sc_audio_stop_id(ScAudioSystem *sys, uint32_t bank_mask, uint32_t sound_id);
+void sc_audio_stop_bank(ScAudioSystem *sys, uint32_t bank_mask);
+void sc_audio_set_pause(ScAudioSystem *sys, uint32_t bank_mask, int paused);
 
 /* Start looping BGM playback on the dedicated BGM channel (returns 1 on success, 0 on failure). */
 int sc_audio_play_bgm(ScAudioSystem *sys, const ScAudioBank *bank,

@@ -579,24 +579,57 @@ static void maybe_hotswap_fighter(int side, int32_t obj_id) {
 
 // ---- Live BT3 pad + snd + frame hooks ----
 
-static void live_snd_hook(int32_t mask, uint32_t id, uint32_t volume, uint32_t pan) {
+static void live_snd_hook(int32_t mask, uint32_t id, uint32_t volume, uint32_t pan,
+                          int32_t handle, int32_t loop) {
     if (!g_audio_ok) {
         return;
     }
     /* Route by exact BT3 bank slot mask (battle_load.c:514-517):
      * 0x04 = Battle Common SE, 0x08 = Stage SE, 0x10 = P1 Voice/SE, 0x20 = P2 Voice/SE. */
     const ScAudioBank *bank = NULL;
+    uint32_t bank_mask = 0u;
     if (mask & 0x04) {
         bank = &g_sfx_common;
+        bank_mask = 0x04u;
     } else if (mask & 0x08) {
         bank = &g_sfx_stage;
+        bank_mask = 0x08u;
     } else if (mask & 0x10) {
         bank = &g_sfx_voice[0];
+        bank_mask = 0x10u;
     } else if (mask & 0x20) {
         bank = &g_sfx_voice[1];
+        bank_mask = 0x20u;
     }
     if (bank != NULL && bank->loaded) {
-        (void)sc_audio_play_sfx(&g_audio, bank, id, (uint8_t)volume, (uint8_t)pan);
+        (void)sc_audio_play_voice(&g_audio, bank, bank_mask, id,
+                                  (uint8_t)volume, (uint8_t)pan, handle, loop);
+    }
+}
+
+static void live_snd_ctrl_hook(ScSndCtrlOp op, int32_t arg0, int32_t arg1) {
+    if (!g_audio_ok) {
+        return;
+    }
+    switch (op) {
+    case SC_SND_OP_STOP_HANDLE:
+        sc_audio_stop_handle(&g_audio, arg0);
+        break;
+    case SC_SND_OP_STOP_ID:
+        sc_audio_stop_id(&g_audio, (uint32_t)arg0, (uint32_t)arg1);
+        break;
+    case SC_SND_OP_STOP_BANK:
+        sc_audio_stop_bank(&g_audio, (uint32_t)arg0);
+        break;
+    case SC_SND_OP_SET_PAUSE: {
+        /* Battle pause calls Snd_SetPause(4, on) + Adx_PauseSeVoice(); pause all battle banks 0x3C. */
+        uint32_t pmask = (arg0 == 0x04) ? 0x3Cu : (uint32_t)arg0;
+        sc_audio_set_pause(&g_audio, pmask, arg1 != 0);
+        break;
+    }
+    case SC_SND_OP_RESET:
+        sc_audio_stop_all(&g_audio);
+        break;
     }
 }
 
@@ -901,11 +934,11 @@ static int load_match_assets(const ScMatchConfig *cfg) {
 }
 
 static int32_t time_limit_to_bt3_setting(uint16_t seconds) {
-    /* BT3 Duel time settings: 0=60s, 1=90s, 2=180s, 3=240s, 4=300s, 5=Infinite */
-    if (seconds == 0u) return 5;
-    if (seconds <= 60u) return 0;
-    if (seconds <= 120u) return 1;
-    if (seconds <= 180u) return 2;
+    /* BT3 gBattleTimeLimitTbl (battle.h:182): 0=Infinite (-1), 1=60s, 2=90s, 3=180s, 4=240s, 5=45s. */
+    if (seconds == 0u) return 0;
+    if (seconds <= 60u) return 1;
+    if (seconds <= 120u) return 2;
+    if (seconds <= 180u) return 3;
     return 4;
 }
 
@@ -934,6 +967,7 @@ static int run_live_battle(const ScMatchConfig *cfg) {
     sc_bt3_set_frame_hook(live_frame_hook);
     sc_bt3_set_pad_hook(live_pad_hook);
     sc_bt3_set_snd_hook(live_snd_hook);
+    sc_bt3_set_snd_ctrl_hook(live_snd_ctrl_hook);
 
     if (setjmp(g_live_missing_jmp) != 0) {
         FILE *tfp = fopen(BASE_SD_DIR "/live_telemetry.txt", "a");
@@ -945,6 +979,7 @@ static int run_live_battle(const ScMatchConfig *cfg) {
         sc_bt3_set_frame_hook(NULL);
         sc_bt3_set_pad_hook(NULL);
         sc_bt3_set_snd_hook(NULL);
+        sc_bt3_set_snd_ctrl_hook(NULL);
         if (g_audio_ok) {
             sc_audio_stop_all(&g_audio);
         }
@@ -993,6 +1028,7 @@ static int run_live_battle(const ScMatchConfig *cfg) {
     sc_bt3_set_frame_hook(NULL);
     sc_bt3_set_pad_hook(NULL);
     sc_bt3_set_snd_hook(NULL);
+    sc_bt3_set_snd_ctrl_hook(NULL);
     if (g_audio_ok) {
         sc_audio_stop_all(&g_audio);
     }

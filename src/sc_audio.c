@@ -64,19 +64,40 @@ void sc_audio_calc_mix(uint8_t volume, uint8_t pan, float bus_gain, float *out_l
 }
 
 static int pick_sfx_channel(const ScAudioSystem *sys) {
-    // Prefer an idle channel; otherwise steal the oldest active SFX channel.
+    // Prefer an idle channel; otherwise steal the oldest non-looping SFX channel first.
+    int oldest_nonloop = -1;
+    uint32_t max_age_nonloop = 0u;
     int oldest = 0;
     uint32_t max_age = 0u;
     for (uint32_t i = 0u; i < SC_AUDIO_SFX_CHANNELS; ++i) {
         if (!sys->voices[i].active) {
             return (int)i;
         }
+        if (!sys->voices[i].looping && sys->voices[i].age_ticks >= max_age_nonloop) {
+            max_age_nonloop = sys->voices[i].age_ticks;
+            oldest_nonloop = (int)i;
+        }
         if (sys->voices[i].age_ticks >= max_age) {
             max_age = sys->voices[i].age_ticks;
             oldest = (int)i;
         }
     }
-    return oldest;
+    return oldest_nonloop >= 0 ? oldest_nonloop : oldest;
+}
+
+static void stop_channel(ScAudioSystem *sys, uint32_t ch) {
+    if (sys == NULL || ch >= SC_AUDIO_TOTAL_CHANNELS) {
+        return;
+    }
+    sys->voices[ch].active = 0u;
+    sys->voices[ch].paused = 0u;
+    sys->voices[ch].handle = -1;
+#ifdef __3DS__
+    if (sys->ndsp_available) {
+        ndspChnSetPaused((int)ch, false);
+        ndspChnWaveBufClear((int)ch);
+    }
+#endif
 }
 
 #ifdef __3DS__
@@ -116,9 +137,13 @@ int sc_audio_init(ScAudioSystem *sys) {
         return 0;
     }
     memset(sys, 0, sizeof(*sys));
+    for (uint32_t i = 0u; i < SC_AUDIO_TOTAL_CHANNELS; ++i) {
+        sys->voices[i].handle = -1;
+    }
     sys->master_volume = 1.0f;
-    sys->bgm_volume = 0.85f;
-    sys->sfx_volume = 1.0f;
+    // Leave DSP headroom so multiple simultaneous combat SFX/voices never clip.
+    sys->bgm_volume = 0.50f;
+    sys->sfx_volume = 0.55f;
 
 #ifdef __3DS__
     if (R_SUCCEEDED(ndspInit())) {
@@ -255,8 +280,10 @@ static int scad_find_in_validated_bank(const ScAudioBank *bank, uint32_t sound_i
     return 0;
 }
 
-int sc_audio_play_sfx(ScAudioSystem *sys, const ScAudioBank *bank,
-                      uint32_t sound_id, uint8_t volume, uint8_t pan) {
+static int play_sfx_internal(ScAudioSystem *sys, const ScAudioBank *bank,
+                             uint32_t bank_mask, uint32_t sound_id,
+                             uint8_t volume, uint8_t pan,
+                             int32_t handle, int loop_override, int deduplicate) {
     if (sys == NULL || !sys->initialized || bank == NULL || !bank->loaded) {
         return -1;
     }
@@ -268,13 +295,56 @@ int sc_audio_play_sfx(ScAudioSystem *sys, const ScAudioBank *bank,
         return -1;
     }
 
-    int ch = pick_sfx_channel(sys);
+    uint8_t is_loop = (loop_override >= 0)
+        ? (uint8_t)(loop_override != 0)
+        : ((ent.flags & SC_AUDIO_FLAG_LOOP) ? 1u : 0u);
+
     float gl = 0.0f;
     float gr = 0.0f;
     sc_audio_calc_mix(volume, pan, sys->master_volume * sys->sfx_volume, &gl, &gr);
 
+    int ch = -1;
+    if (deduplicate) {
+        for (uint32_t i = 0u; i < SC_AUDIO_SFX_CHANNELS; ++i) {
+            ScAudioVoiceState *cur = &sys->voices[i];
+            if (!cur->active || cur->bank_mask != bank_mask || cur->sound_id != sound_id) {
+                continue;
+            }
+            if (is_loop) {
+                // Keep existing looping voice running in-place (prevents Ki-charge stacking/clipping).
+                cur->handle = handle;
+                cur->gain_l = gl;
+                cur->gain_r = gr;
+                cur->paused = 0u;
+#ifdef __3DS__
+                if (sys->ndsp_available) {
+                    float mix[12];
+                    memset(mix, 0, sizeof(mix));
+                    mix[0] = gl;
+                    mix[1] = gr;
+                    ndspChnSetMix((int)i, mix);
+                    ndspChnSetPaused((int)i, false);
+                }
+#endif
+                sys->sfx_played++;
+                return (int)i;
+            }
+            if (cur->age_ticks <= 2u) {
+                // Replace rapid identical one-shot re-trigger in the same channel.
+                ch = (int)i;
+                break;
+            }
+        }
+    }
+
+    if (ch < 0) {
+        ch = pick_sfx_channel(sys);
+    }
+
     ScAudioVoiceState *v = &sys->voices[ch];
     v->sound_id = sound_id;
+    v->bank_mask = bank_mask;
+    v->handle = handle;
     v->sample_pos = 0u;
     v->sample_count = ent.sample_count;
     v->loop_start = ent.loop_start;
@@ -283,7 +353,8 @@ int sc_audio_play_sfx(ScAudioSystem *sys, const ScAudioBank *bank,
     v->gain_r = gr;
     v->channels = ent.channels;
     v->active = 1u;
-    v->looping = (ent.flags & SC_AUDIO_FLAG_LOOP) ? 1u : 0u;
+    v->looping = is_loop;
+    v->paused = 0u;
     v->age_ticks = 0u;
 
     const uint8_t *pcm = bank->blob + sizeof(ScHeader) + ent.pcm_offset;
@@ -294,6 +365,70 @@ int sc_audio_play_sfx(ScAudioSystem *sys, const ScAudioBank *bank,
 #endif
     sys->sfx_played++;
     return ch;
+}
+
+int sc_audio_play_sfx(ScAudioSystem *sys, const ScAudioBank *bank,
+                      uint32_t sound_id, uint8_t volume, uint8_t pan) {
+    return play_sfx_internal(sys, bank, 0u, sound_id, volume, pan, -1, -1, 0);
+}
+
+int sc_audio_play_voice(ScAudioSystem *sys, const ScAudioBank *bank,
+                        uint32_t bank_mask, uint32_t sound_id,
+                        uint8_t volume, uint8_t pan,
+                        int32_t handle, int loop_override) {
+    return play_sfx_internal(sys, bank, bank_mask, sound_id, volume, pan, handle, loop_override, 1);
+}
+
+void sc_audio_stop_handle(ScAudioSystem *sys, int32_t handle) {
+    if (sys == NULL || !sys->initialized || handle < 0) {
+        return;
+    }
+    for (uint32_t i = 0u; i < SC_AUDIO_SFX_CHANNELS; ++i) {
+        if (sys->voices[i].active && sys->voices[i].handle == handle) {
+            stop_channel(sys, i);
+        }
+    }
+}
+
+void sc_audio_stop_id(ScAudioSystem *sys, uint32_t bank_mask, uint32_t sound_id) {
+    if (sys == NULL || !sys->initialized) {
+        return;
+    }
+    for (uint32_t i = 0u; i < SC_AUDIO_SFX_CHANNELS; ++i) {
+        ScAudioVoiceState *v = &sys->voices[i];
+        if (v->active && (v->bank_mask & bank_mask) != 0u && v->sound_id == sound_id) {
+            stop_channel(sys, i);
+        }
+    }
+}
+
+void sc_audio_stop_bank(ScAudioSystem *sys, uint32_t bank_mask) {
+    if (sys == NULL || !sys->initialized) {
+        return;
+    }
+    for (uint32_t i = 0u; i < SC_AUDIO_SFX_CHANNELS; ++i) {
+        if (sys->voices[i].active && (sys->voices[i].bank_mask & bank_mask) != 0u) {
+            stop_channel(sys, i);
+        }
+    }
+}
+
+void sc_audio_set_pause(ScAudioSystem *sys, uint32_t bank_mask, int paused) {
+    if (sys == NULL || !sys->initialized) {
+        return;
+    }
+    uint8_t p = paused ? 1u : 0u;
+    for (uint32_t i = 0u; i < SC_AUDIO_SFX_CHANNELS; ++i) {
+        ScAudioVoiceState *v = &sys->voices[i];
+        if (v->active && (bank_mask == 0u || (v->bank_mask & bank_mask) != 0u)) {
+            v->paused = p;
+#ifdef __3DS__
+            if (sys->ndsp_available) {
+                ndspChnSetPaused((int)i, paused != 0);
+            }
+#endif
+        }
+    }
 }
 
 int sc_audio_play_bgm(ScAudioSystem *sys, const ScAudioBank *bank,
@@ -341,12 +476,7 @@ void sc_audio_stop_all(ScAudioSystem *sys) {
         return;
     }
     for (uint32_t i = 0u; i < SC_AUDIO_TOTAL_CHANNELS; ++i) {
-        sys->voices[i].active = 0u;
-#ifdef __3DS__
-        if (sys->ndsp_available) {
-            ndspChnWaveBufClear((int)i);
-        }
-#endif
+        stop_channel(sys, i);
     }
 }
 
@@ -361,9 +491,16 @@ void sc_audio_tick(ScAudioSystem *sys, const ScAudioBank *bank) {
     const uint32_t step = SC_AUDIO_DEFAULT_RATE / 60u;
     for (uint32_t i = 0u; i < SC_AUDIO_TOTAL_CHANNELS; ++i) {
         ScAudioVoiceState *v = &sys->voices[i];
-        if (!v->active) {
+        if (!v->active || v->paused) {
             continue;
         }
+#ifdef __3DS__
+        if (sys->ndsp_available && !v->looping && v->age_ticks > 0u && !ndspChnIsPlaying((int)i)) {
+            v->active = 0u;
+            v->handle = -1;
+            continue;
+        }
+#endif
         v->age_ticks++;
         v->sample_pos += step;
         if (v->looping) {
@@ -377,6 +514,7 @@ void sc_audio_tick(ScAudioSystem *sys, const ScAudioBank *bank) {
             }
         } else if (v->sample_pos >= v->sample_count) {
             v->active = 0u;
+            v->handle = -1;
         }
     }
 }
