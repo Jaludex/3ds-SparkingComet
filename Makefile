@@ -183,7 +183,7 @@ $(BT3_ARM_OWN_O): $(BUILD_3DS)/bt3/%.o: %.c
 
 $(BT3_ARM_VEN_O): $(BUILD_3DS)/bt3/%.o: %.c
 	@mkdir -p $(dir $@)
-	$(ARM_CC) -std=c11 -O2 -g $(3DS_ARCH) -D__3DS__ -DSPARKING_ILP32 $(VU0_COMMON_INC) -w -ffunction-sections -fdata-sections -c $< -o $@
+	$(ARM_CC) -std=c11 -O2 -g $(3DS_ARCH) -D__3DS__ -DSPARKING_ILP32 -DSC_VU0_FAST_IEEE -ffp-contract=off $(VU0_COMMON_INC) -w -ffunction-sections -fdata-sections -c $< -o $@
 
 $(BT3_ARM_CORE_O): $(BUILD_3DS)/bt3/%.o: %.c
 	@mkdir -p $(dir $@)
@@ -227,7 +227,7 @@ $(BT3_HOST_OWN_O): $(BUILD_HOST)/bt3/%.o: %.c
 
 $(BT3_HOST_VEN_O): $(BUILD_HOST)/bt3/%.o: %.c
 	@mkdir -p $(dir $@)
-	$(HOST_CC) -std=c11 -O1 -g $(HOST_ARCH_FLAGS) $(VU0_COMMON_INC) -w $(SAN_FLAGS) -ffunction-sections -fdata-sections -c $< -o $@
+	$(HOST_CC) -std=c11 -O1 -g $(HOST_ARCH_FLAGS) -msse2 -mfpmath=sse -DSC_VU0_FAST_IEEE -ffp-contract=off $(VU0_COMMON_INC) -w $(SAN_FLAGS) -ffunction-sections -fdata-sections -c $< -o $@
 
 $(BT3_HOST_CORE_O): $(BUILD_HOST)/bt3/%.o: %.c
 	@mkdir -p $(dir $@)

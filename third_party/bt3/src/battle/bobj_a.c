@@ -1370,35 +1370,61 @@ void BtlObjXf_SetMtx(BobjObj *obj, Mtx44 *m) {
     Mtx_InverseRT(&obj->xf.inv, dst);
 }
 
-/* World matrix of every node, parents first, on the VU0 matrix stack: node = local * parent. Stores the root
-   node's world position in xf.rootPos. */
+/* World matrix of every node, parents first: node = local * parent. Stores the root
+   node's world position in xf.rootPos. Uses direct IEEE-754 float ops (compiled with
+   -ffp-contract=off) and a local matrix stack to avoid ~14x/frame software VU0 overhead. */
 void BtlObjPose_CalcMatrices(BobjObj *obj) {
     Mtx44 local;
+    Mtx44 stack[32];
+    Mtx44 cur;
+    s32 sp = 0;
     BobjXf *xf = &obj->xf;
     BobjBone *bone = obj->mdl.nodes;
     BobjPart *part;
-    s32 done;
 
-    Vu0Cur_ResetStack();
-    Vu0Cur_LoadMtx(&obj->xf.mtx);
+    cur = obj->xf.mtx;
     while (1) {
+        f32 a00, a01, a02, a03, a10, a11, a12, a13, a20, a21, a22, a23, a30, a31, a32, a33;
+        s32 r;
+
         part = BtlObj_GetNode(obj, bone->id);
-        Vu0Cur_Push();
-        Vu0Cur_StoreMtx(&part->parent);
+        if (sp < 32) {
+            stack[sp++] = cur;
+        }
+        part->parent = cur;
         BtlObjPose_GetNodeMtx(obj, &local, part);
-        Vec3_Copy((Vec4 *)local.m[3], &part->pos);
-        Mtx_Mul(&part->mtx, &part->parent, &local);
-        Vu0Cur_LoadMtx(&part->mtx);
+        local.m[3][0] = part->pos.x;
+        local.m[3][1] = part->pos.y;
+        local.m[3][2] = part->pos.z;
+
+        a00 = cur.m[0][0]; a01 = cur.m[0][1]; a02 = cur.m[0][2]; a03 = cur.m[0][3];
+        a10 = cur.m[1][0]; a11 = cur.m[1][1]; a12 = cur.m[1][2]; a13 = cur.m[1][3];
+        a20 = cur.m[2][0]; a21 = cur.m[2][1]; a22 = cur.m[2][2]; a23 = cur.m[2][3];
+        a30 = cur.m[3][0]; a31 = cur.m[3][1]; a32 = cur.m[3][2]; a33 = cur.m[3][3];
+        for (r = 0; r < 4; r++) {
+            f32 bx = local.m[r][0];
+            f32 by = local.m[r][1];
+            f32 bz = local.m[r][2];
+            f32 bw = local.m[r][3];
+            part->mtx.m[r][0] = ((a00 * bx + a10 * by) + a20 * bz) + a30 * bw;
+            part->mtx.m[r][1] = ((a01 * bx + a11 * by) + a21 * bz) + a31 * bw;
+            part->mtx.m[r][2] = ((a02 * bx + a12 * by) + a22 * bz) + a32 * bw;
+            part->mtx.m[r][3] = ((a03 * bx + a13 * by) + a23 * bz) + a33 * bw;
+        }
+        cur = part->mtx;
         if (bone->pop != 0) {
-            Vu0Cur_PopN(bone->pop);
+            s32 pop = bone->pop;
+            sp -= pop;
+            if (sp < 0) {
+                sp = 0;
+            }
+            cur = stack[sp];
         }
         if (bone->last != 0) {
             break;
-        } else {
-        bone = (BobjBone *)((u8 *)bone + bone->next);
         }
+        bone = (BobjBone *)((u8 *)bone + bone->next);
     }
-end:
     Vec4_Copy(&xf->rootPos, (Vec4 *)BtlObj_GetNode(obj, 0)->mtx.m[3]);
 }
 

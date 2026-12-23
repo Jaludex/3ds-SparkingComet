@@ -852,10 +852,12 @@ int main(void) {
     Mtx_PerspTilt(&g_proj_sky, C3D_AngleFromDegrees(55.0f), C3D_AspectRatioTop, 10.0f, 80000.0f, false);
     Mtx_PerspTilt(&g_proj_world, C3D_AngleFromDegrees(55.0f), C3D_AspectRatioTop, 1.5f, 12000.0f, false);
 
+    /* Pace live combat to BT3's native 30 Hz simulation rate (sim+cpu ~11.4 ms < 33.3 ms). */
+    C3D_FrameRate(30.0f);
     if (shaders_ok) {
-        int ok_s = sc_stage_load(BASE_SD_DIR "/stage_16.scstg", BASE_SD_DIR "/stage_16.sctex", &g_stage);
+        int ok_s = sc_stage_load(BASE_SD_DIR "/stage_08.scstg", BASE_SD_DIR "/stage_08.sctex", &g_stage);
         if (ok_s) {
-            g_stage_id = 16;
+            g_stage_id = 8;
         } else {
             ok_s = sc_stage_load(BASE_SD_DIR "/stage_00.scstg", BASE_SD_DIR "/stage_00.sctex", &g_stage);
             g_stage_id = 0;
