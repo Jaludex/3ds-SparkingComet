@@ -1,5 +1,7 @@
 # Roadmap & TODO — 3ds-SparkingComet
 
+> **Current milestone:** **`v0.1.0` released** (`2026-12-22`, tag `v0.1.0`, `.3dsx` + `.cia` published on GitHub Releases). Playable 1v1 vs CPU at **locked 30.0 FPS** (`~8.0 ms` sim, `< 20 MiB` game heap) in Azahar with BT3 HUD, hybrid controls + touch pad, 4-slot `ndsp` SFX/voices, Kamehameha/VFX, O(1) transformations, and curated `cook-roster` (7 stages + 17 fighters, `2.81 MiB / 5.50 MiB` worst-case Old 3DS VRAM).
+
 Milestones follow a strict **kill-gate** discipline: each phase must pass its objective verification criteria (including real Old 3DS hardware checks once rendering begins) before starting the next.
 
 ## Phase 0 — Project Scaffold, Contracts & ISO Verification
@@ -32,13 +34,16 @@ Milestones follow a strict **kill-gate** discipline: each phase must pass its ob
 - [x] Unlock locked **30.0 FPS** (`~8.0 ms` sim via `SC_VU0_FAST_IEEE` + local bone stack)
 - [ ] **Kill gate (physical Old 3DS):** Verify 1v1 match from Intro to KO + Rematch at **≥ 30 FPS**, 10 min continuous audio without `ndsp` hangs, and total FCRAM `< 52 MiB` / `64 MiB` on real hardware *(verified in Azahar across multi-minute matches to KO + Rematch; real hardware pass pending)*
 
-## Phase 4 — Content Scaling, Stress Testing & `v0.1.0` Release
-- [ ] Scale cooker to a curated fighter roster (including in-battle transformations) and multiple stages
-- [ ] Stress-test 10 consecutive matches + transformations on physical Old 3DS (`< 64 KiB` memory drift between match #1 and #10)
-- [ ] Polish `.3dsx` / `.cia` packaging, bilingual user documentation, and GitHub Pages site for `v0.1.0`
+## Phase 4 — Content Scaling, Hardware Verification & `v0.2.0` Polish
+- [x] Scale 3D graphic cooker (`cook-roster`, PR `#6`) to curated 7 stages + 17 fighters (with transforms), unused-texture pruning, u16 chunk splitting, and adaptive Old 3DS VRAM budgets (`2.81 MiB / 5.50 MiB` worst-case)
+- [x] Ship `v0.1.0` GitHub Release (`.3dsx`, `.cia`, `SHA256SUMS.txt`, bilingual `README.md`/`README.es.md`, `CHANGELOG.md`)
+- [ ] Extend `cook-roster` (or add `cook-all`) to also batch `sim/` (`cook-sim-slice`) and 4-slot `sfx_*.scaud` (`cook-audio`) for all curated stages & fighters in one command
+- [ ] Stress-test 10 consecutive matches + transformations + `.cia` install (FBI) on **physical Old 3DS** (`< 64 KiB` memory drift between match #1 and #10, 10 min continuous `ndsp` audio, `< 52 MiB` FCRAM)
+- [ ] Visual/UX polish: verify all 7 curated stages & 17 fighters in-game (including `stage_04` / `stage_08` VRAM-budgeted textures), custom `meta/icon.png` + `meta/banner.png` + README logo, optional BGM streaming, and update `site/` for `v0.1.0+`
 
 ## Phase 5 — Local Wireless Multiplayer (`nwm:UDS` 30 Hz Lockstep)
 - [x] Implement ad-hoc `nwm:UDS` host/client lobby and seed/setup handshake (`src/sc_uds.c`, PR `#5` merged; pending integration with `Battle_Loop()`)
 - [x] Implement deterministic 30 Hz input lockstep transport & 5,400-frame UDP loopback harness (`tests/test_uds_loopback.c`, 0 desyncs at 12% loss + jitter; pending wiring into native input ring `chr+0x8C0`)
-- [ ] Close known netplay desync sources (fixed transform/voice timing, disable local `PadWatch`)
+- [ ] Wire `sc_uds` lobby UI into `sc_menu` and 30 Hz lockstep input exchange into `Battle_Loop()` (`chr+0x8C0`)
+- [ ] Close known netplay desync sources (fixed transform/voice timing, disable local `PadWatch`, verify bit-identical state hashes across peers)
 - [ ] **Kill gate:** 0 desyncs over 5,400 frames in Linux loopback latency test + full 1v1 match across **2 physical 3DS consoles**
