@@ -15,6 +15,7 @@
 /* Opaque pointers into libbt3core.a (accessed by documented struct offsets). */
 extern void *gEftHitList;
 extern void *gEftAuraPool;
+extern void BtlCharApi_GetPos(int32_t obj_id, float *out);
 
 static C3D_Tex g_vfx_tex;
 static int g_vfx_tex_ok = 0;
@@ -212,22 +213,46 @@ uint32_t sc_vfx_draw(const C3D_Mtx *mvp_world, const C3D_Mtx *view_world, int u_
                     const float *a_ps2 = (const float *)(sa + pos_ofs);
                     const float *b_ps2 = (const float *)(sb + pos_ofs);
                     float rad = *(const float *)(sb + rad_ofs);
-                    if (rad < 1.5f) rad = 1.5f;
+                    if (rad < 1.8f) rad = 1.8f;
                     if (rad > 20.0f) rad = 20.0f;
                     float a[3] = { a_ps2[0], -a_ps2[1], -a_ps2[2] };
                     float b[3] = { b_ps2[0], -b_ps2[1], -b_ps2[2] };
-                    float dx = b[0] - a[0], dy = b[1] - a[1], dz = b[2] - a[2];
-                    if (dx * dx + dy * dy + dz * dz > 4.0f) {
-                        /* Energy beam / Super wave + bright origin/head flares */
-                        push_beam_segment(a, b, rad * 1.45f, cam_fwd, 100u, 200u, 255u, 235u);
-                        push_beam_segment(a, b, rad * 0.65f, cam_fwd, 255u, 255u, 255u, 255u);
-                        push_billboard(a[0], a[1], a[2], rad * 1.2f, rad * 1.2f, right, up, 140u, 220u, 255u, 230u);
-                        push_billboard(b[0], b[1], b[2], rad * 1.5f, rad * 1.5f, right, up, 255u, 255u, 255u, 255u);
+
+                    /* For beam shapes (shape_type == 1), anchor beam origin to caster's hands
+                     * when the collision sweep is far from the caster (Kamehameha / Super waves). */
+                    float origin[3] = { a[0], a[1], a[2] };
+                    int is_beam = 0;
+                    if (shape_type == 1) {
+                        float cpos[4] = { 0.0f, 0.0f, 0.0f, 0.0f };
+                        BtlCharApi_GetPos(obj_id, cpos);
+                        float caster[3] = { cpos[0], -cpos[1] + 9.5f, -cpos[2] };
+                        float cdx = b[0] - caster[0], cdy = b[1] - caster[1], cdz = b[2] - caster[2];
+                        float cdist2 = cdx * cdx + cdy * cdy + cdz * cdz;
+                        if (cdist2 > 64.0f && cdist2 < 250000.0f) {
+                            origin[0] = caster[0];
+                            origin[1] = caster[1];
+                            origin[2] = caster[2];
+                            is_beam = 1;
+                        }
+                    }
+                    float dx = b[0] - origin[0], dy = b[1] - origin[1], dz = b[2] - origin[2];
+                    if (is_beam || dx * dx + dy * dy + dz * dz > 9.0f) {
+                        /* Continuous Dragon Ball energy beam + origin charge + head flare */
+                        uint8_t br = (obj_id == 0) ? 70u  : 255u;
+                        uint8_t bg = (obj_id == 0) ? 190u : 150u;
+                        uint8_t bb = (obj_id == 0) ? 255u : 60u;
+                        push_beam_segment(origin, b, rad * 1.45f, cam_fwd, br, bg, bb, 220u);
+                        push_beam_segment(origin, b, rad * 0.85f, cam_fwd, 180u, 235u, 255u, 240u);
+                        push_beam_segment(origin, b, rad * 0.42f, cam_fwd, 255u, 255u, 255u, 255u);
+                        push_billboard(origin[0], origin[1], origin[2], rad * 1.45f, rad * 1.45f, right, up, br, bg, bb, 240u);
+                        push_billboard(origin[0], origin[1], origin[2], rad * 0.70f, rad * 0.70f, right, up, 255u, 255u, 255u, 255u);
+                        push_billboard(b[0], b[1], b[2], rad * 1.80f, rad * 1.80f, right, up, br, bg, bb, 250u);
+                        push_billboard(b[0], b[1], b[2], rad * 0.90f, rad * 0.90f, right, up, 255u, 255u, 255u, 255u);
                     } else {
-                        /* Melee / energy impact flash */
-                        float flare = (rad > 2.0f) ? rad * 1.35f : 4.2f;
-                        push_billboard(b[0], b[1], b[2], flare, flare, right, up, cr, cg, cb, 230u);
-                        push_billboard(b[0], b[1], b[2], flare * 0.45f, flare * 0.45f, right, up, 255u, 255u, 255u, 255u);
+                        /* Sphere Super / Melee impact flash */
+                        float flare = (rad > 2.2f) ? rad * 1.50f : 4.5f;
+                        push_billboard(b[0], b[1], b[2], flare, flare, right, up, cr, cg, cb, 235u);
+                        push_billboard(b[0], b[1], b[2], flare * 0.50f, flare * 0.50f, right, up, 255u, 255u, 255u, 255u);
                     }
                 }
             } else {

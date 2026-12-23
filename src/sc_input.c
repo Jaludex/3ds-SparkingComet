@@ -304,25 +304,101 @@ void sc_input_poll_3ds(ScInput3dsState *out) {
     }
 }
 
-static void put_pixel_bottom(uint8_t *fb, uint16_t x, uint16_t y, uint8_t r, uint8_t g, uint8_t b) {
+static void put_pixel_bottom(uint8_t *fb, GSPGPU_FramebufferFormat fmt,
+                             uint16_t x, uint16_t y, uint8_t r, uint8_t g, uint8_t b) {
     if (x >= SC_BOTTOM_SCREEN_W || y >= SC_BOTTOM_SCREEN_H) {
         return;
     }
-    // 3DS bottom framebuffer is rotated 90 deg CCW: column-major, bottom-to-top BGR8.
-    uint32_t off = ((uint32_t)x * SC_BOTTOM_SCREEN_H + (SC_BOTTOM_SCREEN_H - 1u - (uint32_t)y)) * 3u;
-    fb[off + 0u] = b;
-    fb[off + 1u] = g;
-    fb[off + 2u] = r;
+    // 3DS bottom framebuffer is rotated 90 deg CCW: column-major, bottom-to-top.
+    uint32_t idx = (uint32_t)x * SC_BOTTOM_SCREEN_H + (SC_BOTTOM_SCREEN_H - 1u - (uint32_t)y);
+    if (fmt == GSP_RGB565_OES) {
+        uint16_t *fb16 = (uint16_t *)fb;
+        fb16[idx] = (uint16_t)(((uint16_t)(r >> 3) << 11u) |
+                               ((uint16_t)(g >> 2) << 5u) |
+                               (uint16_t)(b >> 3));
+    } else {
+        uint32_t off = idx * 3u;
+        fb[off + 0u] = b;
+        fb[off + 1u] = g;
+        fb[off + 2u] = r;
+    }
 }
 
-static void fill_rect_bottom(uint8_t *fb, uint16_t x, uint16_t y, uint16_t w, uint16_t h, uint32_t rgb) {
+static void fill_rect_bottom(uint8_t *fb, GSPGPU_FramebufferFormat fmt,
+                             uint16_t x, uint16_t y, uint16_t w, uint16_t h, uint32_t rgb) {
     uint8_t r = (uint8_t)((rgb >> 16u) & 0xFFu);
     uint8_t g = (uint8_t)((rgb >> 8u) & 0xFFu);
     uint8_t b = (uint8_t)(rgb & 0xFFu);
     for (uint16_t px = x; px < (uint16_t)(x + w) && px < SC_BOTTOM_SCREEN_W; ++px) {
         for (uint16_t py = y; py < (uint16_t)(y + h) && py < SC_BOTTOM_SCREEN_H; ++py) {
-            put_pixel_bottom(fb, px, py, r, g, b);
+            put_pixel_bottom(fb, fmt, px, py, r, g, b);
         }
+    }
+}
+
+/* Compact 5x7 bitmap font (5 columns, bit0=top..bit6=bottom) for crisp touch labels. */
+static void glyph_5x7(char c, uint8_t cols[5]) {
+    static const struct { char ch; uint8_t c[5]; } k_font[] = {
+        { '0', {0x3E,0x51,0x49,0x45,0x3E} }, { '1', {0x00,0x42,0x7F,0x40,0x00} },
+        { '2', {0x42,0x61,0x51,0x49,0x46} }, { '3', {0x21,0x41,0x45,0x4B,0x31} },
+        { '4', {0x18,0x14,0x12,0x7F,0x10} }, { '5', {0x27,0x45,0x45,0x45,0x39} },
+        { '6', {0x3C,0x4A,0x49,0x49,0x30} }, { '7', {0x01,0x71,0x09,0x05,0x03} },
+        { '8', {0x36,0x49,0x49,0x49,0x36} }, { '9', {0x06,0x49,0x49,0x29,0x1E} },
+        { 'A', {0x7E,0x11,0x11,0x11,0x7E} }, { 'B', {0x7F,0x49,0x49,0x49,0x36} },
+        { 'C', {0x3E,0x41,0x41,0x41,0x22} }, { 'D', {0x7F,0x41,0x41,0x22,0x1C} },
+        { 'E', {0x7F,0x49,0x49,0x49,0x41} }, { 'F', {0x7F,0x09,0x09,0x09,0x01} },
+        { 'G', {0x3E,0x41,0x49,0x49,0x7A} }, { 'H', {0x7F,0x08,0x08,0x08,0x7F} },
+        { 'I', {0x00,0x41,0x7F,0x41,0x00} }, { 'K', {0x7F,0x08,0x14,0x22,0x41} },
+        { 'L', {0x7F,0x40,0x40,0x40,0x40} }, { 'M', {0x7F,0x02,0x0C,0x02,0x7F} },
+        { 'N', {0x7F,0x04,0x08,0x10,0x7F} }, { 'O', {0x3E,0x41,0x41,0x41,0x3E} },
+        { 'P', {0x7F,0x09,0x09,0x09,0x06} }, { 'R', {0x7F,0x09,0x19,0x29,0x46} },
+        { 'S', {0x46,0x49,0x49,0x49,0x31} }, { 'T', {0x01,0x01,0x7F,0x01,0x01} },
+        { 'U', {0x3F,0x40,0x40,0x40,0x3F} }, { 'V', {0x1F,0x20,0x40,0x20,0x1F} },
+        { 'W', {0x3F,0x40,0x38,0x40,0x3F} }, { 'X', {0x63,0x14,0x08,0x14,0x63} },
+        { 'Y', {0x07,0x08,0x70,0x08,0x07} }, { '+', {0x08,0x08,0x3E,0x08,0x08} },
+        { '-', {0x08,0x08,0x08,0x08,0x08} }, { ':', {0x00,0x36,0x36,0x00,0x00} },
+    };
+    if (c >= 'a' && c <= 'z') {
+        c = (char)(c - 'a' + 'A');
+    }
+    memset(cols, 0, 5u);
+    for (size_t i = 0u; i < sizeof(k_font) / sizeof(k_font[0]); ++i) {
+        if (k_font[i].ch == c) {
+            memcpy(cols, k_font[i].c, 5u);
+            return;
+        }
+    }
+}
+
+static void draw_text_bottom(uint8_t *fb, GSPGPU_FramebufferFormat fmt,
+                             uint16_t x, uint16_t y, const char *txt,
+                             uint32_t rgb, uint16_t scale) {
+    if (txt == NULL || scale == 0u) {
+        return;
+    }
+    uint8_t r = (uint8_t)((rgb >> 16u) & 0xFFu);
+    uint8_t g = (uint8_t)((rgb >> 8u) & 0xFFu);
+    uint8_t b = (uint8_t)(rgb & 0xFFu);
+    uint16_t cx = x;
+    for (const char *p = txt; *p != '\0'; ++p) {
+        uint8_t cols[5];
+        glyph_5x7(*p, cols);
+        for (uint16_t col = 0u; col < 5u; ++col) {
+            uint8_t bits = cols[col];
+            for (uint16_t row = 0u; row < 7u; ++row) {
+                if (bits & (1u << row)) {
+                    for (uint16_t sx = 0u; sx < scale; ++sx) {
+                        for (uint16_t sy = 0u; sy < scale; ++sy) {
+                            put_pixel_bottom(fb, fmt,
+                                             (uint16_t)(cx + col * scale + sx),
+                                             (uint16_t)(y + row * scale + sy),
+                                             r, g, b);
+                        }
+                    }
+                }
+            }
+        }
+        cx = (uint16_t)(cx + 6u * scale);
     }
 }
 
@@ -334,9 +410,11 @@ void sc_input_draw_touch_grid_bottom(const ScInputConfig *cfg, uint32_t active_z
     if (fb == NULL) {
         return;
     }
+    GSPGPU_FramebufferFormat fmt = gfxGetScreenFormat(GFX_BOTTOM);
 
     // Dark slate background for crisp visual contrast.
-    fill_rect_bottom(fb, 0u, 0u, SC_BOTTOM_SCREEN_W, SC_BOTTOM_SCREEN_H, 0x10141Cu);
+    fill_rect_bottom(fb, fmt, 0u, 0u, SC_BOTTOM_SCREEN_W, SC_BOTTOM_SCREEN_H, 0x10141Cu);
+    draw_text_bottom(fb, fmt, 44u, 4u, "SPARKING COMET - COMBAT PAD", 0xD8E4F8u, 1u);
 
     uint32_t count = cfg->zone_count;
     if (count > SC_TOUCH_ZONE_COUNT) {
@@ -345,15 +423,28 @@ void sc_input_draw_touch_grid_bottom(const ScInputConfig *cfg, uint32_t active_z
     for (uint32_t i = 0u; i < count; ++i) {
         const ScTouchZone *z = &cfg->zones[i];
         int active = (active_zones_mask & (1u << i)) != 0u;
-        uint32_t border_rgb = active ? 0xFFFFFFu : 0x586478u;
+        uint32_t border_rgb = active ? 0xFFFFFFu : 0x6C7A92u;
         uint32_t fill_rgb = active ? 0xF8E060u : z->color_rgb;
+        uint32_t text_rgb = active ? 0x10141Cu : 0xFFFFFFu;
 
-        fill_rect_bottom(fb, z->x, z->y, z->w, z->h, border_rgb);
+        fill_rect_bottom(fb, fmt, z->x, z->y, z->w, z->h, border_rgb);
         if (z->w > 4u && z->h > 4u) {
-            fill_rect_bottom(fb, (uint16_t)(z->x + 2u), (uint16_t)(z->y + 2u),
+            fill_rect_bottom(fb, fmt, (uint16_t)(z->x + 2u), (uint16_t)(z->y + 2u),
                              (uint16_t)(z->w - 4u), (uint16_t)(z->h - 4u), fill_rgb);
         }
+        if (z->label != NULL) {
+            uint16_t len = (uint16_t)strlen(z->label);
+            uint16_t tw = (uint16_t)(len * 6u - (len > 0u ? 1u : 0u));
+            uint16_t lx = (z->w > tw) ? (uint16_t)(z->x + (z->w - tw) / 2u) : z->x;
+            uint16_t ly = (z->h > 7u) ? (uint16_t)(z->y + (z->h - 7u) / 2u) : z->y;
+            if (!active) {
+                draw_text_bottom(fb, fmt, (uint16_t)(lx + 1u), (uint16_t)(ly + 1u), z->label, 0x080A10u, 1u);
+            }
+            draw_text_bottom(fb, fmt, lx, ly, z->label, text_rgb, 1u);
+        }
     }
+
+    draw_text_bottom(fb, fmt, 14u, 229u, "START+SEL:MENU  L:KI  R:UP  Y:ATK  X:KI", 0xA8B8D0u, 1u);
 }
 
 #endif /* __3DS__ */
