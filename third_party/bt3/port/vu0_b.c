@@ -1264,6 +1264,16 @@ void Ref_Vec3_Copy(RefVec4f *dst, const RefVec4f *src) {
  * out = ((row0 * v.x + row1 * v.y) + row2 * v.z) + row3 * v.w, four components. out may be v or a row of m.
  */
 void Ref_Mtx_MulVec4(RefVec4f *out, const RefMtx44f *m, const RefVec4f *v) {
+#ifdef SC_VU0_FAST_IEEE
+    float vx = v->x, vy = v->y, vz = v->z, vw = v->w;
+    RefVec4f r;
+    r.x = ((m->row[0].x * vx + m->row[1].x * vy) + m->row[2].x * vz) + m->row[3].x * vw;
+    r.y = ((m->row[0].y * vx + m->row[1].y * vy) + m->row[2].y * vz) + m->row[3].y * vw;
+    r.z = ((m->row[0].z * vx + m->row[1].z * vy) + m->row[2].z * vz) + m->row[3].z * vw;
+    r.w = ((m->row[0].w * vx + m->row[1].w * vy) + m->row[2].w * vz) + m->row[3].w * vw;
+    *out = r;
+    return;
+#endif
     RefVec4f in = *v;
     RefVec4f rows[4];
 
@@ -1277,6 +1287,16 @@ void Ref_Mtx_MulVec4(RefVec4f *out, const RefMtx44f *m, const RefVec4f *v) {
  * The full four-term product (the translation row times v.w included); out.xyz = product, out.w = v.w.
  */
 void Ref_Mtx_MulVec3(RefVec4f *out, const RefMtx44f *m, const RefVec4f *v) {
+#ifdef SC_VU0_FAST_IEEE
+    float vx = v->x, vy = v->y, vz = v->z, vw = v->w;
+    RefVec4f r;
+    r.x = ((m->row[0].x * vx + m->row[1].x * vy) + m->row[2].x * vz) + m->row[3].x * vw;
+    r.y = ((m->row[0].y * vx + m->row[1].y * vy) + m->row[2].y * vz) + m->row[3].y * vw;
+    r.z = ((m->row[0].z * vx + m->row[1].z * vy) + m->row[2].z * vz) + m->row[3].z * vw;
+    r.w = vw;
+    *out = r;
+    return;
+#endif
     RefVec4f in = *v;
     RefVec4f rows[4];
     RefVec4f p;

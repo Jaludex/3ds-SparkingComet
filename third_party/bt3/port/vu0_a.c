@@ -1578,6 +1578,21 @@ void Ref_Mtx_TranslateLocal(RefMtx44 *dst, RefMtx44 *src, RefVec4 *v) {
 /* 0x1201B8: dst.row[i] = ((a.row0 * b[i].x + a.row1 * b[i].y) + a.row2 * b[i].z) + a.row3 * b[i].w for i = 0..3,
  * four components each. Everything is loaded before anything is stored (dst may alias a or b). */
 void Ref_Mtx_Mul(RefMtx44 *dst, RefMtx44 *a, RefMtx44 *b) {
+#ifdef SC_VU0_FAST_IEEE
+    float ta[4][4], tb[4][4], td[4][4];
+    int i;
+    memcpy(ta, a, sizeof(ta));
+    memcpy(tb, b, sizeof(tb));
+    for (i = 0; i < 4; i++) {
+        float bx = tb[i][0], by = tb[i][1], bz = tb[i][2], bw = tb[i][3];
+        td[i][0] = ((ta[0][0] * bx + ta[1][0] * by) + ta[2][0] * bz) + ta[3][0] * bw;
+        td[i][1] = ((ta[0][1] * bx + ta[1][1] * by) + ta[2][1] * bz) + ta[3][1] * bw;
+        td[i][2] = ((ta[0][2] * bx + ta[1][2] * by) + ta[2][2] * bz) + ta[3][2] * bw;
+        td[i][3] = ((ta[0][3] * bx + ta[1][3] * by) + ta[2][3] * bz) + ta[3][3] * bw;
+    }
+    memcpy(dst, td, sizeof(td));
+    return;
+#endif
     op_lqc2(4, a);                         /* 1201B8  lqc2 vf4, 0x0(a1) */
     op_lqc2(5, AT(a, 0x10));               /* 1201BC  lqc2 vf5, 0x10(a1) */
     op_lqc2(6, AT(a, 0x20));               /* 1201C0  lqc2 vf6, 0x20(a1) */
