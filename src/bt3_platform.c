@@ -593,6 +593,7 @@ void Port_WallMesh(const void *key, int second, int culled, const float *screen,
 
 static ScSndPlayFn g_snd_hook = NULL;
 static ScSndCtrlFn g_snd_ctrl_hook = NULL;
+static ScHudQuadFn g_hud_quad_hook = NULL;
 
 void sc_bt3_set_snd_hook(ScSndPlayFn fn) {
     g_snd_hook = fn;
@@ -600,6 +601,10 @@ void sc_bt3_set_snd_hook(ScSndPlayFn fn) {
 
 void sc_bt3_set_snd_ctrl_hook(ScSndCtrlFn fn) {
     g_snd_ctrl_hook = fn;
+}
+
+void sc_bt3_set_hud_quad_hook(ScHudQuadFn fn) {
+    g_hud_quad_hook = fn;
 }
 
 void Sc_SndPlayHook(int32_t mask, uint32_t id, uint32_t volume, uint32_t pan,
@@ -613,6 +618,16 @@ void Sc_SndCtrlHook(int32_t op, int32_t arg0, int32_t arg1) {
     if (g_snd_ctrl_hook != NULL) {
         g_snd_ctrl_hook((ScSndCtrlOp)op, arg0, arg1);
     }
+}
+
+int32_t Sc_HudQuadHook(const void *res, int32_t tex_idx, int32_t tex_w, int32_t tex_h,
+                       int32_t additive, const float v[4][4], const int32_t uv[4][2],
+                       uint32_t col_l, uint32_t col_r) {
+    if (g_hud_quad_hook != NULL) {
+        g_hud_quad_hook(res, tex_idx, tex_w, tex_h, additive, v, uv, col_l, col_r);
+        return 1;
+    }
+    return 0;
 }
 
 /* ---- Unreferenced PS2 SDK / CRI middleware table-entry placeholders ---- */

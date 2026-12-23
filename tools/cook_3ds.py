@@ -556,6 +556,20 @@ def cook_roster(
             f_stem = f"fighter_{cid:03d}"
             (out_dir / f"{f_stem}.scmdl").write_bytes(f_blob)
             (out_dir / f"{f_stem}.sctex").write_bytes(f_tex_blob)
+            # Also cook authentic BT3 HUD portraits (P1 right-facing 8+cid*2, P2 left-facing 8+cid*2+1) in crisp RGBA4444 (8 KiB).
+            try:
+                import dataclasses
+
+                p1_raw, _ = reader.read_file_id(8 + cid * 2)
+                p2_raw, _ = reader.read_file_id(8 + cid * 2 + 1)
+                p1_raw_tex = gs_tex.decode_tex_file(p1_raw)[0]
+                p2_raw_tex = gs_tex.decode_tex_file(p2_raw)[0]
+                p1_tex = dataclasses.replace(p1_raw_tex, info=dataclasses.replace(p1_raw_tex.info, index=0))
+                p2_tex = dataclasses.replace(p2_raw_tex, info=dataclasses.replace(p2_raw_tex.info, index=1))
+                port_blob, _ = cook_sctx([p1_tex, p2_tex], max_w=64, max_h=32, use_tex3ds=False)
+                (out_dir / f"portrait_{cid:03d}.sctex").write_bytes(port_blob)
+            except Exception as exc:
+                print(f"Warning: could not cook portrait_{cid:03d}.sctex ({exc})")
             f_tex_bytes = sum(sz for _, _, _, sz in f_tmeta)
             stats["total_tex_bytes"] += f_tex_bytes
             stats["total_geo_bytes"] += len(f_blob)
@@ -581,6 +595,37 @@ def cook_roster(
         f"({worst_match_vram_kb / 1024.0:.2f} MiB / 5.50 MiB budget) -> "
         f"{'PASS' if worst_match_vram_kb < OLD_3DS_VRAM_KILL_GATE_KB else 'EXCEEDS'}"
     )
+    return stats
+
+
+def cook_hud_sheets(
+    iso_path: pathlib.Path | None,
+    out_dir: pathlib.Path,
+    extracted_dir: pathlib.Path | None = None,
+    force: bool = False,
+) -> dict[str, int]:
+    """Cook original BT3 HUD sprite sheets (0x0006 -> hud_res{0,1,2}.sctex) in crisp RGBA4444."""
+    out_dir.mkdir(parents=True, exist_ok=True)
+    # Mapping from hud_a.c:311-319: res[0]=sub[0] (Gauge/Timer/Team), res[1]=sub[3] (Notice), res[2]=sub[4] (Combo).
+    sheet_specs = (
+        (0, 0, "hud_res0.sctex", 256, 256),
+        (1, 3, "hud_res1.sctex", 256, 64),
+        (2, 4, "hud_res2.sctex", 256, 256),
+    )
+    stats: dict[str, int] = {"total_bytes": 0, "sheet_count": 0}
+    with cooker.DiscReader(iso_path, extracted_dir=extracted_dir, force=force) as reader:
+        hud_pak, _ = reader.read_file_id(0x0006)
+        spans = cooker.parse_pak(hud_pak)
+        for res_idx, sub_idx, fname, max_w, max_h in sheet_specs:
+            ofs, sz = spans[sub_idx]
+            texs = gs_tex.decode_tex_file(hud_pak[ofs : ofs + sz], include_palette_variants=True)
+            blob, meta = cook_sctx(texs, max_w=max_w, max_h=max_h, use_tex3ds=False)
+            (out_dir / fname).write_bytes(blob)
+            tex_bytes = sum(s for _, _, _, s in meta)
+            stats["total_bytes"] += tex_bytes
+            stats["sheet_count"] += 1
+            print(f"{fname} (res[{res_idx}]): {len(meta)} tex, {tex_bytes // 1024} KiB RGBA4444")
+    print(f"Total BT3 HUD VRAM footprint: {stats['total_bytes'] // 1024} KiB")
     return stats
 
 

@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 import pathlib
 import struct
 import zlib
@@ -420,42 +420,52 @@ def parse_tex_file(base: bytes, hdr_ofs: int = 0) -> list[TexEntryInfo]:
     return entries
 
 
-def decode_tex_file(base: bytes, hdr_ofs: int = 0) -> list[DecodedTexture]:
+def decode_tex_file(base: bytes, hdr_ofs: int = 0, include_palette_variants: bool = False) -> list[DecodedTexture]:
     """Decode every texture in a BT3 TexFile into linear RGBA8 images."""
     entries = parse_tex_file(base, hdr_ofs)
     decoded: list[DecodedTexture] = []
+    last_img_ent: TexEntryInfo | None = None
     for ent in entries:
+        img_ent = ent
         if ent.pix_ofs == 0 or ent.pix_size <= 0:
-            continue
-        if ent.pix_ofs + ent.pix_size > len(base):
+            if not include_palette_variants or last_img_ent is None or ent.clut_ofs == 0 or ent.clut_size <= 0:
+                continue
+            img_ent = last_img_ent
+        else:
+            last_img_ent = ent
+        if img_ent.pix_ofs + img_ent.pix_size > len(base):
             raise ValueError(f"TexEntry[{ent.index}] pixel packet out of bounds")
 
         # Decode each entry in a fresh VRAM to avoid overlapping tbpOfs ranges (e.g. toon ramps).
         vram = GsVram()
-        pix_dbw = ent.pix_blt & 0x3F
-        pix_dpsm = (ent.pix_blt >> 8) & 0x3F
-        vram.upload_gif_packet(base[ent.pix_ofs : ent.pix_ofs + ent.pix_size], 0, pix_dbw, pix_dpsm)
+        pix_dbw = img_ent.pix_blt & 0x3F
+        pix_dpsm = (img_ent.pix_blt >> 8) & 0x3F
+        vram.upload_gif_packet(base[img_ent.pix_ofs : img_ent.pix_ofs + img_ent.pix_size], 0, pix_dbw, pix_dpsm)
 
         cbp = 0x2000  # Keep CLUT clear of pixel blocks even for 1024x256 PSMT8 textures.
-        if ent.clut_ofs > 0 and ent.clut_size > 0:
-            if ent.clut_ofs + ent.clut_size > len(base):
+        clut_ent = ent if (ent.clut_ofs > 0 and ent.clut_size > 0) else img_ent
+        if clut_ent.clut_ofs > 0 and clut_ent.clut_size > 0:
+            if clut_ent.clut_ofs + clut_ent.clut_size > len(base):
                 raise ValueError(f"TexEntry[{ent.index}] CLUT packet out of bounds")
-            clut_dbw = ent.clut_blt & 0x3F
-            clut_dpsm = (ent.clut_blt >> 8) & 0x3F
-            vram.upload_gif_packet(base[ent.clut_ofs : ent.clut_ofs + ent.clut_size], cbp, clut_dbw, clut_dpsm)
+            clut_dbw = clut_ent.clut_blt & 0x3F
+            clut_dpsm = (clut_ent.clut_blt >> 8) & 0x3F
+            vram.upload_gif_packet(
+                base[clut_ent.clut_ofs : clut_ent.clut_ofs + clut_ent.clut_size], cbp, clut_dbw, clut_dpsm
+            )
 
         rgba = vram.read_rgba_texture(
             tbp=0,
-            tbw=ent.tbw,
-            psm=ent.psm,
-            width=ent.width,
-            height=ent.height,
+            tbw=img_ent.tbw,
+            psm=img_ent.psm,
+            width=img_ent.width,
+            height=img_ent.height,
             cbp=cbp,
-            cpsm=ent.cpsm,
-            csa=ent.csa,
+            cpsm=clut_ent.cpsm if clut_ent is ent and ent.cpsm != 0 else img_ent.cpsm,
+            csa=img_ent.csa,
             scale_ps2_alpha=True,
         )
-        decoded.append(DecodedTexture(info=ent, width=ent.width, height=ent.height, rgba=rgba))
+        out_info = img_ent if img_ent is ent else replace(img_ent, index=ent.index)
+        decoded.append(DecodedTexture(info=out_info, width=img_ent.width, height=img_ent.height, rgba=rgba))
     return decoded
 
 

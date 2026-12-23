@@ -457,6 +457,19 @@ void HudSprite_DrawAt(HudCSprite *spr, HudCRes *res, u8 ctx2, s32 tbp, s32 cbp) 
         uv[2][1] = spr->v1;
         uv[3][1] = spr->v1;
     }
+#ifdef PORT
+    {
+        extern s32 Sc_HudQuadHook(const void *res, s32 tex_idx, s32 tex_w, s32 tex_h,
+                                  s32 additive, const f32 v[4][4], const s32 uv[4][2],
+                                  u32 col_l, u32 col_r);
+        u32 col = ((u32)spr->r << 24) | ((u32)spr->g << 16) | ((u32)spr->b << 8) | (u32)spr->a;
+        s32 tw = (t != NULL) ? (1 << ((t->tex0 >> 26) & 0xF)) : 0;
+        s32 th = (t != NULL) ? (1 << ((t->tex0 >> 30) & 0xF)) : 0;
+        if (Sc_HudQuadHook(res, spr->tex >= 0 ? (spr->tex + spr->texSub) : -1, tw, th, ctx, v, uv, col, col)) {
+            return;
+        }
+    }
+#endif
     if (spr->tex >= 0) {
         s32 block = t->imageBlock + tbp;
         u64 clut = (u64)(pal->clutBlock + cbp) << 37;
@@ -560,6 +573,18 @@ void HudSprite_DrawGradient(HudCSprite *spr, HudCRes *res, u8 ctx2, s32 colorL, 
         uv[2][1] = spr->v1;
         uv[3][1] = spr->v1;
     }
+#ifdef PORT
+    {
+        extern s32 Sc_HudQuadHook(const void *res, s32 tex_idx, s32 tex_w, s32 tex_h,
+                                  s32 additive, const f32 v[4][4], const s32 uv[4][2],
+                                  u32 col_l, u32 col_r);
+        s32 tw = (t != NULL) ? (1 << ((t->tex0 >> 26) & 0xF)) : 0;
+        s32 th = (t != NULL) ? (1 << ((t->tex0 >> 30) & 0xF)) : 0;
+        if (Sc_HudQuadHook(res, spr->tex >= 0 ? (spr->tex + spr->texSub) : -1, tw, th, ctx, v, uv, (u32)colorL, (u32)colorR)) {
+            return;
+        }
+    }
+#endif
     if (spr->tex >= 0) {
         s32 block = t->imageBlock + HUDC_GRADIENT_TBP;
         u64 clut = (u64)(pal->clutBlock + HUDC_GRADIENT_CBP) << 37;
