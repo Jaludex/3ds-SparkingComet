@@ -182,6 +182,12 @@ s32 Snd_QueuePlay(s32 mask, u32 id, u32 volume, u32 pan, s32 pitch, s32 loop) {
     cmd->handle = gSndSerial;
     gSndRpc->queue.count++;
     gSndSerial++;
+#ifdef PORT
+    {
+        extern void Sc_SndPlayHook(s32 mask, u32 id, u32 volume, u32 pan);
+        Sc_SndPlayHook(mask, id, volume, pan);
+    }
+#endif
     return cmd->handle;
 }
 

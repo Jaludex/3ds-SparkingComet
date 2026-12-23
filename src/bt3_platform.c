@@ -589,6 +589,18 @@ void Port_WallMesh(const void *key, int second, int culled, const float *screen,
     (void)key; (void)second; (void)culled; (void)screen; (void)cam; (void)vtx; (void)count; (void)tex;
 }
 
+static ScSndPlayFn g_snd_hook = NULL;
+
+void sc_bt3_set_snd_hook(ScSndPlayFn fn) {
+    g_snd_hook = fn;
+}
+
+void Sc_SndPlayHook(int32_t mask, uint32_t id, uint32_t volume, uint32_t pan) {
+    if (g_snd_hook != NULL) {
+        g_snd_hook(mask, id, volume, pan);
+    }
+}
+
 /* ---- Unreferenced PS2 SDK / CRI middleware table-entry placeholders ---- */
 
 #define SC_DEAD_FN(name) void name(void) {}
