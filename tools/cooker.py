@@ -701,14 +701,15 @@ def _cmd_cook_scdb(args: argparse.Namespace) -> int:
     return 0
 
 
-def sim_slice_file_ids(stage: int = 0, charas: tuple[int, int] = (0, 1)) -> list[int]:
-    """Return the minimal sorted global AFS file_id list for a headless CPU vs CPU battle."""
+def sim_roster_file_ids(stages: list[int] | tuple[int, ...], charas: list[int] | tuple[int, ...]) -> list[int]:
+    """Return the sorted global AFS file_id list needed for battle simulation across stages & fighters."""
     ids = {
         2, 3, 4, 5, 6, 0x14A, 0x14B,
         0x3C1, 0x3C2, 0x3C3,
-        0x14E + stage, 0x171 + stage, 0x198 + stage,
         0x1BF, 0x1C0,
     }
+    for stage in stages:
+        ids.update((0x14E + stage, 0x171 + stage, 0x198 + stage))
     chara_set = set(charas)
     if 1 in chara_set:
         chara_set.add(2)  # SSJ Goku (Mid) backup in case CPU transforms.
@@ -723,25 +724,130 @@ def sim_slice_file_ids(stage: int = 0, charas: tuple[int, int] = (0, 1)) -> list
     return sorted(ids)
 
 
-def _cmd_cook_sim_slice(args: argparse.Namespace) -> int:
+def sim_slice_file_ids(stage: int = 0, charas: tuple[int, int] = (0, 1)) -> list[int]:
+    """Return the minimal sorted global AFS file_id list for a headless CPU vs CPU battle."""
+    return sim_roster_file_ids((stage,), charas)
+
+
+def cook_roster_sim(
+    iso_path: pathlib.Path | None,
+    sim_out_dir: pathlib.Path,
+    stage_ids: list[int],
+    fighter_ids: list[int],
+    data_dir: pathlib.Path,
+    extracted_dir: pathlib.Path | None = None,
+    force: bool = False,
+) -> tuple[int, int]:
+    """Extract slus_data.scdb + all simulation AFS binaries for the selected stages and fighters."""
     import cook_scdb
 
-    if args.iso is None and args.extracted_dir is None:
-        raise ValueError("Provide --iso and/or --extracted-dir")
-    out_dir: pathlib.Path = args.out
-    out_dir.mkdir(parents=True, exist_ok=True)
-    cook_scdb.cook_scdb(args.iso, out_dir / "slus_data.scdb", args.data_dir, extracted_dir=args.extracted_dir)
-    ids = sim_slice_file_ids(stage=args.stage, charas=(args.chara0, args.chara1))
+    sim_out_dir.mkdir(parents=True, exist_ok=True)
+    cook_scdb.cook_scdb(iso_path, sim_out_dir / "slus_data.scdb", data_dir, extracted_dir=extracted_dir)
+    ids = sim_roster_file_ids(stage_ids, fighter_ids)
     total_bytes = 0
-    with DiscReader(iso_path=args.iso, extracted_dir=args.extracted_dir, force=args.force) as reader:
+    with DiscReader(iso_path=iso_path, extracted_dir=extracted_dir, force=force) as reader:
         for fid in ids:
             part, idx = map_file_id(fid)
             data, _ = reader.read_file_id(fid)
-            dst = out_dir / f"pzs3us{part}" / f"{idx:05d}.bin"
+            dst = sim_out_dir / f"pzs3us{part}" / f"{idx:05d}.bin"
             dst.parent.mkdir(parents=True, exist_ok=True)
             dst.write_bytes(data)
             total_bytes += len(data)
-    print(f"Extracted {len(ids)} sim files ({total_bytes / (1024 * 1024):.2f} MiB) -> {out_dir}")
+    print(f"Extracted {len(ids)} sim files ({total_bytes / (1024 * 1024):.2f} MiB) -> {sim_out_dir}")
+    return len(ids), total_bytes
+
+
+def cook_roster_audio(
+    sim_dir: pathlib.Path,
+    out_dir: pathlib.Path,
+    stage_ids: list[int],
+    fighter_ids: list[int],
+    dst_rate: int = 22050,
+    highpass_hz: float = 120.0,
+) -> tuple[int, int]:
+    """Batch-cook 4-slot BT3 SFX/voice banks (common, per-stage, per-fighter) from extracted sim/pzs3us1."""
+    import cook_audio
+
+    out_dir.mkdir(parents=True, exist_ok=True)
+    jobs: list[tuple[int, pathlib.Path]] = [(0x14A, out_dir / "sfx_common.scaud")]
+    for stage in stage_ids:
+        jobs.append((0x14E + stage, out_dir / f"sfx_stage_{stage:02d}.scaud"))
+    for cid in fighter_ids:
+        jobs.append((0xBDA + cid, out_dir / f"sfx_voice_{cid:03d}.scaud"))
+
+    banks_cooked = 0
+    total_bytes = 0
+    for fid, dst_path in jobs:
+        part, idx = map_file_id(fid)
+        src_path = sim_dir / f"pzs3us{part}" / f"{idx:05d}.bin"
+        if not src_path.is_file():
+            print(f"Warning: skipping audio bank {dst_path.name} (missing {src_path})")
+            continue
+        try:
+            count, nbytes = cook_audio.cook_audio_sources(
+                [src_path], dst_path, dst_rate=dst_rate, highpass_hz=highpass_hz
+            )
+            banks_cooked += 1
+            total_bytes += nbytes
+            print(f"  {dst_path.name}: {count} entries ({nbytes // 1024} KiB)")
+        except ValueError as exc:
+            print(f"Warning: skipping audio bank {dst_path.name} ({exc})")
+    print(f"Cooked {banks_cooked} audio banks ({total_bytes / (1024 * 1024):.2f} MiB) -> {out_dir}")
+    return banks_cooked, total_bytes
+
+
+def _cmd_cook_all(args: argparse.Namespace) -> int:
+    import cook_3ds
+
+    stages = [parse_id(tok) for tok in args.stages.split(",") if tok.strip()] if args.stages else list(cook_3ds.CURATED_STAGES)
+    fighters = [parse_id(tok) for tok in args.fighters.split(",") if tok.strip()] if args.fighters else list(cook_3ds.CURATED_FIGHTERS)
+    if not stages and not fighters:
+        raise ValueError("Provide at least one stage or fighter ID")
+
+    cook_3ds.cook_roster(
+        args.iso,
+        args.out,
+        stage_ids=stages,
+        fighter_ids=fighters,
+        extracted_dir=args.extracted_dir,
+        force=args.force,
+        prune_unused=not args.no_prune_unused,
+        stage_tex_budget_kb=args.stage_tex_budget_kb,
+        fighter_tex_budget_kb=args.fighter_tex_budget_kb,
+    )
+    sim_dir = args.out / "sim"
+    cook_roster_sim(
+        args.iso,
+        sim_dir,
+        stage_ids=stages,
+        fighter_ids=fighters,
+        data_dir=args.data_dir,
+        extracted_dir=args.extracted_dir,
+        force=args.force,
+    )
+    cook_roster_audio(
+        sim_dir,
+        args.out,
+        stage_ids=stages,
+        fighter_ids=fighters,
+        dst_rate=args.rate,
+        highpass_hz=args.highpass_hz,
+    )
+    return 0
+
+
+def _cmd_cook_sim_slice(args: argparse.Namespace) -> int:
+    if args.iso is None and args.extracted_dir is None:
+        raise ValueError("Provide --iso and/or --extracted-dir")
+    cook_roster_sim(
+        args.iso,
+        args.out,
+        stage_ids=[args.stage],
+        fighter_ids=[args.chara0, args.chara1],
+        data_dir=args.data_dir,
+        extracted_dir=args.extracted_dir,
+        force=args.force,
+    )
     return 0
 
 
@@ -811,6 +917,25 @@ def main(argv: list[str] | None = None) -> int:
     p_roster.add_argument("--no-prune-unused", action="store_true", help="Keep textures unreferenced by active mesh chunks")
     p_roster.add_argument("--extracted-dir", type=pathlib.Path, default=None, help="Optional AFS extraction cache dir")
     p_roster.add_argument("--force", action="store_true", help="Ignore existing cache files and re-read from ISO")
+
+    p_all = sub.add_parser("cook-all", help="One-shot cook of 3D roster + sim/ + 4-slot SFX/voice .scaud banks")
+    p_all.add_argument("iso", type=pathlib.Path, help="Path to SLUS-21678 .iso image")
+    p_all.add_argument("--out", type=pathlib.Path, required=True, help="Output directory (e.g. sdmc:/3ds/SparkingComet)")
+    p_all.add_argument("--stages", default="", help="Comma-separated stage IDs (default: curated 7 menu stages)")
+    p_all.add_argument("--fighters", default="", help="Comma-separated fighter IDs (default: curated 17 fighters+transforms)")
+    p_all.add_argument("--stage-tex-budget-kb", type=int, default=1536, help="Max stage texture VRAM KiB (0=unlimited)")
+    p_all.add_argument("--fighter-tex-budget-kb", type=int, default=256, help="Max fighter texture VRAM KiB (0=unlimited)")
+    p_all.add_argument("--no-prune-unused", action="store_true", help="Keep textures unreferenced by active mesh chunks")
+    p_all.add_argument("--rate", type=int, default=22050, help="Target PCM16 sample rate in Hz (default: 22050)")
+    p_all.add_argument("--highpass-hz", type=float, default=120.0, help="High-pass filter cutoff for 3DS speakers (default: 120)")
+    p_all.add_argument(
+        "--data-dir",
+        type=pathlib.Path,
+        default=pathlib.Path(__file__).resolve().parent.parent / "third_party" / "bt3" / "data",
+        help="Skeleton table directory (default: third_party/bt3/data)",
+    )
+    p_all.add_argument("--extracted-dir", type=pathlib.Path, default=None, help="Optional AFS extraction cache dir")
+    p_all.add_argument("--force", action="store_true", help="Ignore existing cache files and re-read from ISO")
 
     p_t3ds = sub.add_parser("emit-test-3ds", help="Emit synthetic SCTX/SCMD/SCST binaries for CI round-trip tests")
     p_t3ds.add_argument("out_dir", type=pathlib.Path, help="Destination directory")
@@ -895,6 +1020,9 @@ def main(argv: list[str] | None = None) -> int:
 
         if args.cmd == "cook-roster":
             return _cmd_cook_roster(args)
+
+        if args.cmd == "cook-all":
+            return _cmd_cook_all(args)
 
         if args.cmd == "emit-test-3ds":
             return _cmd_emit_test_3ds(args)

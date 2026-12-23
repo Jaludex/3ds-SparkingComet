@@ -39,7 +39,7 @@ Milestones follow a strict **kill-gate** discipline: each phase must pass its ob
 - [x] Ship `v0.1.0` GitHub Release (`.3dsx`, `.cia`, `SHA256SUMS.txt`, bilingual `README.md`/`README.es.md`, `CHANGELOG.md`)
 - [x] **Bugfix (P0):** Fix `ndsp` audio saturation/stacking bugs (observed during Ki charge) and properly pause/resume active SFX/looping voices when the game is paused
 - [x] **Bugfix (P0):** Fix infinite battle time (`time_limit == 0`) being ignored and still counting down during matches
-- [ ] Extend `cook-roster` (or add `cook-all`) to also batch `sim/` (`cook-sim-slice`) and 4-slot `sfx_*.scaud` (`cook-audio`) for all curated stages & fighters in one command
+- [x] Extend `cook-roster` (or add `cook-all`) to also batch `sim/` (`cook-sim-slice`) and 4-slot `sfx_*.scaud` (`cook-audio`) for all curated stages & fighters in one command
 - [ ] Expand PICA200 combat VFX using original BT3 effect data/pools (`_refs`): fighter auras, Ki charge effects, beam/blast/ultimate variants, and hit sparks within Old 3DS budgets
 - [ ] Upgrade combat HUD to match authentic BT3 layout and styling (extracting/cooking original HUD textures from the USA ISO where Old 3DS VRAM budgets allow)
 - [ ] Redesign bottom touchscreen combat interface (layout, visual hierarchy, touch feedback)
