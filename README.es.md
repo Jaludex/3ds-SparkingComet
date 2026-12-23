@@ -1,42 +1,97 @@
-<div align="center">
+<h1 align="center">3ds-SparkingComet</h1>
 
-# 3ds-SparkingComet
+<p align="center"><i>Port y demake nativo de Dragon Ball Z: Budokai Tenkaichi 3 para Old Nintendo 3DS / 2DS.</i></p>
 
-**Port/demake nativo para Old Nintendo 3DS del motor de combate de *Dragon Ball Z: Budokai Tenkaichi 3*, basado en `BT3-Decompiled`.**
+<p align="center">
+  <a href="https://github.com/Jaludex/3ds-SparkingComet/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/Jaludex/3ds-SparkingComet/ci.yml?branch=develop&style=for-the-badge&label=CI" alt="CI"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/Licencia-AGPL%20v3-blue?style=for-the-badge" alt="Licencia: AGPL v3"></a>
+  <a href="https://github.com/Jaludex/3ds-SparkingComet/releases"><img src="https://img.shields.io/github/v/release/Jaludex/3ds-SparkingComet?include_prereleases&style=for-the-badge" alt="Releases"></a>
+</p>
 
-[![CI](https://github.com/Jaludex/3ds-SparkingComet/actions/workflows/ci.yml/badge.svg)](https://github.com/Jaludex/3ds-SparkingComet/actions/workflows/ci.yml)
-[![Licencia: AGPL v3](https://img.shields.io/badge/License-AGPL%20v3-blue.svg)](LICENSE)
-[![Releases](https://img.shields.io/github/v/release/Jaludex/3ds-SparkingComet?include_prereleases)](https://github.com/Jaludex/3ds-SparkingComet/releases)
-
-[English](README.md) · [Español](README.es.md) · [Arquitectura](docs/es/architecture.md)
-
-</div>
+<p align="center">
+  <a href="README.md">English</a> · <a href="README.es.md">Español</a> · <a href="CHANGELOG.md">Changelog</a> · <a href="docs/es/architecture.md">Arquitectura</a>
+</p>
 
 ---
 
-## Estado actual
+**3ds-SparkingComet** ejecuta *Dragon Ball Z: Budokai Tenkaichi 3* (USA) de forma nativa en la familia **Old Nintendo 3DS / 2DS**. Está construido sobre `BT3-Decompiled`, por lo que el motor de combate original corre directamente en el ARM11 de la 3DS junto a un renderer nativo PICA200/`citro3d`. **No** es un emulador.
 
-**Arranque inicial (aún no jugable).** Los entregables actuales compilan con cero warnings:
-- Aplicación mínima PICA200/`citro3d` para Old 3DS (`.3dsx` y `.cia`) que valida pantalla superior 2D mono (`GPU_RB_DEPTH24_STENCIL8`) y consola inferior sin buffer de profundidad.
-- Contrato binario versionado seguro para ARMv6K (`include/sc_formats.h`), verificado entre Python y C bajo ASan + UBSan.
-- Verificador offline de ISO USA `SLUS-21678` (`tools/cooker.py verify-iso`).
+> [!NOTE]
+> **No se incluyen datos del juego.** Necesitas tu propia copia legal de la ISO de PlayStation 2 USA (`SLUS-21678`). El *cooker* offline en PC extrae y convierte todos los modelos 3D, texturas, tablas de simulación y audio directamente desde tu disco.
 
-Consulta [`TODO.md`](TODO.md) para la hoja de ruta por hitos y [`docs/es/architecture.md`](docs/es/architecture.md) para el diseño técnico y presupuestos de hardware.
+> [!IMPORTANT]
+> Este proyecto **no** está afiliado ni respaldado por Bandai Namco Entertainment, Spike Chunsoft, Bird Studio / Shueisha ni Toei Animation.
 
-## Objetivos
+Esta versión (`v0.1.0`) es una **alfa jugable 1v1 contra CPU** a **30 FPS bloqueados** (`400×240` 2D mono) dentro del presupuesto de memoria de Old 3DS (`< 20 MiB` de heap de juego).
 
-- Apuntar a **Old Nintendo 3DS / 2DS** (`64 MiB` FCRAM de aplicación, `6 MiB` VRAM, ARM11 268 MHz, `400×240` 2D mono a **30 FPS**).
-- Reutilizar el motor de combate original (`src/battle/` + `src/sys/`) de `BT3-Decompiled` junto a un renderer nativo PICA200/`citro3d` y un *cooker* offline en PC (texturas `ETC1`/`ETC1A4`, mallas trianguladas `u16`, audio `PCM16`).
-- Primero combate 1v1 jugable contra CPU; en una etapa posterior, multijugador local inalámbrico (`nwm:UDS` con *lockstep* determinista a 30 Hz).
+## Qué necesitas
 
-## Requisitos
+| | |
+|---|---|
+| **Consola** | Old 3DS, Old 3DS XL, 2DS o cualquier modelo New 3DS/2DS con [Luma3DS](https://github.com/LumaTeam/Luma3DS) (o el emulador **Azahar** para pruebas en PC). |
+| **Juego** | Tu propia imagen de disco de *Dragon Ball Z: Budokai Tenkaichi 3*, versión USA (`SLUS-21678`, `.iso`). |
+| **PC** | Linux, macOS o Windows con **Python 3.10+** (solo biblioteca estándar) y `tex3ds` (incluido en [devkitPro](https://devkitpro.org/)) en tu `PATH`. |
+| **Tarjeta SD** | Al menos **100 MB** libres para el slice cocinado y los archivos de simulación. |
+| **Audio** | El archivo `sdmc:/3ds/dspfirm.cdc`. Ejecuta la app homebrew **DSP1** una vez en tu 3DS para extraerlo (o cópialo en la carpeta `sdmc/3ds/` de Azahar). |
 
-- **Compilación 3DS:** [devkitPro](https://devkitpro.org/) con `devkitARM`, `libctru`, `citro3d`, `picasso`, `3dsxtool` y `smdhtool`.
-- **Empaquetado `.cia` (opcional):** `bannertool` y `makerom` en `PATH`.
-- **Tests en host y cooker:** GCC (o Clang) con soporte ASan/UBSan y Python 3.10+ (solo biblioteca estándar).
-- **Datos del juego (para cocinar assets):** Tu propia copia legal de la imagen de disco PlayStation 2 USA de *Dragon Ball Z: Budokai Tenkaichi 3* (`SLUS-21678`).
+## Cómo instalar
 
-## Compilación y pruebas
+1. Descarga `3ds-SparkingComet-0.1.0-o3ds.3dsx` (Homebrew Launcher / Azahar) o `3ds-SparkingComet-0.1.0-o3ds.cia` (instalar con FBI) desde [Releases](https://github.com/Jaludex/3ds-SparkingComet/releases).
+2. Clona este repositorio en tu PC (para usar `tools/cooker.py`) y apunta `SDMC` a tu tarjeta SD de 3DS (o a la carpeta `sdmc` de Azahar):
+
+```bash
+export ISO="ruta/a/bt3_usa.iso"
+export SDMC="ruta/a/sdmc/3ds/SparkingComet"
+
+# 1. Verificar tu imagen ISO USA SLUS-21678
+python3 tools/cooker.py verify-iso "$ISO"
+
+# 2. Cocinar escenarios y luchadores 3D (7 escenarios + 17 luchadores con presupuesto VRAM de Old 3DS)
+python3 tools/cooker.py cook-roster "$ISO" --out "$SDMC"
+
+# 3. Cocinar datos de simulación de combate (slus_data.scdb + archivos AFS necesarios)
+python3 tools/cooker.py cook-sim-slice --iso "$ISO" --out "$SDMC/sim" --stage 0 --chara0 0 --chara1 1
+
+# 4. Cocinar bancos reales de SFX de combate y escenario a PCM16 (.scaud)
+python3 tools/cooker.py cook-audio "$SDMC/sim/pzs3us1/00329.bin" --out "$SDMC/sfx_common.scaud" --highpass-hz 120
+python3 tools/cooker.py cook-audio "$SDMC/sim/pzs3us1/00333.bin" --out "$SDMC/sfx_stage_00.scaud" --highpass-hz 120
+```
+
+> [!TIP]
+> Para una prueba rápida de un solo escenario, reemplaza el paso 2 por `python3 tools/cooker.py cook-slice "$ISO" --out "$SDMC" --stage 0 --fighters 0,1,2`. Pasa `--stage 8` en el paso 3 para añadir la simulación de la **Habitación del Tiempo**, y cocina los bancos de voz `003033.bin`..`003035.bin` como `sfx_voice_000.scaud`..`sfx_voice_002.scaud`.
+
+3. Comprueba que la estructura en tu SD quede así:
+
+```text
+sdmc:/
+└── 3ds/
+    ├── dspfirm.cdc
+    ├── 3ds-SparkingComet-0.1.0-o3ds.3dsx   (si usas Homebrew Launcher / Azahar)
+    └── SparkingComet/
+        ├── stage_00.scstg  / stage_00.sctex
+        ├── fighter_000.scmdl / fighter_000.sctex   (y 001, 002)
+        ├── sfx_common.scaud / sfx_stage_00.scaud
+        └── sim/
+            ├── slus_data.scdb
+            └── pzs3us1/*.bin
+```
+
+4. Abre **3ds-SparkingComet** desde Homebrew Launcher, Menú HOME (`.cia`) o Azahar. La pantalla inferior abrirá el selector nativo (`DSP: OK  SFX: OK` confirma que el audio está activo).
+
+## Controles (Híbrido Old 3DS)
+
+| Entrada | Acción |
+|---|---|
+| **Circle Pad** | Moverse |
+| **Y / X / A / B** | Cuerpo a cuerpo / Ki y Súper / Guardia / Dash *(también salta la intro)* |
+| **L / R** | Cargar Ki y modificador de Súper (`L2`) / Ascender (`R1`) |
+| **Cruceta Arriba / Abajo** | Fijar objetivo (`L1`) / Descender (`R2`) |
+| **Pad táctil inferior** | `TRANSF`, `BLAST1`, `BLAST2`, `ULTIM`, `ASCEND`, `DESCEN`, `GUARD`, `LOCKON` |
+| **START + SELECT** | Volver a revancha / menú |
+
+## Compilación desde código fuente
+
+Requiere [devkitPro](https://devkitpro.org/) (`devkitARM`, `libctru`, `citro3d`, `picasso`, `3dsxtool`, `smdhtool`) para compilar para 3DS, y opcionalmente `bannertool` + `makerom` para empaquetar `.cia`.
 
 ```bash
 # Ejecutar tests de contrato en C (ASan + UBSan) y Python cooker (no requiere devkitPro)
@@ -45,16 +100,16 @@ make test
 # Compilar ejecutable Homebrew para Old 3DS (.3dsx)
 make 3ds
 
-# Empaquetar CIA instalable (requiere bannertool + makerom en PATH)
+# Empaquetar CIA instalable
 make cia
-
-# Verificar una imagen ISO USA SLUS-21678 legal
-python3 tools/cooker.py verify-iso ruta/a/bt3_usa.iso
 ```
 
-Los binarios se generan en `build/3ds/` (`3ds-SparkingComet.3dsx` y `3ds-SparkingComet.cia`).
+## Contribuir
 
-## Aviso legal y licencia
+Se agradecen contribuciones, pruebas en hardware físico Old 3DS y reportes de bugs. Lee [`CONTRIBUTING.md`](CONTRIBUTING.md) y [`TODO.md`](TODO.md) para ver las prioridades actuales, la política estricta de 0 warnings y el flujo GitFlow.
 
-- El código original de este repositorio se distribuye bajo **GNU AGPL v3.0 only** ([`LICENSE`](LICENSE)). Los avisos de terceros se encuentran en [`THIRD_PARTY_LICENSES.md`](THIRD_PARTY_LICENSES.md).
-- Este proyecto **no está afiliado ni respaldado por** Bandai Namco Entertainment, Spike Chunsoft, Bird Studio / Shueisha ni Toei Animation. **No se distribuyen assets, ROMs ni datos del disco original.**
+## Créditos y licencia
+
+- El código original de este repositorio se distribuye bajo **GNU AGPL v3.0 only** ([`LICENSE`](LICENSE)).
+- Los avisos de terceros (`BT3-Decompiled`, `devkitPro` / `libctru` / `citro3d`) figuran en [`THIRD_PARTY_LICENSES.md`](THIRD_PARTY_LICENSES.md).
+- *Dragon Ball Z: Budokai Tenkaichi 3* es marca registrada de sus respectivos titulares. Este proyecto no está afiliado con ellos.
