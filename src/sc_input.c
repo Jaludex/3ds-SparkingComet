@@ -185,11 +185,12 @@ void sc_input_map_3ds_to_ps2(const ScInput3dsState *in,
     if (k & SC_3DS_KEY_A)      held |= SC_PS2_CIRCLE;
     if (k & SC_3DS_KEY_B)      held |= SC_PS2_CROSS;
 
-    // D-Pad & system buttons
-    if (k & SC_3DS_KEY_DUP)    held |= SC_PS2_UP;
-    if (k & SC_3DS_KEY_DDOWN)  held |= SC_PS2_DOWN;
-    if (k & SC_3DS_KEY_DLEFT)  held |= SC_PS2_LEFT;
-    if (k & SC_3DS_KEY_DRIGHT) held |= SC_PS2_RIGHT;
+    // D-Pad (Old 3DS hybrid shortcuts; Circle Pad handles movement):
+    // Up -> L1 (Lock-On / Dragon Dash), Down -> R2 (Descend), Left/Right -> R3 (Transform).
+    if (k & SC_3DS_KEY_DUP)    held |= SC_PS2_L1;
+    if (k & SC_3DS_KEY_DDOWN)  held |= SC_PS2_R2;
+    if (k & SC_3DS_KEY_DLEFT)  held |= SC_PS2_R3;
+    if (k & SC_3DS_KEY_DRIGHT) held |= SC_PS2_R3;
     if (k & SC_3DS_KEY_START)  held |= SC_PS2_START;
     if (k & SC_3DS_KEY_SELECT) held |= SC_PS2_SELECT;
 

@@ -85,7 +85,7 @@ sdmc:/
 | **Circle Pad** | Moverse |
 | **Y / X / A / B** | Cuerpo a cuerpo / Ki y Súper / Guardia / Dash *(también salta la intro)* |
 | **L / R** | Cargar Ki y modificador de Súper (`L2`) / Ascender (`R1`) |
-| **Cruceta Arriba / Abajo** | Fijar objetivo (`L1`) / Descender (`R2`) |
+| **Cruceta Arriba / Abajo / Izq-Der** | Fijar objetivo (`L1`) / Descender (`R2`) / Transformar (`R3`) |
 | **Pad táctil inferior** | `TRANSF`, `BLAST1`, `BLAST2`, `ULTIM`, `ASCEND`, `DESCEN`, `GUARD`, `LOCKON` |
 | **START + SELECT** | Volver a revancha / menú |
 
