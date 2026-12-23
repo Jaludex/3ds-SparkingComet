@@ -20,6 +20,9 @@ jobs:
     runs-on: ubuntu-latest
     container:
       image: devkitpro/devkitarm:latest
+    defaults:
+      run:
+        shell: bash
     steps:
       - uses: actions/checkout@v4
 
@@ -55,7 +58,7 @@ jobs:
           mkdir -p dist
           cp build/3ds/3ds-SparkingComet.3dsx "dist/3ds-SparkingComet-${VER}-o3ds.3dsx"
           cp build/3ds/3ds-SparkingComet.cia "dist/3ds-SparkingComet-${VER}-o3ds.cia"
-          sha256sum dist/* > dist/SHA256SUMS.txt
+          (cd dist && sha256sum *.3dsx *.cia > SHA256SUMS.txt)
 
       - name: Upload packaged artifacts
         uses: actions/upload-artifact@v4
