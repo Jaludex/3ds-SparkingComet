@@ -77,6 +77,7 @@ typedef struct ScBtlSeqView {
 extern ScBtlSeqView *gBtlSeq;
 extern void *gBtlCamView;
 extern int32_t BattleSide_GetObjId(int32_t side);
+extern int32_t BtlCharApi_GetChara(int32_t obj_id);
 extern int32_t BtlCharApi_GetHp(int32_t obj_id);
 extern int32_t BtlCharApi_GetHpMax(int32_t obj_id);
 extern int32_t BtlCharApi_GetKi(int32_t obj_id);
@@ -114,6 +115,7 @@ static ScFighterAsset g_fighters[2];
 static int g_assets_ok = 0;
 static int32_t g_stage_id = -1;
 static int32_t g_loaded_chara[2] = { -1, -1 };
+static int32_t g_tried_chara[2] = { -1, -1 };
 static int g_hud_ok = 0;
 static ScInputConfig g_input_cfg;
 static uint32_t g_drawn_touch_mask = 0xFFFFFFFFu;
@@ -475,6 +477,67 @@ static void capture_top_ppm(u32 frame_idx) {
     fclose(fp);
 }
 
+static void capture_bottom_ppm(u32 frame_idx) {
+    if (!g_cap_enabled) {
+        return;
+    }
+    uint8_t *fb = gfxGetFramebuffer(GFX_BOTTOM, GFX_LEFT, NULL, NULL);
+    if (fb == NULL) {
+        return;
+    }
+    GSPGPU_FramebufferFormat fmt = gfxGetScreenFormat(GFX_BOTTOM);
+    char path[128];
+    snprintf(path, sizeof(path), BASE_SD_DIR "/cap_bot_%04lu.ppm", (unsigned long)frame_idx);
+    FILE *fp = fopen(path, "wb");
+    if (fp == NULL) {
+        return;
+    }
+    setvbuf(fp, NULL, _IOFBF, 64u << 10);
+    fprintf(fp, "P6\n320 240\n255\n");
+
+    uint8_t row_rgb[320 * 3];
+    for (int y = 0; y < 240; ++y) {
+        int src_col = 239 - y;
+        for (int x = 0; x < 320; ++x) {
+            uint32_t idx = (uint32_t)(x * 240 + src_col);
+            if (fmt == GSP_RGB565_OES) {
+                uint16_t p = ((const uint16_t *)fb)[idx];
+                row_rgb[x * 3 + 0] = (uint8_t)(((p >> 11) & 0x1Fu) * 255u / 31u);
+                row_rgb[x * 3 + 1] = (uint8_t)(((p >> 5) & 0x3Fu) * 255u / 63u);
+                row_rgb[x * 3 + 2] = (uint8_t)((p & 0x1Fu) * 255u / 31u);
+            } else {
+                const uint8_t *px = fb + (size_t)idx * 3u;
+                row_rgb[x * 3 + 0] = px[2];
+                row_rgb[x * 3 + 1] = px[1];
+                row_rgb[x * 3 + 2] = px[0];
+            }
+        }
+        fwrite(row_rgb, 1u, sizeof(row_rgb), fp);
+    }
+    fclose(fp);
+}
+
+static void maybe_hotswap_fighter(int side, int32_t obj_id) {
+    int32_t want = BtlCharApi_GetChara(obj_id);
+    if (want < 0 || want == g_loaded_chara[side] || want == g_tried_chara[side]) {
+        return;
+    }
+    g_tried_chara[side] = want;
+    char p_geo[128];
+    char p_tex[128];
+    snprintf(p_geo, sizeof(p_geo), BASE_SD_DIR "/fighter_%03d.scmdl", (int)want);
+    snprintf(p_tex, sizeof(p_tex), BASE_SD_DIR "/fighter_%03d.sctex", (int)want);
+    ScFighterAsset next_f;
+    memset(&next_f, 0, sizeof(next_f));
+    if (sc_fighter_load(p_geo, p_tex, &next_f)) {
+        if (g_loaded_chara[side] >= 0) {
+            sc_fighter_free(&g_fighters[side]);
+        }
+        g_fighters[side] = next_f;
+        g_loaded_chara[side] = want;
+    }
+}
+
 // ---- Live BT3 pad + snd + frame hooks ----
 
 static void live_snd_hook(int32_t mask, uint32_t id, uint32_t volume, uint32_t pan) {
@@ -568,9 +631,14 @@ static int32_t live_frame_hook(void) {
         Mtx_Multiply(&mvp_sky, &proj_sky, &view_sky);
         Mtx_Multiply(&mvp_world, &proj_world, &view_world);
 
+        int32_t oid0 = BattleSide_GetObjId(0);
+        int32_t oid1 = BattleSide_GetObjId(1);
+        maybe_hotswap_fighter(0, oid0);
+        maybe_hotswap_fighter(1, oid1);
+
         tris += draw_stage_pass(&mvp_sky, &mvp_world, &view_world);
-        tris += draw_fighter_live(&g_fighters[0], BattleSide_GetObjId(0), &mvp_world);
-        tris += draw_fighter_live(&g_fighters[1], BattleSide_GetObjId(1), &mvp_world);
+        tris += draw_fighter_live(&g_fighters[0], oid0, &mvp_world);
+        tris += draw_fighter_live(&g_fighters[1], oid1, &mvp_world);
 
         C3D_BindProgram(&g_sh_stage.prog);
         C3D_SetAttrInfo(&g_attr_stage);
@@ -635,8 +703,10 @@ static int32_t live_frame_hook(void) {
     }
 
     if (g_cap_enabled) {
-        if (g_live_frames == 60u ||
-            (seq_now == 2 && g_live_frames == 460u) ||
+        if (g_live_frames == 60u) {
+            capture_top_ppm(g_live_frames);
+            capture_bottom_ppm(g_live_frames);
+        } else if ((seq_now == 2 && g_live_frames == 460u) ||
             (seq_now == 3 && (g_live_fight_frames == 15u || g_live_fight_frames == 90u || g_live_fight_frames == 180u))) {
             capture_top_ppm(g_live_frames);
         }
@@ -663,10 +733,11 @@ static int32_t live_frame_hook(void) {
             FILE *tfp = fopen(BASE_SD_DIR "/live_telemetry.txt", "a");
             if (tfp != NULL) {
                 fprintf(tfp,
-                        "stg=%d frm=%lu fight=%lu seq=%d fps=%.1f ms=%.1f sim=%.1f cpu=%.1f gpu=%.1f tris=%lu hp0=%d hp1=%d ki0=%d ki1=%d heap_pk_kib=%lu lin_free_kib=%lu\n",
+                        "stg=%d frm=%lu fight=%lu seq=%d fps=%.1f ms=%.1f sim=%.1f cpu=%.1f gpu=%.1f tris=%lu hp0=%d hp1=%d ki0=%d ki1=%d ndsp=%u sfx=%lu heap_pk_kib=%lu lin_free_kib=%lu\n",
                         (int)g_stage_id, (unsigned long)g_live_frames, (unsigned long)g_live_fight_frames, (int)seq,
                         g_live_fps, g_live_ms, g_live_sim_ms, (double)C3D_GetProcessingTime(), (double)C3D_GetDrawingTime(),
                         (unsigned long)g_live_last_tris, (int)hp0, (int)hp1, (int)ki0, (int)ki1,
+                        (unsigned)g_audio.ndsp_available, (unsigned long)g_audio.sfx_played,
                         (unsigned long)(sc_bt3_heap_peak() >> 10), (unsigned long)(linearSpaceFree() >> 10));
                 fclose(tfp);
             }
@@ -751,10 +822,10 @@ static int run_live_battle(const ScMatchConfig *cfg) {
     g_live_user_quit = 0;
     g_last_hp[0] = 40000;
     g_last_hp[1] = 40000;
+    g_tried_chara[0] = g_loaded_chara[0];
+    g_tried_chara[1] = g_loaded_chara[1];
 
-    /* Switch bottom screen to BGR8 touch shortcut grid during combat. */
-    gfxSetScreenFormat(GFX_BOTTOM, GSP_BGR8_OES);
-    gfxSetDoubleBuffering(GFX_BOTTOM, false);
+    /* Draw labeled combat touch shortcut grid onto bottom framebuffer (format-safe). */
     g_drawn_touch_mask = 0xFFFFFFFFu;
     sc_input_draw_touch_grid_bottom(&g_input_cfg, 0u);
     gfxFlushBuffers();
@@ -1047,6 +1118,9 @@ int main(void) {
             while (aptMainLoop()) {
                 if (dirty) {
                     sc_menu_draw_bottom(&menu);
+                    printf("\x1b[24;1HDSP: %s  SFX: %s",
+                           g_audio.ndsp_available ? "OK" : "NO dspfirm.cdc",
+                           g_sfx_bank.loaded ? "OK" : "NONE");
                     if (status_msg != NULL) {
                         printf("\x1b[25;1H%s", status_msg);
                     }
