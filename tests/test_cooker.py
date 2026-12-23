@@ -673,6 +673,35 @@ class RosterScalingCookerTests(unittest.TestCase):
             total_tris += len(part.indices) // 3
         self.assertEqual(total_tris, 10)
 
+    def test_cook_all_sim_ids_and_batch_audio(self) -> None:
+        import cook_audio
+
+        ids = cooker.sim_roster_file_ids([0, 8], [0, 1])
+        # Common battle SE, stage 0 & 8 SE, and fighter 0, 1 + auto-added transform 2 voice banks.
+        for expected in (0x14A, 0x14E + 0, 0x14E + 8, 0xBDA + 0, 0xBDA + 1, 0xBDA + 2):
+            self.assertIn(expected, ids)
+
+        bank_raw = cook_audio.build_synthetic_vag_bank(sample_rate=22050)
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = pathlib.Path(tmp)
+            sim_p1 = tmp_path / "sim" / "pzs3us1"
+            sim_p1.mkdir(parents=True)
+            for fid in (0x14A, 0x14E + 0, 0xBDA + 0, 0xBDA + 1):
+                _, idx = cooker.map_file_id(fid)
+                (sim_p1 / f"{idx:05d}.bin").write_bytes(bank_raw)
+
+            out_dir = tmp_path / "out"
+            banks, total_bytes = cooker.cook_roster_audio(
+                tmp_path / "sim", out_dir, stage_ids=[0], fighter_ids=[0, 1], dst_rate=22050, highpass_hz=120.0
+            )
+            self.assertEqual(banks, 4)
+            self.assertGreater(total_bytes, 0)
+            for fname in ("sfx_common.scaud", "sfx_stage_00.scaud", "sfx_voice_000.scaud", "sfx_voice_001.scaud"):
+                p = out_dir / fname
+                self.assertTrue(p.is_file(), f"Missing {fname}")
+                res = subprocess.run([str(C_VALIDATOR), "--scad", str(p)], check=False, capture_output=True, text=True)
+                self.assertEqual(res.returncode, 0, res.stderr)
+
 
 if __name__ == "__main__":
     unittest.main()
