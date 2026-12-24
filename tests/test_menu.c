@@ -122,10 +122,19 @@ static void test_catalog_lookups(void) {
     assert(strcmp(sc_menu_fighter_name(999u), "Unknown") == 0);
 }
 
+static void test_pause_overlay_hit_test(void) {
+    assert(sc_menu_pause_hit_test(160u, 120u) == 1); // Resume button
+    assert(sc_menu_pause_hit_test(160u, 170u) == 2); // Exit button
+    assert(sc_menu_pause_hit_test(10u, 120u) == 0);  // Left margin
+    assert(sc_menu_pause_hit_test(160u, 20u) == 0);  // Header area
+    assert(sc_menu_pause_hit_test(160u, 230u) == 0); // Footer area
+}
+
 int main(void) {
     test_full_dpad_flow_and_rematch();
     test_touch_navigation_and_quit();
     test_catalog_lookups();
+    test_pause_overlay_hit_test();
     printf("test_menu: PASS\n");
     return 0;
 }

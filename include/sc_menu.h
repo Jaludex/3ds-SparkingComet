@@ -109,9 +109,16 @@ ScMenuAction sc_menu_update(ScMenuState *menu, const ScMenuInput *in);
 /* Copy the validated current ScMatchConfig out of the menu. */
 void sc_menu_get_config(const ScMenuState *menu, ScMatchConfig *out_cfg);
 
+/* Hit-test the bottom-screen pause overlay: 1=Resume, 2=Exit to Menu, 0=none. */
+int sc_menu_pause_hit_test(uint16_t tx, uint16_t ty);
+
 #ifdef __3DS__
-/* Render current menu screen to the depthless bottom console (0 extra VRAM). */
+/* Render current menu screen graphically to the depthless 320x240 bottom framebuffer (0 extra VRAM). */
 void sc_menu_draw_bottom(const ScMenuState *menu);
+void sc_menu_draw_bottom_status(const ScMenuState *menu, int dsp_ok, int sfx_ok, const char *status_msg);
+
+/* Render the stylized in-battle pause overlay onto the 320x240 bottom framebuffer. */
+void sc_menu_draw_pause_bottom(const ScMatchConfig *cfg);
 #endif
 
 #endif /* SC_MENU_H */

@@ -149,6 +149,10 @@ static ScInputConfig g_input_cfg;
 static uint32_t g_drawn_touch_mask = 0xFFFFFFFFu;
 static int32_t g_last_hp[2] = { 40000, 40000 };
 static int g_live_user_quit = 0;
+static int g_live_paused = 0;
+static int g_drawn_paused = 0;
+static uint8_t g_pause_prev_touch = 0u;
+static ScMatchConfig g_live_match_cfg;
 static ScAudioSystem g_audio;
 static ScAudioBank g_sfx_common;
 static ScAudioBank g_sfx_stage;
@@ -930,6 +934,9 @@ static void live_snd_hook(int32_t mask, uint32_t id, uint32_t volume, uint32_t p
 }
 
 static void live_snd_ctrl_hook(ScSndCtrlOp op, int32_t arg0, int32_t arg1) {
+    if (op == SC_SND_OP_SET_PAUSE) {
+        g_live_paused = (arg1 != 0);
+    }
     if (!g_audio_ok) {
         return;
     }
@@ -964,6 +971,32 @@ static int live_pad_hook(int32_t socket, uint8_t data[18]) {
     sc_input_poll_3ds(&in3ds);
     sc_input_map_3ds_to_ps2(&in3ds, &g_input_cfg, &ps2);
 
+    if (g_live_paused) {
+        if (!g_drawn_paused) {
+            sc_menu_draw_pause_bottom(&g_live_match_cfg);
+            gfxFlushBuffers();
+            g_drawn_paused = 1;
+        }
+        /* Ignore combat touch shortcuts while paused; handle pause menu touch buttons instead. */
+        ps2.touch_zones_mask = 0u;
+        if (in3ds.touch_active && !g_pause_prev_touch) {
+            int hit = sc_menu_pause_hit_test(in3ds.touch_x, in3ds.touch_y);
+            if (hit == 1) {
+                ps2.held |= SC_PS2_START;
+            } else if (hit == 2) {
+                g_live_user_quit = 1;
+            }
+        }
+        g_pause_prev_touch = in3ds.touch_active;
+        sc_input_to_ps2_report(&ps2, data);
+        return 1;
+    }
+    g_pause_prev_touch = 0u;
+    if (g_drawn_paused) {
+        g_drawn_paused = 0;
+        g_drawn_touch_mask = 0xFFFFFFFFu;
+    }
+
     /* Forward PAD_START on B during stage/character intro so B skips intro cleanly. */
     if (gBtlSeq != NULL && gBtlSeq->state < 2 &&
         ((in3ds.keys_held & SC_3DS_KEY_B) || (g_cap_enabled && (g_live_frames & 1u) != 0u))) {
@@ -997,7 +1030,7 @@ static int32_t live_frame_hook(void) {
     if (g_live_hook_exit_tick != 0u) {
         g_live_sim_ms = (float)(enter_tick - g_live_hook_exit_tick) / (float)CPU_TICKS_PER_MSEC;
     }
-    if (!aptMainLoop()) {
+    if (!aptMainLoop() || g_live_user_quit) {
         g_live_user_quit = 1;
         return 1 | 2;
     }
@@ -1305,6 +1338,10 @@ static int run_live_battle(const ScMatchConfig *cfg) {
     g_live_fight_frames = 0u;
     g_live_hook_exit_tick = 0u;
     g_live_user_quit = 0;
+    g_live_paused = 0;
+    g_drawn_paused = 0;
+    g_pause_prev_touch = 0u;
+    g_live_match_cfg = *cfg;
     g_last_hp[0] = 40000;
     g_last_hp[1] = 40000;
     g_tried_chara[0] = g_loaded_chara[0];
@@ -1616,15 +1653,12 @@ int main(void) {
         } else {
             int dirty = 1;
             const char *status_msg = NULL;
+            float menu_anim_t = 0.0f;
+            ScMenuScreen prev_screen = menu.screen;
             while (aptMainLoop()) {
                 if (dirty) {
-                    sc_menu_draw_bottom(&menu);
-                    printf("\x1b[24;1HDSP: %s  SFX: %s",
-                           g_audio.ndsp_available ? "OK" : "NO dspfirm.cdc",
-                           g_sfx_common.loaded ? "OK" : "NONE");
-                    if (status_msg != NULL) {
-                        printf("\x1b[25;1H%s", status_msg);
-                    }
+                    sc_menu_draw_bottom_status(&menu, g_audio.ndsp_available,
+                                               g_sfx_common.loaded, status_msg);
                     gfxFlushBuffers();
                     dirty = 0;
                 }
@@ -1647,16 +1681,59 @@ int main(void) {
                     status_msg = NULL;
                     act = sc_menu_update(&menu, &min);
                     dirty = 1;
+                    /* Refresh 3D top-screen stage/fighter preview when advancing selection steps. */
+                    if (menu.screen != prev_screen &&
+                        (menu.screen == SC_MENU_SCREEN_CHARA_P2 ||
+                         menu.screen == SC_MENU_SCREEN_STAGE ||
+                         menu.screen == SC_MENU_SCREEN_OPTIONS)) {
+                        ScMatchConfig prev_cfg;
+                        sc_menu_get_config(&menu, &prev_cfg);
+                        (void)load_match_assets(&prev_cfg);
+                    }
+                    prev_screen = menu.screen;
                 }
 
-                /* Keep top screen cleared while navigating the bottom menu. */
+                /* Live 3D arena + fighters showcase on the top screen while browsing menus. */
+                menu_anim_t += 1.0f / 30.0f;
                 C3D_FrameBegin(C3D_FRAME_SYNCDRAW);
                 C3D_RenderTargetClear(g_top, C3D_CLEAR_ALL, CLEAR_COLOR, 0);
-                if (g_audio_ok) {
-        sc_audio_tick(&g_audio, &g_sfx_common);
-    }
+                C3D_FrameDrawOn(g_top);
+                if (g_assets_ok) {
+                    float yaw = 0.35f * sinf(menu_anim_t * 0.45f);
+                    float dist = 48.0f;
+                    float target_y = 11.0f;
+                    float cam_x = dist * sinf(yaw);
+                    float cam_y = target_y + 7.5f;
+                    float cam_z = dist * cosf(yaw);
+                    C3D_FVec up = FVec3_New(0.0f, 1.0f, 0.0f);
+                    C3D_Mtx view_sky, view_world, mvp_sky, mvp_world;
+                    Mtx_LookAt(&view_sky, FVec3_New(0.0f, 0.0f, 0.0f),
+                               FVec3_New(-cam_x, -cam_y + target_y, -cam_z), up, false);
+                    Mtx_LookAt(&view_world, FVec3_New(cam_x, cam_y, cam_z),
+                               FVec3_New(0.0f, target_y, 0.0f), up, false);
+                    Mtx_Multiply(&mvp_sky, &g_proj_sky, &view_sky);
+                    Mtx_Multiply(&mvp_world, &g_proj_world, &view_world);
+                    (void)draw_stage_pass(&mvp_sky, &mvp_world, &view_world);
 
-    C3D_FrameEnd(0);
+                    C3D_Mtx m0, m1, mvp0, mvp1;
+                    Mtx_Identity(&m0);
+                    Mtx_Translate(&m0, -13.0f, 0.0f, 0.0f, true);
+                    Mtx_RotateY(&m0, C3D_AngleFromDegrees(80.0f), true);
+                    Mtx_Multiply(&mvp0, &mvp_world, &m0);
+                    (void)draw_fighter_idle(&g_fighters[0], &mvp0, menu_anim_t);
+
+                    Mtx_Identity(&m1);
+                    Mtx_Translate(&m1, 13.0f, 0.0f, 0.0f, true);
+                    Mtx_RotateY(&m1, C3D_AngleFromDegrees(-80.0f), true);
+                    Mtx_Multiply(&mvp1, &mvp_world, &m1);
+                    (void)draw_fighter_idle(&g_fighters[1], &mvp1, menu_anim_t + 1.4f);
+
+                    draw_hud_portraits();
+                }
+                if (g_audio_ok) {
+                    sc_audio_tick(&g_audio, &g_sfx_common);
+                }
+                C3D_FrameEnd(0);
 
                 if (act == SC_MENU_ACT_QUIT) {
                     break;
@@ -1670,7 +1747,6 @@ int main(void) {
                         continue;
                     }
                     int ok = run_live_battle(&cfg);
-                    consoleInit(GFX_BOTTOM, NULL);
                     if (!ok) {
                         status_msg = "Missing sim AFS file for selection.";
                     } else if (!g_live_user_quit) {
@@ -1680,6 +1756,7 @@ int main(void) {
                     } else {
                         sc_menu_enter_post_match(&menu, -1);
                     }
+                    prev_screen = menu.screen;
                     dirty = 1;
                 }
             }
