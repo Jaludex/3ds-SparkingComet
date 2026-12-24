@@ -25,7 +25,8 @@ MAKEROM     ?= $(shell command -v makerom 2>/dev/null)
 
 # ---- 3DS sources & flags (C11, ARMv6K hard-float, strict 0-warning policy) ----
 3DS_C_SRCS  := src/main_3ds.c src/sc_formats.c src/pica_assets.c src/bt3_platform.c src/sc_vfx.c \
-               src/sc_input.c src/sc_hud.c src/sc_menu.c src/sc_audio.c
+               src/sc_input.c src/sc_hud.c src/sc_menu.c src/sc_audio.c \
+               src/sc_menu_bridge.c src/sc_menu_gfx.c
 3DS_SHADERS := src/fighter_skin2.v.pica src/stage.v.pica src/hud_2d.v.pica
 
 3DS_OBJS    := $(patsubst %.c,$(BUILD_3DS)/%.o,$(3DS_C_SRCS))
@@ -83,17 +84,24 @@ BT3_DATA_ASM    := $(wildcard third_party/bt3/data/*.s)
 BT3_DATA_3DS_O  := $(patsubst third_party/bt3/data/%.s,$(BUILD_3DS)/bt3/data/%.o,$(BT3_DATA_ASM))
 BT3_SYS_SRCS    := $(wildcard third_party/bt3/src/sys/*.c)
 BT3_BTL_SRCS    := $(wildcard third_party/bt3/src/battle/*.c)
+BT3_MENU_SRCS   := $(wildcard third_party/bt3/src/menu/*.c)
 BT3_CORE_SRCS   := $(BT3_SYS_SRCS) $(BT3_BTL_SRCS)
 BT3_CORE_FLAGS  := -std=gnu89 -O2 -g -fno-strict-aliasing -fsigned-char -fno-delete-null-pointer-checks \
                    -fwrapv -fcommon -ffp-contract=off -w -DSPARKING_ILP32 \
                    -Ithird_party/bt3/include -Ithird_party/bt3/include/port \
                    -include include/compat/port_compat.h
+BT3_MENU_FLAGS  := -std=gnu89 -O2 -g -fno-strict-aliasing -fsigned-char -fno-delete-null-pointer-checks \
+                   -fwrapv -fcommon -ffp-contract=off -w -DSPARKING_ILP32 \
+                   -Ithird_party/bt3/include -Ithird_party/bt3/include/port \
+                   -include include/compat/menu_compat.h
 
 BT3_ARM_OWN     := third_party/bt3/data/sc_data_manifest.c third_party/bt3/port/sc_vu0_glue.c
 BT3_ARM_OWN_O   := $(patsubst %.c,$(BUILD_3DS)/bt3/%.o,$(BT3_ARM_OWN))
 BT3_ARM_VEN_O   := $(patsubst %.c,$(BUILD_3DS)/bt3/%.o,$(VU0_VENDOR_SRCS))
 BT3_ARM_CORE_O  := $(patsubst %.c,$(BUILD_3DS)/bt3/%.o,$(BT3_CORE_SRCS))
+BT3_ARM_MENU_O  := $(patsubst %.c,$(BUILD_3DS)/bt3/%.o,$(BT3_MENU_SRCS))
 BT3_ARM_LIB     := $(BUILD_3DS)/bt3/libbt3core.a
+BT3_ARM_MENU_LIB := $(BUILD_3DS)/bt3/libbt3menu.a
 BT3_ARM_CHECK   := $(BUILD_3DS)/bt3_core_check.elf
 BT3_ARM_HEADLESS_ELF := $(BUILD_3DS)/bt3_headless.elf
 BT3_ARM_HEADLESS     := $(BUILD_3DS)/bt3_headless.3dsx
@@ -126,8 +134,8 @@ $(BUILD_3DS)/%.o: %.c $(SHBIN_H)
 	@mkdir -p $(dir $@)
 	$(ARM_CC) $(3DS_CFLAGS) -c $< -o $@
 
-$(BUILD_3DS)/$(TARGET).elf: $(3DS_OBJS) $(SHBIN_OBJS) $(BT3_ARM_LIB)
-	$(ARM_CC) $(3DS_LDFLAGS) $^ $(3DS_LIBS) -o $@
+$(BUILD_3DS)/$(TARGET).elf: $(3DS_OBJS) $(SHBIN_OBJS) $(BT3_ARM_MENU_LIB) $(BT3_ARM_LIB)
+	$(ARM_CC) $(3DS_LDFLAGS) $(3DS_OBJS) $(SHBIN_OBJS) -Wl,--start-group $(BT3_ARM_MENU_LIB) $(BT3_ARM_LIB) -Wl,--end-group $(3DS_LIBS) -o $@
 
 $(BUILD_3DS)/$(TARGET).smdh: meta/icon.png
 	@mkdir -p $(dir $@)
@@ -190,7 +198,15 @@ $(BT3_ARM_CORE_O): $(BUILD_3DS)/bt3/%.o: %.c
 	@mkdir -p $(dir $@)
 	$(ARM_CC) $(BT3_CORE_FLAGS) $(3DS_ARCH) -D__3DS__ -I$(dir $<) -ffunction-sections -fdata-sections -c $< -o $@
 
+$(BT3_ARM_MENU_O): $(BUILD_3DS)/bt3/%.o: %.c
+	@mkdir -p $(dir $@)
+	$(ARM_CC) $(BT3_MENU_FLAGS) $(3DS_ARCH) -D__3DS__ -I$(dir $<) -ffunction-sections -fdata-sections -c $< -o $@
+
 $(BT3_ARM_LIB): $(BT3_DATA_3DS_O) $(BT3_ARM_OWN_O) $(BT3_ARM_VEN_O) $(BT3_ARM_CORE_O)
+	@rm -f $@
+	$(ARM_PREFIX)ar rcs $@ $^
+
+$(BT3_ARM_MENU_LIB): $(BT3_ARM_MENU_O)
 	@rm -f $@
 	$(ARM_PREFIX)ar rcs $@ $^
 

@@ -13,6 +13,14 @@ void ColorFade_Draw(void) {
 
     fade->a = fade->alpha > COLOR_FADE_MAX ? COLOR_FADE_MAX : (fade->alpha < 0 ? 0 : fade->alpha);
     if (gColorFade.a != 0) {
+#ifdef __3DS__
+        {
+            extern s32 Sc_MenuColorFadeHook(s32 r, s32 g, s32 b, s32 a);
+            if (Sc_MenuColorFadeHook(gColorFade.r, gColorFade.g, gColorFade.b, gColorFade.a)) {
+                return;
+            }
+        }
+#endif
         Gfx_AddDefaultEnv();
         p = Dma_BeginDirect();
         p[0] = GIF_TAG(2, 1, 1);

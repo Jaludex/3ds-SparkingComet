@@ -15,6 +15,8 @@
 #include "sc_hud.h"
 #include "sc_input.h"
 #include "sc_menu.h"
+#include "sc_menu_bridge.h"
+#include "sc_menu_gfx.h"
 #include "sc_vfx.h"
 #include "stage_shbin.h"
 
@@ -69,6 +71,7 @@ extern void BattleSetup_SetMember(int32_t side_no, int32_t idx, int32_t chara, i
                                   int32_t variant, int32_t cpu_level, float health, void *items);
 extern void BattleSetup_Finish(void);
 extern int32_t Battle_Main(void);
+extern int32_t Progress_Main(int32_t arg);
 
 typedef struct ScBtlSeqView {
     int32_t state;
@@ -152,6 +155,7 @@ static C3D_Mtx g_hud_ortho_mtx;
 static int g_assets_ok = 0;
 static int32_t g_stage_id = -1;
 static int32_t g_loaded_chara[2] = { -1, -1 };
+static int32_t g_loaded_costume[2] = { -1, -1 };
 static int32_t g_tf_chara[2] = { -1, -1 };
 static int32_t g_tried_chara[2] = { -1, -1 };
 static int g_hud_ok = 0;
@@ -159,8 +163,13 @@ static ScInputConfig g_input_cfg;
 static uint32_t g_drawn_touch_mask = 0xFFFFFFFFu;
 static int32_t g_last_hp[2] = { 40000, 40000 };
 static int g_live_user_quit = 0;
+static int g_menu_user_quit = 0;
+static uint32_t g_menu_frames = 0u;
+static jmp_buf g_menu_exit_jmp;
 static ScAudioSystem g_audio;
 static ScAudioBank g_sfx_common;
+static ScAudioBank g_sfx_sys;
+static ScAudioBank g_sfx_menu;
 static ScAudioBank g_sfx_stage;
 static ScAudioBank g_sfx_voice[2];
 static ScAudioBank g_tf_voice_cache[2];
@@ -177,6 +186,7 @@ static C3D_AttrInfo g_attr_fighter;
 
 static uint8_t *g_cap_buf = NULL;
 static int g_cap_enabled = 0;
+static int g_menu_cap_enabled = 0;
 static u32 g_live_frames = 0u;
 static u32 g_live_fight_frames = 0u;
 static u64 g_live_prev_tick = 0u;
@@ -490,7 +500,7 @@ static u32 draw_fighter_live(ScFighterAsset *f, int32_t obj_id, const C3D_Mtx *m
 // ---- Frame capture (only active when capture_frames.flag exists on SDMC) ----
 
 static void capture_top_ppm(u32 frame_idx) {
-    if (!g_cap_enabled || g_cap_buf == NULL || g_top == NULL) {
+    if ((!g_cap_enabled && !g_menu_cap_enabled) || g_cap_buf == NULL || g_top == NULL) {
         return;
     }
     C3D_SyncDisplayTransfer(
@@ -523,7 +533,7 @@ static void capture_top_ppm(u32 frame_idx) {
 }
 
 static void capture_bottom_ppm(u32 frame_idx) {
-    if (!g_cap_enabled) {
+    if (!g_cap_enabled && !g_menu_cap_enabled) {
         return;
     }
     uint8_t *fb = gfxGetFramebuffer(GFX_BOTTOM, GFX_LEFT, NULL, NULL);
@@ -1222,13 +1232,13 @@ static int32_t live_frame_hook(void) {
         g_live_fight_frames++;
     }
 
-    if (g_cap_enabled) {
+    if (g_cap_enabled || g_menu_cap_enabled) {
         static u32 s_vfx_caps = 0u;
         static u32 s_last_vfx_cap_frm = 0u;
         if (g_live_frames == 60u) {
             capture_top_ppm(g_live_frames);
             capture_bottom_ppm(g_live_frames);
-        } else if (seq_now == 3 && vfx_tris >= 24u && s_vfx_caps < 3u &&
+        } else if (g_cap_enabled && seq_now == 3 && vfx_tris >= 24u && s_vfx_caps < 3u &&
                    (g_live_frames - s_last_vfx_cap_frm) >= 45u) {
             capture_top_ppm(g_live_frames);
             s_vfx_caps++;
@@ -1316,6 +1326,61 @@ static int32_t default_transform_target(int32_t chara_id) {
     }
 }
 
+static void clear_bottom_screen_blank(void) {
+    for (int i = 0; i < 2; ++i) {
+        u16 bw = 0u, bh = 0u;
+        u8 *fb = gfxGetFramebuffer(GFX_BOTTOM, GFX_LEFT, &bw, &bh);
+        if (fb != NULL && bw > 0u && bh > 0u) {
+            memset(fb, 0, (size_t)bw * (size_t)bh * 3u);
+        }
+        gfxFlushBuffers();
+        gfxSwapBuffers();
+    }
+}
+
+static void unload_combat_assets_for_menu(void) {
+    C3D_FrameSync();
+    C3D_TexBind(0, NULL);
+    if (g_stage_id >= 0) {
+        sc_stage_free(&g_stage);
+        g_stage_id = -1;
+    }
+    for (int s = 0; s < 2; ++s) {
+        if (g_loaded_chara[s] >= 0) {
+            sc_fighter_free(&g_fighters[s]);
+            g_loaded_chara[s] = -1;
+            g_loaded_costume[s] = -1;
+        }
+        if (g_tf_chara[s] >= 0) {
+            sc_fighter_free(&g_tf_cache[s]);
+            g_tf_chara[s] = -1;
+        }
+        if (g_portrait_chara[s] >= 0) {
+            sc_tex_pack_free(&g_portraits[s]);
+            g_portrait_chara[s] = -1;
+        }
+        if (g_tf_portrait_chara[s] >= 0) {
+            sc_tex_pack_free(&g_tf_portraits[s]);
+            g_tf_portrait_chara[s] = -1;
+        }
+    }
+}
+
+static int load_fighter_with_costume(int32_t chara_id, int32_t costume, ScFighterAsset *out) {
+    char p_geo[128];
+    char p_tex[128];
+    if (costume > 0) {
+        snprintf(p_geo, sizeof(p_geo), BASE_SD_DIR "/fighter_%03d_c%d.scmdl", (int)chara_id, (int)costume);
+        snprintf(p_tex, sizeof(p_tex), BASE_SD_DIR "/fighter_%03d_c%d.sctex", (int)chara_id, (int)costume);
+        if (sc_fighter_load(p_geo, p_tex, out)) {
+            return 1;
+        }
+    }
+    snprintf(p_geo, sizeof(p_geo), BASE_SD_DIR "/fighter_%03d.scmdl", (int)chara_id);
+    snprintf(p_tex, sizeof(p_tex), BASE_SD_DIR "/fighter_%03d.sctex", (int)chara_id);
+    return sc_fighter_load(p_geo, p_tex, out);
+}
+
 static int load_match_assets(const ScMatchConfig *cfg) {
     char p_geo[128];
     char p_tex[128];
@@ -1338,26 +1403,28 @@ static int load_match_assets(const ScMatchConfig *cfg) {
 
     for (int s = 0; s < 2; ++s) {
         int32_t want = (int32_t)cfg->chara[s];
-        if (g_loaded_chara[s] != want) {
-            if (g_tf_chara[s] == want) {
+        int32_t want_costume = (int32_t)cfg->costume[s];
+        if (g_loaded_chara[s] != want || g_loaded_costume[s] != want_costume) {
+            if (g_tf_chara[s] == want && want_costume == 0) {
                 /* Already in transform cache: O(1) swap! */
                 ScFighterAsset tmp = g_fighters[s];
                 int32_t prev = g_loaded_chara[s];
                 g_fighters[s] = g_tf_cache[s];
                 g_loaded_chara[s] = want;
+                g_loaded_costume[s] = 0;
                 g_tf_cache[s] = tmp;
                 g_tf_chara[s] = prev;
             } else {
                 if (g_loaded_chara[s] >= 0) {
                     sc_fighter_free(&g_fighters[s]);
                     g_loaded_chara[s] = -1;
+                    g_loaded_costume[s] = -1;
                 }
-                snprintf(p_geo, sizeof(p_geo), BASE_SD_DIR "/fighter_%03u.scmdl", (unsigned)want);
-                snprintf(p_tex, sizeof(p_tex), BASE_SD_DIR "/fighter_%03u.sctex", (unsigned)want);
-                if (!sc_fighter_load(p_geo, p_tex, &g_fighters[s])) {
+                if (!load_fighter_with_costume(want, want_costume, &g_fighters[s])) {
                     return 0;
                 }
                 g_loaded_chara[s] = want;
+                g_loaded_costume[s] = want_costume;
             }
         }
         int32_t tf = default_transform_target(want);
@@ -1366,9 +1433,7 @@ static int load_match_assets(const ScMatchConfig *cfg) {
                 sc_fighter_free(&g_tf_cache[s]);
                 g_tf_chara[s] = -1;
             }
-            snprintf(p_geo, sizeof(p_geo), BASE_SD_DIR "/fighter_%03d.scmdl", (int)tf);
-            snprintf(p_tex, sizeof(p_tex), BASE_SD_DIR "/fighter_%03d.sctex", (int)tf);
-            if (sc_fighter_load(p_geo, p_tex, &g_tf_cache[s])) {
+            if (load_fighter_with_costume(tf, want_costume, &g_tf_cache[s])) {
                 g_tf_chara[s] = tf;
             }
         }
@@ -1495,6 +1560,319 @@ static int run_live_battle(const ScMatchConfig *cfg) {
     }
     sc_bt3_shutdown();
     return 1;
+}
+
+static void menu_snd_hook(int32_t mask, uint32_t id, uint32_t volume, uint32_t pan,
+                          int32_t handle, int32_t loop) {
+    if (!g_audio_ok) {
+        return;
+    }
+    const ScAudioBank *bank = NULL;
+    uint32_t bank_mask = 0u;
+    if ((mask & 0x02) && g_sfx_sys.loaded) {
+        bank = &g_sfx_sys;
+        bank_mask = 0x02u;
+    } else if ((mask & 0x04) && g_sfx_menu.loaded) {
+        bank = &g_sfx_menu;
+        bank_mask = 0x04u;
+    } else if (g_sfx_common.loaded) {
+        bank = &g_sfx_common;
+        bank_mask = 0x04u;
+    }
+    if (bank != NULL && bank->loaded) {
+        (void)sc_audio_play_voice(&g_audio, bank, bank_mask, id,
+                                  (uint8_t)volume, (uint8_t)pan, handle, loop);
+    }
+}
+
+static int menu_pad_hook(int32_t socket, uint8_t data[18]) {
+    if (socket != 0) {
+        return 0;
+    }
+    ScInput3dsState in3ds;
+    ScInputPs2 ps2;
+    memset(&ps2, 0, sizeof(ps2));
+    ps2.lx = SC_PS2_STICK_CENTER;
+    ps2.ly = SC_PS2_STICK_CENTER;
+    ps2.rx = SC_PS2_STICK_CENTER;
+    ps2.ry = SC_PS2_STICK_CENTER;
+
+    sc_input_poll_3ds(&in3ds);
+    uint32_t k = in3ds.keys_held;
+    uint32_t held = 0u;
+
+    /* Natural Nintendo 3DS menu controls -> PS2 BT3 menu buttons:
+     * D-Pad / Circle Pad = cursor, A = Cross (confirm), B = Triangle (back/cancel),
+     * X = Square, Y = Circle, L/R = L1/R1 (page/row), START/SELECT = START/SELECT. */
+    if (k & SC_3DS_KEY_DUP)    held |= SC_PS2_UP;
+    if (k & SC_3DS_KEY_DDOWN)  held |= SC_PS2_DOWN;
+    if (k & SC_3DS_KEY_DLEFT)  held |= SC_PS2_LEFT;
+    if (k & SC_3DS_KEY_DRIGHT) held |= SC_PS2_RIGHT;
+    if (k & SC_3DS_KEY_A)      held |= SC_PS2_CROSS;
+    if (k & SC_3DS_KEY_B)      held |= SC_PS2_TRIANGLE;
+    if (k & SC_3DS_KEY_X)      held |= SC_PS2_SQUARE;
+    if (k & SC_3DS_KEY_Y)      held |= SC_PS2_CIRCLE;
+    if (k & SC_3DS_KEY_L)      held |= SC_PS2_L1;
+    if (k & SC_3DS_KEY_R)      held |= SC_PS2_R1;
+    if (k & SC_3DS_KEY_START)  held |= SC_PS2_START;
+    if (k & SC_3DS_KEY_SELECT) held |= SC_PS2_SELECT;
+
+    if (in3ds.cpad_x < -45)      held |= SC_PS2_LEFT;
+    else if (in3ds.cpad_x > 45)  held |= SC_PS2_RIGHT;
+    if (in3ds.cpad_y > 45)       held |= SC_PS2_UP;
+    else if (in3ds.cpad_y < -45) held |= SC_PS2_DOWN;
+
+    /* Automated visual smoke-test script when capture_menu.flag is present. */
+    if (g_menu_cap_enabled) {
+        /* 0..89: DuelMenu (cap 75).
+         * 90: A on 1P vs COM -> 130: A on Single Battle -> CharSel (cap 230).
+         * 240, 255, 270: RIGHT x3 -> Vegeta (Scouter, col 3, has Base + Great Ape forms).
+         * 290: A -> Form submenu (cap 320)!
+         * 340: A -> Custom Select -> 370: A (Normal) -> Costume submenu (cap 405)!
+         * 425: A confirm P1 -> P2 (Kid Gohan): 460: A -> 495: A -> 530: A -> Stage Select (cap 610)!
+         * 645: A confirm stage -> Battle_Main! */
+        uint32_t f = g_menu_frames;
+        if ((f >= 90u && f <= 92u) ||
+            (f >= 130u && f <= 132u) ||
+            (f >= 290u && f <= 292u) ||
+            (f >= 340u && f <= 342u) ||
+            (f >= 370u && f <= 372u) ||
+            (f >= 425u && f <= 427u) ||
+            (f >= 460u && f <= 462u) ||
+            (f >= 495u && f <= 497u) ||
+            (f >= 530u && f <= 532u) ||
+            (f >= 645u && f <= 647u)) {
+            held |= SC_PS2_CROSS;
+        } else if ((f >= 240u && f <= 242u) ||
+                   (f >= 255u && f <= 257u) ||
+                   (f >= 270u && f <= 272u)) {
+            held |= SC_PS2_RIGHT;
+        }
+    }
+
+    ps2.held = held;
+    sc_input_to_ps2_report(&ps2, data);
+    return 1;
+}
+
+static int32_t menu_frame_hook(int32_t vsyncs) {
+    (void)vsyncs;
+    sc_menu_gfx_render(g_top);
+    g_menu_frames++;
+
+    if (g_menu_cap_enabled && g_cap_buf != NULL) {
+        if (g_menu_frames == 75u || g_menu_frames == 230u ||
+            g_menu_frames == 320u || g_menu_frames == 405u ||
+            g_menu_frames == 610u) {
+            capture_top_ppm(g_menu_frames);
+            if (g_menu_frames == 75u) {
+                capture_bottom_ppm(g_menu_frames);
+            }
+            uint32_t ce = 0u, vb = 0u, fb = 0u, lq = 0u;
+            sc_menu_gfx_get_stats(&ce, &vb, &fb, &lq);
+            FILE *tfp = fopen(BASE_SD_DIR "/live_telemetry.txt", "a");
+            if (tfp != NULL) {
+                fprintf(tfp, "MENU frm=%lu quads=%lu cache=%lu vram_kib=%lu fcram_kib=%lu heap_pk_kib=%lu\n",
+                        (unsigned long)g_menu_frames, (unsigned long)lq, (unsigned long)ce,
+                        (unsigned long)(vb >> 10), (unsigned long)(fb >> 10),
+                        (unsigned long)(sc_bt3_heap_peak() >> 10));
+                fclose(tfp);
+            }
+        }
+        if (g_menu_frames >= 740u) {
+            g_menu_user_quit = 1;
+            longjmp(g_menu_exit_jmp, 1);
+        }
+    }
+
+    sc_menu_gfx_begin_frame();
+    Dma_ResetBuffers();
+    if (g_audio_ok) {
+        sc_audio_tick(&g_audio, &g_sfx_common);
+    }
+    hidScanInput();
+    if (!aptMainLoop()) {
+        g_menu_user_quit = 1;
+        longjmp(g_menu_exit_jmp, 1);
+    }
+    return 1;
+}
+
+static void run_bt3_game_loop(void) {
+    sc_vfs_clear_missing();
+    sc_vfs_set_root(SIM_SD_DIR);
+    sc_bt3_set_heap_size(20u * 1024u * 1024u);
+    sc_bt3_set_seed(0x12345678u);
+
+    Heap_Init();
+    Gfx_Init();
+    Snd_Init();
+    File_Init();
+    Common_Init();
+    Common_LoadBoot();
+    Common_Reload();
+    Progress_Init();
+    Save_Init();
+    Job_Init();
+    Vu0_Init();
+    Rand_SeedFloat(0.1234141f);
+    Rand_Init();
+    Dma_InitBuffers();
+    Dbg_Init();
+    Pad_Init();
+    Font_Init(1);
+    FontIcon_Init();
+    Fade_Init();
+    PadWatch_Init();
+
+    uint32_t unlocked_fighters = 0u;
+    uint32_t unlocked_stages = 0u;
+    sc_menu_bridge_sync_unlocks(BASE_SD_DIR, &unlocked_fighters, &unlocked_stages);
+    sc_menu_bridge_set_boot_mode(38); /* Boot directly into authentic BT3 DuelMenu (mode 38). */
+
+    {
+        FILE *tfp = fopen(BASE_SD_DIR "/live_telemetry.txt", "a");
+        if (tfp != NULL) {
+            fprintf(tfp, "BOOT_MENU mode=38 fighters=%lu stages=%lu\n",
+                    (unsigned long)unlocked_fighters, (unsigned long)unlocked_stages);
+            fclose(tfp);
+        }
+    }
+
+    g_menu_user_quit = 0;
+    while (aptMainLoop() && !g_menu_user_quit) {
+        /* 1. Authentic BT3 Menu phase on top screen; bottom screen stays clean (no combat pad). */
+        clear_bottom_screen_blank();
+        unload_combat_assets_for_menu();
+        C3D_FrameRate(60.0f);
+
+        sc_vfs_clear_missing();
+        sc_vfs_set_missing_hook(live_missing_hook);
+        sc_bt3_set_frame_limit(0, 0);
+        sc_bt3_set_frame_hook(NULL);
+        sc_bt3_set_menu_frame_hook(menu_frame_hook);
+        sc_bt3_set_pad_hook(menu_pad_hook);
+        sc_bt3_set_snd_hook(menu_snd_hook);
+        sc_bt3_set_snd_ctrl_hook(live_snd_ctrl_hook);
+        sc_menu_bridge_clear_selection();
+
+        g_menu_frames = 0u;
+        sc_menu_gfx_set_active(1);
+        sc_menu_gfx_begin_frame();
+
+        if (setjmp(g_live_missing_jmp) != 0) {
+            FILE *tfp = fopen(BASE_SD_DIR "/live_telemetry.txt", "a");
+            if (tfp != NULL) {
+                fprintf(tfp, "MENU_MISSING pt=%d id=%d\n",
+                        (int)g_live_missing_pt, (int)g_live_missing_id);
+                fclose(tfp);
+            }
+            sc_menu_gfx_set_active(0);
+            sc_menu_gfx_clear_cache();
+            sc_bt3_set_menu_frame_hook(NULL);
+            sc_vfs_set_missing_hook(NULL);
+            break;
+        }
+        if (setjmp(g_menu_exit_jmp) != 0) {
+            sc_menu_gfx_set_active(0);
+            sc_menu_gfx_clear_cache();
+            sc_bt3_set_menu_frame_hook(NULL);
+            sc_vfs_set_missing_hook(NULL);
+            break;
+        }
+
+        Progress_Main(0);
+
+        /* Free 100% of menu VRAM/FCRAM cache before loading 3D battle assets. */
+        sc_menu_gfx_set_active(0);
+        sc_menu_gfx_clear_cache();
+        sc_bt3_set_menu_frame_hook(NULL);
+        Dma_ResetBuffers();
+        if (g_audio_ok) {
+            sc_audio_stop_all(&g_audio);
+        }
+
+        if (!aptMainLoop() || g_menu_user_quit) {
+            break;
+        }
+
+        /* 2. Load cooked 3D models/costumes/stage for what CharSel_Run wrote to BattleSetup. */
+        ScMenuBattleSelection sel;
+        sc_menu_bridge_get_selection(&sel);
+        ScMatchConfig cfg;
+        memset(&cfg, 0, sizeof(cfg));
+        cfg.stage_id   = (uint16_t)(sel.stage_id >= 0 ? sel.stage_id : 0);
+        cfg.chara[0]   = (uint16_t)(sel.chara[0] >= 0 ? sel.chara[0] : 0);
+        cfg.chara[1]   = (uint16_t)(sel.chara[1] >= 0 ? sel.chara[1] : 1);
+        cfg.costume[0] = (uint8_t)(sel.costume[0] >= 0 ? sel.costume[0] : 0);
+        cfg.costume[1] = (uint8_t)(sel.costume[1] >= 0 ? sel.costume[1] : 0);
+
+        if (!load_match_assets(&cfg)) {
+            /* Return cleanly to CharSel if a selected asset is missing on SDMC. */
+            sc_menu_bridge_set_boot_mode(39);
+            continue;
+        }
+
+        /* 3. Battle phase: show bottom combat pad ONLY while Battle_Main() runs. */
+        C3D_FrameRate(30.0f);
+        g_live_frames = 0u;
+        g_live_fight_frames = 0u;
+        g_live_hook_exit_tick = 0u;
+        g_live_user_quit = 0;
+        g_last_hp[0] = 40000;
+        g_last_hp[1] = 40000;
+        g_tried_chara[0] = g_loaded_chara[0];
+        g_tried_chara[1] = g_loaded_chara[1];
+
+        g_drawn_touch_mask = 0xFFFFFFFFu;
+        sc_input_draw_touch_grid_bottom(&g_input_cfg, 0u);
+        gfxFlushBuffers();
+        g_drawn_touch_mask = 0u;
+
+        sc_vfs_clear_missing();
+        sc_vfs_set_missing_hook(live_missing_hook);
+        sc_bt3_set_frame_limit(0, 1);
+        sc_bt3_set_frame_hook(live_frame_hook);
+        sc_bt3_set_pad_hook(live_pad_hook);
+        sc_bt3_set_snd_hook(live_snd_hook);
+        sc_bt3_set_snd_ctrl_hook(live_snd_ctrl_hook);
+
+        g_live_prev_tick = svcGetSystemTick();
+
+        if (setjmp(g_live_missing_jmp) != 0) {
+            FILE *tfp = fopen(BASE_SD_DIR "/live_telemetry.txt", "a");
+            if (tfp != NULL) {
+                fprintf(tfp, "BATTLE_MISSING pt=%d id=%d\n",
+                        (int)g_live_missing_pt, (int)g_live_missing_id);
+                fclose(tfp);
+            }
+            sc_menu_bridge_set_boot_mode(39);
+        } else {
+            Battle_Main();
+        }
+
+        sc_vfs_set_missing_hook(NULL);
+        sc_bt3_set_frame_hook(NULL);
+        sc_bt3_set_pad_hook(NULL);
+        sc_bt3_set_snd_hook(NULL);
+        sc_bt3_set_snd_ctrl_hook(NULL);
+        if (g_audio_ok) {
+            sc_audio_stop_all(&g_audio);
+        }
+        Dma_ResetBuffers();
+
+        if (g_live_user_quit) {
+            /* START+SELECT quick-exit returns to CharSel (mode 39) rather than quitting the app. */
+            sc_menu_bridge_set_boot_mode(39);
+        }
+    }
+
+    sc_bt3_set_menu_frame_hook(NULL);
+    sc_bt3_set_frame_hook(NULL);
+    sc_bt3_set_pad_hook(NULL);
+    sc_bt3_set_snd_hook(NULL);
+    sc_bt3_set_snd_ctrl_hook(NULL);
+    sc_bt3_shutdown();
 }
 
 // ---- Fallback showcase (Phase 1 / missing sim) ----
@@ -1653,13 +2031,23 @@ int main(void) {
     g_audio_ok = sc_audio_init(&g_audio);
     if (g_audio_ok) {
         (void)sc_audio_bank_load_file(BASE_SD_DIR "/sfx_common.scaud", &g_sfx_common);
+        (void)sc_audio_bank_load_file(BASE_SD_DIR "/sfx_sys.scaud", &g_sfx_sys);
+        (void)sc_audio_bank_load_file(BASE_SD_DIR "/sfx_menu.scaud", &g_sfx_menu);
     }
+    int menu_gfx_ok = shaders_ok ? sc_menu_gfx_init(&g_sh_stage.prog, g_sh_stage.u_mvp, -1) : 0;
     Mtx_PerspTilt(&g_proj_sky, C3D_AngleFromDegrees(55.0f), C3D_AspectRatioTop, 10.0f, 80000.0f, false);
     Mtx_PerspTilt(&g_proj_world, C3D_AngleFromDegrees(55.0f), C3D_AspectRatioTop, 1.5f, 12000.0f, false);
 
     /* Pace live combat to BT3's native 30 Hz simulation rate (sim+cpu ~11.4 ms < 33.3 ms). */
     C3D_FrameRate(30.0f);
-    if (shaders_ok) {
+    int sim_ok = shaders_ok ? hydrate_sim_scdb() : 0;
+    if (sim_ok) {
+        FILE *tfp = fopen(BASE_SD_DIR "/live_telemetry.txt", "w");
+        if (tfp != NULL) {
+            fclose(tfp);
+        }
+        g_assets_ok = 1;
+    } else if (shaders_ok) {
         ScMatchConfig init_cfg;
         memset(&init_cfg, 0, sizeof(init_cfg));
         init_cfg.stage_id = 8u;
@@ -1673,19 +2061,19 @@ int main(void) {
         }
     }
 
-    int sim_ok = g_assets_ok ? hydrate_sim_scdb() : 0;
-    if (sim_ok) {
-        FILE *tfp = fopen(BASE_SD_DIR "/live_telemetry.txt", "w");
-        if (tfp != NULL) {
-            fclose(tfp);
-        }
-    }
-
     FILE *cap_fp = fopen(CAP_FLAG_PATH, "rb");
     if (cap_fp != NULL) {
         fclose(cap_fp);
         g_cap_buf = (uint8_t *)linearAlloc(400u * 240u * 3u);
         g_cap_enabled = (g_cap_buf != NULL);
+    }
+    FILE *mcap_fp = fopen(BASE_SD_DIR "/capture_menu.flag", "rb");
+    if (mcap_fp != NULL) {
+        fclose(mcap_fp);
+        if (g_cap_buf == NULL) {
+            g_cap_buf = (uint8_t *)linearAlloc(400u * 240u * 3u);
+        }
+        g_menu_cap_enabled = (g_cap_buf != NULL);
     }
 
     u32 total_vram_kb = (g_stage.tex_pack.vram_bytes + g_fighters[0].tex_pack.vram_bytes +
@@ -1693,11 +2081,11 @@ int main(void) {
     u32 total_spill_kb = (g_stage.tex_pack.fcram_bytes + g_fighters[0].tex_pack.fcram_bytes +
                           g_fighters[1].tex_pack.fcram_bytes) >> 10;
 
-    printf("\x1b[2J\x1b[1;1H=== 3ds-SparkingComet (Phase 3) ===");
+    printf("\x1b[2J\x1b[1;1H=== 3ds-SparkingComet ===");
     if (!g_assets_ok) {
         printf("\x1b[3;1HShaders: %s  Assets: MISSING", shaders_ok ? "OK" : "FAIL");
         printf("\x1b[5;1HCook assets with tools/cooker.py:");
-        printf("\x1b[6;1H  cook-slice <iso> --out sdmc:/3ds/");
+        printf("\x1b[6;1H  cook-all <iso> --out sdmc:/3ds/");
         printf("\x1b[7;1H  SparkingComet");
         printf("\x1b[10;1HPress START to exit.");
         run_showcase_loop();
@@ -1709,91 +2097,35 @@ int main(void) {
         printf("\x1b[10;1HC-Pad: Orbit  L/R: Zoom");
         printf("\x1b[11;1HA: Pause Anim  START: Exit");
         run_showcase_loop();
+    } else if (g_cap_enabled) {
+        /* Automated battle capture mode: jump straight into 1P vs CPU (infinite time). */
+        ScMenuState menu;
+        ScMatchConfig cfg;
+        sc_menu_init(&menu);
+        sc_menu_get_config(&menu, &cfg);
+        cfg.stage_id = 8u;
+        cfg.mode = SC_MENU_MODE_1P_CPU;
+        cfg.time_limit = 0u;
+        if (load_match_assets(&cfg)) {
+            run_live_battle(&cfg);
+        }
+    } else if (menu_gfx_ok) {
+        /* Authentic PS2 decompilation loop: DuelMenu (38) -> CharSel (39) -> Stage -> Battle_Main. */
+        run_bt3_game_loop();
     } else {
+        /* Emergency fallback if menu PICA200 init failed. */
         ScMenuState menu;
         sc_menu_init(&menu);
-        menu.config.stage_id = (uint16_t)(g_stage_id >= 0 ? g_stage_id : 0);
-
-        if (g_cap_enabled) {
-            /* Automated capture mode: jump straight into 1P vs CPU (infinite time) so P1 Ki-charge is framed. */
-            ScMatchConfig cfg;
-            sc_menu_get_config(&menu, &cfg);
-            cfg.mode = SC_MENU_MODE_1P_CPU;
-            cfg.time_limit = 0u;
+        ScMatchConfig cfg;
+        sc_menu_get_config(&menu, &cfg);
+        if (load_match_assets(&cfg)) {
             run_live_battle(&cfg);
-        } else {
-            int dirty = 1;
-            const char *status_msg = NULL;
-            while (aptMainLoop()) {
-                if (dirty) {
-                    sc_menu_draw_bottom(&menu);
-                    printf("\x1b[24;1HDSP: %s  SFX: %s",
-                           g_audio.ndsp_available ? "OK" : "NO dspfirm.cdc",
-                           g_sfx_common.loaded ? "OK" : "NONE");
-                    if (status_msg != NULL) {
-                        printf("\x1b[25;1H%s", status_msg);
-                    }
-                    gfxFlushBuffers();
-                    dirty = 0;
-                }
-
-                hidScanInput();
-                u32 down = hidKeysDown();
-                ScMenuInput min;
-                memset(&min, 0, sizeof(min));
-                min.keys_down = (uint32_t)down;
-                if (down & KEY_TOUCH) {
-                    touchPosition tp;
-                    hidTouchRead(&tp);
-                    min.touch_down = 1u;
-                    min.touch_x = (uint16_t)tp.px;
-                    min.touch_y = (uint16_t)tp.py;
-                }
-
-                ScMenuAction act = SC_MENU_ACT_NONE;
-                if (min.keys_down != 0u || min.touch_down != 0u) {
-                    status_msg = NULL;
-                    act = sc_menu_update(&menu, &min);
-                    dirty = 1;
-                }
-
-                /* Keep top screen cleared while navigating the bottom menu. */
-                C3D_FrameBegin(C3D_FRAME_SYNCDRAW);
-                C3D_RenderTargetClear(g_top, C3D_CLEAR_ALL, CLEAR_COLOR, 0);
-                if (g_audio_ok) {
-        sc_audio_tick(&g_audio, &g_sfx_common);
-    }
-
-    C3D_FrameEnd(0);
-
-                if (act == SC_MENU_ACT_QUIT) {
-                    break;
-                }
-                if (act == SC_MENU_ACT_START_MATCH || act == SC_MENU_ACT_REMATCH) {
-                    ScMatchConfig cfg;
-                    sc_menu_get_config(&menu, &cfg);
-                    if (!load_match_assets(&cfg)) {
-                        status_msg = "Asset not cooked on SDMC! Pick another.";
-                        dirty = 1;
-                        continue;
-                    }
-                    int ok = run_live_battle(&cfg);
-                    consoleInit(GFX_BOTTOM, NULL);
-                    if (!ok) {
-                        status_msg = "Missing sim AFS file for selection.";
-                    } else if (!g_live_user_quit) {
-                        int32_t winner = (g_last_hp[0] > g_last_hp[1]) ? 0
-                                       : (g_last_hp[1] > g_last_hp[0]) ? 1 : -1;
-                        sc_menu_enter_post_match(&menu, winner);
-                    } else {
-                        sc_menu_enter_post_match(&menu, -1);
-                    }
-                    dirty = 1;
-                }
-            }
         }
     }
 
+    if (menu_gfx_ok) {
+        sc_menu_gfx_fini();
+    }
     if (g_cap_buf != NULL) {
         linearFree(g_cap_buf);
     }
@@ -1803,6 +2135,8 @@ int main(void) {
     }
     if (g_audio_ok) {
         sc_audio_bank_free(&g_sfx_common);
+        sc_audio_bank_free(&g_sfx_sys);
+        sc_audio_bank_free(&g_sfx_menu);
         sc_audio_bank_free(&g_sfx_stage);
         sc_audio_bank_free(&g_sfx_voice[0]);
         sc_audio_bank_free(&g_sfx_voice[1]);

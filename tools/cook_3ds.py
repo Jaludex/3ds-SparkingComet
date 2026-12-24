@@ -575,6 +575,34 @@ def cook_roster(
                 f"{f_stem}: geo={len(f_blob) // 1024} KiB, tex={f_tex_bytes // 1024} KiB "
                 f"({len(f_tmeta)} tex, pruned={pruned})"
             )
+            # Cook alternate costumes (costume 1..3) when present in the disc AFS so CharSel's Costume picker works.
+            for costume in (1, 2, 3):
+                c_fid = 0x0590 + cid * 10 + costume
+                try:
+                    c_pak, _ = reader.read_file_id(c_fid)
+                    if len(c_pak) < 64:
+                        continue
+                    c_spans = cooker.parse_pak(c_pak)
+                    if len(c_spans) <= 11 or c_spans[2][1] == 0 or c_spans[11][1] == 0:
+                        continue
+                    c_pmdl = c_pak[c_spans[2][0] : c_spans[2][0] + c_spans[2][1]]
+                    c_tex_bytes = c_pak[c_spans[11][0] : c_spans[11][0] + c_spans[11][1]]
+                    c_model = vif_mesh.parse_fighter_pmdl(c_pmdl, c_tex_bytes)
+                    if not c_model.chunks:
+                        continue
+                    c_blob = cook_scmd(c_model)
+                    c_tex_list = prune_unused_textures(c_model.textures, c_model.chunks) if prune_unused else c_model.textures
+                    c_tex_blob, c_tmeta = cook_sctx(
+                        c_tex_list, max_w=256, max_h=256, vram_budget_bytes=fighter_budget
+                    )
+                    c_stem = f"fighter_{cid:03d}_c{costume}"
+                    (out_dir / f"{c_stem}.scmdl").write_bytes(c_blob)
+                    (out_dir / f"{c_stem}.sctex").write_bytes(c_tex_blob)
+                    c_tex_sz = sum(sz for _, _, _, sz in c_tmeta)
+                    if c_tex_sz > stats["worst_fighter_tex_bytes"]:
+                        stats["worst_fighter_tex_bytes"] = c_tex_sz
+                except Exception:
+                    continue
 
     worst_match_vram_kb = (
         OLD_3DS_FRAMEBUFFER_VRAM_KB

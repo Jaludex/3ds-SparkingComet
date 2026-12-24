@@ -119,12 +119,24 @@ uint64_t sc_bt3_rng_digest(void) {
 /* ---- Frame hook for headless simulation & 3DS draw pacing ---- */
 
 static ScFrameHookFn g_frame_hook = NULL;
+static ScMenuFrameHookFn g_menu_frame_hook = NULL;
 static int32_t g_frame_limit = 0;
 static int g_skip_draw = 0;
 static int32_t g_frames_run = 0;
 
 void sc_bt3_set_frame_hook(ScFrameHookFn fn) {
     g_frame_hook = fn;
+}
+
+void sc_bt3_set_menu_frame_hook(ScMenuFrameHookFn fn) {
+    g_menu_frame_hook = fn;
+}
+
+int32_t Sc_MenuEndFrameHook(int32_t vsyncs) {
+    if (g_menu_frame_hook != NULL) {
+        return g_menu_frame_hook(vsyncs);
+    }
+    return 0;
 }
 
 void sc_bt3_set_frame_limit(int32_t max_frames, int skip_draw) {
@@ -345,7 +357,16 @@ int32_t ADXF_Stop(void *hn) {
     return 0;
 }
 
-/* ---- CRI ADXM / ADXT audio stream stubs (ndsp backend comes in Phase 3) ---- */
+/* ---- CRI ADXM / ADXT audio stream state machine (for menu voices & Adx_StopAll) ---- */
+
+typedef struct ScAdxtChan {
+    int32_t stat;   /* 0 = STOP, 3 = PLAYING, 5 = PLAYEND */
+    int32_t ticks;
+    int32_t vol;
+} ScAdxtChan;
+
+static ScAdxtChan g_adxt_chans[8];
+static uint32_t g_adxt_next = 0u;
 
 void ADXM_ExecMain(void) {}
 void ADXM_WaitVsync(void) {
@@ -354,16 +375,66 @@ void ADXM_WaitVsync(void) {
         g_vsync_handler(0);
     }
 }
-void ADXT_Stop(void *adxt) { (void)adxt; }
-int32_t ADXT_GetStat(void *adxt) { (void)adxt; return 0; }
+void ADXT_Stop(void *adxt) {
+    ScAdxtChan *c = (ScAdxtChan *)adxt;
+    if (c != NULL) {
+        c->stat = 0; /* ADXT_STAT_STOP */
+        c->ticks = 0;
+    }
+}
+int32_t ADXT_GetStat(void *adxt) {
+    ScAdxtChan *c = (ScAdxtChan *)adxt;
+    if (c == NULL) {
+        return 0;
+    }
+    if (c->stat == 3) {
+        if (c->ticks > 0) {
+            c->ticks--;
+        } else {
+            c->stat = 5; /* ADXT_STAT_PLAYEND so DuelMenu_UpdateStart advances naturally */
+        }
+    }
+    return c->stat;
+}
 void ADXT_Pause(void *adxt, int32_t sw) { (void)adxt; (void)sw; }
-void ADXT_SetOutVol(void *adxt, int32_t vol) { (void)adxt; (void)vol; }
-int32_t ADXT_GetOutVol(void *adxt) { (void)adxt; return 0; }
+void ADXT_SetOutVol(void *adxt, int32_t vol) {
+    ScAdxtChan *c = (ScAdxtChan *)adxt;
+    if (c != NULL) {
+        c->vol = vol;
+    }
+}
+int32_t ADXT_GetOutVol(void *adxt) {
+    ScAdxtChan *c = (ScAdxtChan *)adxt;
+    return c != NULL ? c->vol : 0;
+}
 void ADXT_SetOutPan(void *adxt, int32_t chan, int32_t pan) { (void)adxt; (void)chan; (void)pan; }
-void ADXT_StartAfs(void *adxt, int32_t patid, int32_t fid) { (void)adxt; (void)patid; (void)fid; }
-void ADXT_StartFname(void *adxt, char *fname) { (void)adxt; (void)fname; }
-void ADXT_Init(void) {}
-void *ADXT_Create(int32_t maxnch, void *work, int32_t worksize) { (void)maxnch; (void)work; (void)worksize; return NULL; }
+void ADXT_StartAfs(void *adxt, int32_t patid, int32_t fid) {
+    (void)patid; (void)fid;
+    ScAdxtChan *c = (ScAdxtChan *)adxt;
+    if (c != NULL) {
+        c->stat = 3;
+        c->ticks = 18;
+    }
+}
+void ADXT_StartFname(void *adxt, char *fname) {
+    (void)fname;
+    ScAdxtChan *c = (ScAdxtChan *)adxt;
+    if (c != NULL) {
+        c->stat = 3;
+        c->ticks = 18;
+    }
+}
+void ADXT_Init(void) {
+    memset(g_adxt_chans, 0, sizeof(g_adxt_chans));
+    g_adxt_next = 0u;
+}
+void *ADXT_Create(int32_t maxnch, void *work, int32_t worksize) {
+    (void)maxnch; (void)work; (void)worksize;
+    ScAdxtChan *c = &g_adxt_chans[g_adxt_next & 7u];
+    g_adxt_next++;
+    memset(c, 0, sizeof(*c));
+    return c;
+}
 void ADXT_SetReloadSct(void *adxt, int32_t nsct) { (void)adxt; (void)nsct; }
 void ADXT_SetSvrFreq(void *adxt, int32_t freq) { (void)adxt; (void)freq; }
 void ADXT_SetOutputMono(int32_t flag) { (void)flag; }
@@ -549,6 +620,7 @@ int Port_MenuFree(int on) { (void)on; return 0; }
 int Port_MenuPageFree(int on) { (void)on; return 0; }
 int Port_MenuParkedClip(const char *name, int top) { (void)name; (void)top; return 0; }
 int Port_MenuReelShift(void) { return 0; }
+int Port_MenuMessageX(void) { return 0; }
 int Port_MenuVsHalf(int on) { (void)on; return 0; }
 void PortA11y_FontText(int32_t kind, int32_t arg, int32_t flags) { (void)kind; (void)arg; (void)flags; }
 void PortQuit_Draw(void) {}

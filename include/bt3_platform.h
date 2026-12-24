@@ -13,6 +13,7 @@ typedef enum ScSndCtrlOp {
 } ScSndCtrlOp;
 
 typedef int32_t (*ScFrameHookFn)(void);
+typedef int32_t (*ScMenuFrameHookFn)(int32_t vsyncs);
 typedef void (*ScVfsMissingFn)(int32_t ptid, int32_t flid, const char *rel);
 typedef int (*ScPadReadFn)(int32_t socket, uint8_t data[18]);
 typedef void (*ScSndPlayFn)(int32_t mask, uint32_t id, uint32_t volume, uint32_t pan,
@@ -38,6 +39,7 @@ void sc_bt3_set_seed(uint32_t seed);
 uint64_t sc_bt3_rng_digest(void);
 
 void sc_bt3_set_frame_hook(ScFrameHookFn fn);
+void sc_bt3_set_menu_frame_hook(ScMenuFrameHookFn fn);
 void sc_bt3_set_frame_limit(int32_t max_frames, int skip_draw);
 int32_t sc_bt3_frames_run(void);
 void sc_bt3_set_pad_hook(ScPadReadFn fn);
