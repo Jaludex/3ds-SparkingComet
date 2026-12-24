@@ -44,6 +44,8 @@ void sc_bt3_set_pad_hook(ScPadReadFn fn);
 void sc_bt3_set_snd_hook(ScSndPlayFn fn);
 void sc_bt3_set_snd_ctrl_hook(ScSndCtrlFn fn);
 void sc_bt3_set_hud_quad_hook(ScHudQuadFn fn);
+int32_t sc_bt3_get_hud_mask_mode(void);
+void Sc_HudSetMaskMode(int32_t mode);
 
 /* Platform hooks called directly by third_party/bt3/ sources. */
 uint32_t Port_GetHeapSize(void);

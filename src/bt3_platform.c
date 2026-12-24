@@ -603,8 +603,19 @@ void sc_bt3_set_snd_ctrl_hook(ScSndCtrlFn fn) {
     g_snd_ctrl_hook = fn;
 }
 
+static int32_t g_hud_mask_mode = 0;
+
 void sc_bt3_set_hud_quad_hook(ScHudQuadFn fn) {
     g_hud_quad_hook = fn;
+    g_hud_mask_mode = 0;
+}
+
+void Sc_HudSetMaskMode(int32_t mode) {
+    g_hud_mask_mode = mode;
+}
+
+int32_t sc_bt3_get_hud_mask_mode(void) {
+    return g_hud_mask_mode;
 }
 
 void Sc_SndPlayHook(int32_t mask, uint32_t id, uint32_t volume, uint32_t pan,

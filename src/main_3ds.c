@@ -118,15 +118,25 @@ static ScFighterAsset g_fighters[2];
 static ScFighterAsset g_tf_cache[2];
 static ScTexPack g_portraits[2];
 static ScTexPack g_tf_portraits[2];
+typedef enum ScBt3HudMode {
+    BT3_HUD_MODE_ALPHA = 0,         /* Normal alpha blend, stencil off */
+    BT3_HUD_MODE_ADD = 1,           /* Additive blend, stencil off */
+    BT3_HUD_MODE_STENCIL_CLEAR = 2, /* Clear stencil to 0 (no color/depth write) */
+    BT3_HUD_MODE_STENCIL_SET_NZ = 3,/* Mask1 ctx=1: alpha > 0 -> stencil = 1 (no color write) */
+    BT3_HUD_MODE_STENCIL_SET_HI = 4,/* Mask2 ctx=0: alpha >= 127 -> stencil = 1 (no color write) */
+    BT3_HUD_MODE_MASK_ZERO = 5,     /* Mask1 ctx=0: alpha blend where stencil == 0 */
+    BT3_HUD_MODE_MASK_ONE_ADD = 6   /* Mask2 ctx=1: additive blend where stencil == 1 */
+} ScBt3HudMode;
+
 typedef struct ScBt3HudBatch {
     C3D_Tex *tex;
     uint16_t start;
     uint16_t count;
-    uint8_t additive;
+    uint8_t mode;
     uint8_t is_tex;
 } ScBt3HudBatch;
 
-#define BT3_HUD_MAX_BATCHES 128u
+#define BT3_HUD_MAX_BATCHES 256u
 
 static ScTexPack g_hud_res[3];
 static int g_bt3_hud_ready = 0;
@@ -616,6 +626,7 @@ static void load_portrait_for_side(int side, int32_t chara_id) {
     ScTexPack next_p;
     memset(&next_p, 0, sizeof(next_p));
     if (sc_tex_pack_load(path, &next_p)) {
+        sc_tex_pack_set_wrap(&next_p, GPU_CLAMP_TO_EDGE, GPU_CLAMP_TO_EDGE);
         if (g_portrait_chara[side] >= 0) {
             sc_tex_pack_free(&g_portraits[side]);
         }
@@ -634,6 +645,7 @@ static void preload_tf_portrait_for_side(int side, int32_t tf_chara_id) {
     ScTexPack next_p;
     memset(&next_p, 0, sizeof(next_p));
     if (sc_tex_pack_load(path, &next_p)) {
+        sc_tex_pack_set_wrap(&next_p, GPU_CLAMP_TO_EDGE, GPU_CLAMP_TO_EDGE);
         if (g_tf_portrait_chara[side] >= 0) {
             sc_tex_pack_free(&g_tf_portraits[side]);
         }
@@ -656,14 +668,13 @@ static void draw_hud_portraits(void) {
         return;
     }
 
-    /* Authentic BT3 portrait boxes: P1 [6..52, 6..30], P2 [348..394, 6..30].
-     * BT3 64x32 portrait textures place the eye-strip in the lower ~66% (v=0.0..0.66 in PICA). */
+    /* Fallback portrait boxes (when hud_res0.sctex is absent): 64x64 fighter PAK span[0] portraits. */
     const float rects[2][4] = {
-        {   6.0f, 6.0f,  52.0f, 30.0f },
-        { 348.0f, 6.0f, 394.0f, 30.0f },
+        {   6.0f, 6.0f,  52.0f, 34.0f },
+        { 348.0f, 6.0f, 394.0f, 34.0f },
     };
-    const float u0 = 0.08f, u1 = 0.92f;
-    const float v_top = 0.38f, v_bot = 0.98f;
+    const float u0 = 0.0f, u1 = 1.0f;
+    const float v_top = 0.0f, v_bot = 0.72f;
 
     for (int s = 0; s < 2; ++s) {
         ScStageVertex *v = &g_portrait_vbo[s * 6];
@@ -720,13 +731,39 @@ static void live_hud_quad_hook(const void *res, int32_t tex_idx, int32_t tex_w, 
         return;
     }
 
-    /* Skip untextured PS2 alpha-mask quads (e.g. HudNotice full-width wipe mask). */
+    /* HudSprite_DrawAlphaClear (tex_idx == -2): clear stencil in the sprite rect without writing color. */
+    if (tex_idx == -2) {
+        uint8_t mode_u8 = (uint8_t)BT3_HUD_MODE_STENCIL_CLEAR;
+        if (g_bt3_hud_nbatches == 0u ||
+            g_bt3_hud_batches[g_bt3_hud_nbatches - 1u].mode != mode_u8) {
+            if (g_bt3_hud_nbatches >= BT3_HUD_MAX_BATCHES) {
+                return;
+            }
+            ScBt3HudBatch *b = &g_bt3_hud_batches[g_bt3_hud_nbatches++];
+            b->tex = NULL;
+            b->start = (uint16_t)g_bt3_hud_vcount;
+            b->count = 0u;
+            b->mode = mode_u8;
+            b->is_tex = 0u;
+        }
+        ScStageVertex q0 = { v[0][0], v[0][1], 0.0f, 0.0f, 0.0f, 255u, 255u, 255u, 255u };
+        ScStageVertex q1 = { v[1][0], v[1][1], 0.0f, 0.0f, 0.0f, 255u, 255u, 255u, 255u };
+        ScStageVertex q2 = { v[2][0], v[2][1], 0.0f, 0.0f, 0.0f, 255u, 255u, 255u, 255u };
+        ScStageVertex q3 = { v[3][0], v[3][1], 0.0f, 0.0f, 0.0f, 255u, 255u, 255u, 255u };
+        ScStageVertex *dst = &g_bt3_hud_vbo[g_bt3_hud_vcount];
+        dst[0] = q0; dst[1] = q2; dst[2] = q1;
+        dst[3] = q1; dst[4] = q2; dst[5] = q3;
+        g_bt3_hud_vcount += 6u;
+        g_bt3_hud_batches[g_bt3_hud_nbatches - 1u].count += 6u;
+        return;
+    }
+
+    /* Skip other untextured PS2 alpha-mask quads (e.g. HudNotice full-width wipe mask). */
     if (tex_idx < 0 || tex_w <= 0 || tex_h <= 0) {
         return;
     }
 
     C3D_Tex *tex = NULL;
-    int is_portrait = 0;
     const void *const *hud_res_ptrs = (const void *const *)((const uint8_t *)gHud + 0x1Cu);
     if (res == hud_res_ptrs[0]) {
         tex = sc_tex_pack_find(&g_hud_res[0], (uint16_t)tex_idx);
@@ -739,17 +776,26 @@ static void live_hud_quad_hook(const void *res, int32_t tex_idx, int32_t tex_w, 
         int side = (v[0][0] + v[1][0]) >= 512.0f ? 1 : 0;
         if (g_portrait_chara[side] >= 0) {
             tex = sc_tex_pack_find(&g_portraits[side], (uint16_t)side);
-            is_portrait = 1;
         }
     }
     if (tex == NULL) {
         return;
     }
 
-    uint8_t add_u8 = additive ? 1u : 0u;
+    /* Translate BT3 PS2 GS mask/context state (hud_a_d.c / hud_a_b.c) to PICA200 stencil+blend mode. */
+    int32_t mask_mode = sc_bt3_get_hud_mask_mode();
+    uint8_t mode_u8;
+    if (mask_mode == 1) {
+        mode_u8 = additive ? (uint8_t)BT3_HUD_MODE_STENCIL_SET_NZ : (uint8_t)BT3_HUD_MODE_MASK_ZERO;
+    } else if (mask_mode == 2) {
+        mode_u8 = additive ? (uint8_t)BT3_HUD_MODE_MASK_ONE_ADD : (uint8_t)BT3_HUD_MODE_STENCIL_SET_HI;
+    } else {
+        mode_u8 = additive ? (uint8_t)BT3_HUD_MODE_ADD : (uint8_t)BT3_HUD_MODE_ALPHA;
+    }
+
     if (g_bt3_hud_nbatches == 0u ||
         g_bt3_hud_batches[g_bt3_hud_nbatches - 1u].tex != tex ||
-        g_bt3_hud_batches[g_bt3_hud_nbatches - 1u].additive != add_u8) {
+        g_bt3_hud_batches[g_bt3_hud_nbatches - 1u].mode != mode_u8) {
         if (g_bt3_hud_nbatches >= BT3_HUD_MAX_BATCHES) {
             return;
         }
@@ -757,7 +803,7 @@ static void live_hud_quad_hook(const void *res, int32_t tex_idx, int32_t tex_w, 
         b->tex = tex;
         b->start = (uint16_t)g_bt3_hud_vcount;
         b->count = 0u;
-        b->additive = add_u8;
+        b->mode = mode_u8;
         b->is_tex = 1u;
     }
 
@@ -774,21 +820,11 @@ static void live_hud_quad_hook(const void *res, int32_t tex_idx, int32_t tex_w, 
     uint8_t rb = ps2_hud_chan((col_r >>  8) & 0xFFu);
     uint8_t ra = ps2_hud_chan(col_r & 0xFFu);
 
+    /* Authentic BT3 PS2 texel UVs (no synthetic crop or tint overrides). */
     float u0_f = (float)uv[0][0] * inv_w, v0_f = (float)uv[0][1] * inv_h;
     float u1_f = (float)uv[1][0] * inv_w, v1_f = (float)uv[1][1] * inv_h;
     float u2_f = (float)uv[2][0] * inv_w, v2_f = (float)uv[2][1] * inv_h;
     float u3_f = (float)uv[3][0] * inv_w, v3_f = (float)uv[3][1] * inv_h;
-    if (is_portrait) {
-        /* BT3 64x32 portrait textures have transparent padding at the very top; crop lightly to keep aspect. */
-        v0_f = 0.22f; v1_f = 0.22f;
-        v2_f = 0.98f; v3_f = 0.98f;
-    }
-
-    if (res == hud_res_ptrs[0] && col_l == 0x80808080u && !additive) {
-        /* Tone down pure white PS2 neutral tint on gauge frames so metallic/dark borders read clearly. */
-        lr = lg = lb = 195u;
-        rr = rg = rb = 195u;
-    }
 
     ScStageVertex q0 = { v[0][0], v[0][1], 0.0f, u0_f, v0_f, lr, lg, lb, la };
     ScStageVertex q1 = { v[1][0], v[1][1], 0.0f, u1_f, v1_f, rr, rg, rb, ra };
@@ -825,37 +861,104 @@ static void draw_bt3_native_hud(void) {
     C3D_BindProgram(&g_sh_stage.prog);
     C3D_SetAttrInfo(&g_attr_stage);
     C3D_FVUnifMtx4x4(GPU_VERTEX_SHADER, g_sh_stage.u_mvp, &g_bt3_hud_ortho);
-    C3D_DepthTest(false, GPU_ALWAYS, GPU_WRITE_COLOR);
-    C3D_AlphaTest(false, GPU_ALWAYS, 0);
     C3D_CullFace(GPU_CULL_NONE);
-
-    C3D_TexEnv *env = C3D_GetTexEnv(0);
-    C3D_TexEnvInit(env);
-    C3D_TexEnvSrc(env, C3D_Both, GPU_TEXTURE0, GPU_PRIMARY_COLOR, 0);
-    C3D_TexEnvFunc(env, C3D_Both, GPU_MODULATE);
 
     C3D_BufInfo *buf = C3D_GetBufInfo();
     BufInfo_Init(buf);
     BufInfo_Add(buf, g_bt3_hud_vbo, sizeof(ScStageVertex), 3, 0x210);
 
-    int last_add = -1;
+    int last_mode = -1;
+    int last_tex_env = -1;
+    C3D_Tex *bound_tex = NULL;
+
     for (uint32_t i = 0u; i < g_bt3_hud_nbatches; ++i) {
         const ScBt3HudBatch *b = &g_bt3_hud_batches[i];
-        if ((int)b->additive != last_add) {
-            if (b->additive) {
-                C3D_AlphaBlend(GPU_BLEND_ADD, GPU_BLEND_ADD,
-                               GPU_SRC_ALPHA, GPU_ONE,
-                               GPU_SRC_ALPHA, GPU_ONE);
+        int need_tex = (b->is_tex != 0u);
+        if (need_tex != last_tex_env) {
+            C3D_TexEnv *env = C3D_GetTexEnv(0);
+            C3D_TexEnvInit(env);
+            if (need_tex) {
+                C3D_TexEnvSrc(env, C3D_Both, GPU_TEXTURE0, GPU_PRIMARY_COLOR, 0);
+                C3D_TexEnvFunc(env, C3D_Both, GPU_MODULATE);
             } else {
+                C3D_TexEnvSrc(env, C3D_Both, GPU_PRIMARY_COLOR, 0, 0);
+                C3D_TexEnvFunc(env, C3D_Both, GPU_REPLACE);
+            }
+            last_tex_env = need_tex;
+        }
+
+        if ((int)b->mode != last_mode) {
+            switch ((ScBt3HudMode)b->mode) {
+            case BT3_HUD_MODE_ALPHA:
+                C3D_DepthTest(false, GPU_ALWAYS, GPU_WRITE_COLOR);
+                C3D_AlphaTest(false, GPU_ALWAYS, 0);
+                C3D_StencilTest(false, GPU_ALWAYS, 0, 0xFF, 0x00);
                 C3D_AlphaBlend(GPU_BLEND_ADD, GPU_BLEND_ADD,
                                GPU_SRC_ALPHA, GPU_ONE_MINUS_SRC_ALPHA,
                                GPU_SRC_ALPHA, GPU_ONE_MINUS_SRC_ALPHA);
+                break;
+            case BT3_HUD_MODE_ADD:
+                C3D_DepthTest(false, GPU_ALWAYS, GPU_WRITE_COLOR);
+                C3D_AlphaTest(false, GPU_ALWAYS, 0);
+                C3D_StencilTest(false, GPU_ALWAYS, 0, 0xFF, 0x00);
+                C3D_AlphaBlend(GPU_BLEND_ADD, GPU_BLEND_ADD,
+                               GPU_SRC_ALPHA, GPU_ONE,
+                               GPU_SRC_ALPHA, GPU_ONE);
+                break;
+            case BT3_HUD_MODE_STENCIL_CLEAR:
+                C3D_DepthTest(false, GPU_ALWAYS, 0);
+                C3D_AlphaTest(false, GPU_ALWAYS, 0);
+                C3D_StencilTest(true, GPU_ALWAYS, 0, 0xFF, 0xFF);
+                C3D_StencilOp(GPU_STENCIL_REPLACE, GPU_STENCIL_REPLACE, GPU_STENCIL_REPLACE);
+                C3D_AlphaBlend(GPU_BLEND_ADD, GPU_BLEND_ADD, GPU_ONE, GPU_ZERO, GPU_ONE, GPU_ZERO);
+                break;
+            case BT3_HUD_MODE_STENCIL_SET_NZ:
+                C3D_DepthTest(false, GPU_ALWAYS, 0);
+                C3D_AlphaTest(true, GPU_GREATER, 0);
+                C3D_StencilTest(true, GPU_ALWAYS, 1, 0xFF, 0xFF);
+                C3D_StencilOp(GPU_STENCIL_KEEP, GPU_STENCIL_KEEP, GPU_STENCIL_REPLACE);
+                C3D_AlphaBlend(GPU_BLEND_ADD, GPU_BLEND_ADD, GPU_ONE, GPU_ZERO, GPU_ONE, GPU_ZERO);
+                break;
+            case BT3_HUD_MODE_STENCIL_SET_HI:
+                C3D_DepthTest(false, GPU_ALWAYS, 0);
+                C3D_AlphaTest(true, GPU_GEQUAL, 127);
+                C3D_StencilTest(true, GPU_ALWAYS, 1, 0xFF, 0xFF);
+                C3D_StencilOp(GPU_STENCIL_KEEP, GPU_STENCIL_KEEP, GPU_STENCIL_REPLACE);
+                C3D_AlphaBlend(GPU_BLEND_ADD, GPU_BLEND_ADD, GPU_ONE, GPU_ZERO, GPU_ONE, GPU_ZERO);
+                break;
+            case BT3_HUD_MODE_MASK_ZERO:
+                C3D_DepthTest(false, GPU_ALWAYS, GPU_WRITE_COLOR);
+                C3D_AlphaTest(false, GPU_ALWAYS, 0);
+                C3D_StencilTest(true, GPU_EQUAL, 0, 0xFF, 0x00);
+                C3D_StencilOp(GPU_STENCIL_KEEP, GPU_STENCIL_KEEP, GPU_STENCIL_KEEP);
+                C3D_AlphaBlend(GPU_BLEND_ADD, GPU_BLEND_ADD,
+                               GPU_SRC_ALPHA, GPU_ONE_MINUS_SRC_ALPHA,
+                               GPU_SRC_ALPHA, GPU_ONE_MINUS_SRC_ALPHA);
+                break;
+            case BT3_HUD_MODE_MASK_ONE_ADD:
+                C3D_DepthTest(false, GPU_ALWAYS, GPU_WRITE_COLOR);
+                C3D_AlphaTest(false, GPU_ALWAYS, 0);
+                C3D_StencilTest(true, GPU_EQUAL, 1, 0xFF, 0x00);
+                C3D_StencilOp(GPU_STENCIL_KEEP, GPU_STENCIL_KEEP, GPU_STENCIL_KEEP);
+                C3D_AlphaBlend(GPU_BLEND_ADD, GPU_BLEND_ADD,
+                               GPU_SRC_ALPHA, GPU_ONE,
+                               GPU_SRC_ALPHA, GPU_ONE);
+                break;
             }
-            last_add = (int)b->additive;
+            last_mode = (int)b->mode;
         }
-        C3D_TexBind(0, b->tex);
+
+        if (need_tex && b->tex != bound_tex) {
+            C3D_TexBind(0, b->tex);
+            bound_tex = b->tex;
+        }
         C3D_DrawArrays(GPU_TRIANGLES, (int)b->start, (int)b->count);
     }
+
+    /* Restore default PICA200 stencil/alpha/write state before ending the frame. */
+    C3D_StencilTest(false, GPU_ALWAYS, 0, 0xFF, 0x00);
+    C3D_AlphaTest(false, GPU_ALWAYS, 0);
+    C3D_DepthTest(true, GPU_GEQUAL, GPU_WRITE_ALL);
 }
 
 static void maybe_hotswap_fighter(int side, int32_t obj_id) {
@@ -1536,8 +1639,13 @@ int main(void) {
     g_bt3_hud_vbo = (ScStageVertex *)linearAlloc(BT3_HUD_MAX_VERTS * sizeof(ScStageVertex));
     if (shaders_ok && g_bt3_hud_vbo != NULL) {
         if (sc_tex_pack_load(BASE_SD_DIR "/hud_res0.sctex", &g_hud_res[0])) {
-            (void)sc_tex_pack_load(BASE_SD_DIR "/hud_res1.sctex", &g_hud_res[1]);
-            (void)sc_tex_pack_load(BASE_SD_DIR "/hud_res2.sctex", &g_hud_res[2]);
+            sc_tex_pack_set_wrap(&g_hud_res[0], GPU_CLAMP_TO_EDGE, GPU_CLAMP_TO_EDGE);
+            if (sc_tex_pack_load(BASE_SD_DIR "/hud_res1.sctex", &g_hud_res[1])) {
+                sc_tex_pack_set_wrap(&g_hud_res[1], GPU_CLAMP_TO_EDGE, GPU_CLAMP_TO_EDGE);
+            }
+            if (sc_tex_pack_load(BASE_SD_DIR "/hud_res2.sctex", &g_hud_res[2])) {
+                sc_tex_pack_set_wrap(&g_hud_res[2], GPU_CLAMP_TO_EDGE, GPU_CLAMP_TO_EDGE);
+            }
             g_bt3_hud_ready = 1;
         }
     }
