@@ -21,6 +21,15 @@ void Fade_DrawRect(Fade *fade) {
     u32 rgba;
     s32 i;
 
+#ifdef __3DS__
+    {
+        extern s32 Sc_MenuColorFadeHook(s32 r, s32 g, s32 b, s32 a);
+        if (Sc_MenuColorFadeHook((s32)fade->color[0], (s32)fade->color[1],
+                                 (s32)fade->color[2], (s32)fade->color[3])) {
+            return;
+        }
+    }
+#endif
     p = Dma_BeginDirect();
     Gfx_PutDefaultEnv(&p);
     rgba = ((u32)fade->color[0] & 0xFF) | (((u32)fade->color[1] & 0xFF) << 8) | (((u32)fade->color[2] & 0xFF) << 16) |

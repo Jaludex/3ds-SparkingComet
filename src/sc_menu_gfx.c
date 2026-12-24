@@ -430,6 +430,7 @@ typedef struct ScMenuTexSlot {
 static ScMenuTexSlot g_tex_cache[SC_MGFX_CACHE_SLOTS];
 static uint32_t      g_cache_vram_bytes  = 0u;
 static uint32_t      g_cache_fcram_bytes = 0u;
+static uint32_t      g_cache_fcram_cap   = 3584u * 1024u; /* 3.5 MiB default in menus */
 static uint32_t      g_frame_seq         = 1u;
 
 /* Fast content fingerprint so overwritten portrait/stage buffers invalidate cache immediately. */
@@ -610,29 +611,65 @@ static ScMenuTexSlot *cache_get_or_decode(const Bt3TexEntry *pix_e,
         }
     }
 
-    uint16_t dst_w = clamp_pow2_dim(orig_w, 512u);
-    uint16_t dst_h = clamp_pow2_dim(orig_h, 512u);
-    uint32_t sx_shift = (orig_w > dst_w) ? 1u : 0u;
-    uint32_t sy_shift = (orig_h > dst_h) ? 1u : 0u;
+    /* Cap non-font menu textures at 256x256 (128 KiB RGBA4) for the 400x240 3DS screen:
+     * cuts linear FCRAM usage in half (~2.9 MiB instead of 5.7 MiB) so large panels like
+     * Battle Settings never run out of linear heap while keeping font atlases crisp. */
+    uint32_t max_dim = use_csa_override ? 512u : 256u;
+    uint16_t dst_w = clamp_pow2_dim(orig_w, max_dim);
+    uint16_t dst_h = clamp_pow2_dim(orig_h, max_dim);
+    uint32_t sx_shift = 0u;
+    uint32_t sy_shift = 0u;
+    while ((orig_w >> sx_shift) > dst_w) sx_shift++;
+    while ((orig_h >> sy_shift) > dst_h) sy_shift++;
+
+    uint32_t tex_bytes = (uint32_t)dst_w * (uint32_t)dst_h * 2u;
+
+    /* Proactively evict oldest non-current-frame textures to stay within FCRAM cap
+     * and guarantee headroom in linear heap (prevents Battle Settings right half drop). */
+    while ((g_cache_fcram_bytes + tex_bytes > g_cache_fcram_cap) ||
+           (linearSpaceFree() < tex_bytes + (256u * 1024u))) {
+        ScMenuTexSlot *victim = NULL;
+        for (uint32_t i = 0u; i < SC_MGFX_CACHE_SLOTS; ++i) {
+            ScMenuTexSlot *cand = &g_tex_cache[i];
+            if (cand->used && cand->last_frame < g_frame_seq) {
+                if (victim == NULL || cand->last_frame < victim->last_frame) {
+                    victim = cand;
+                }
+            }
+        }
+        if (victim == NULL) {
+            break;
+        }
+        free_tex_slot(victim);
+        if (empty == NULL) {
+            empty = victim;
+        }
+    }
 
     ScMenuTexSlot *slot = (empty != NULL) ? empty : lru;
     if (slot->used) {
         free_tex_slot(slot);
     }
 
-    uint32_t tex_bytes = (uint32_t)dst_w * (uint32_t)dst_h * 2u;
     bool ok = C3D_TexInit(&slot->tex, dst_w, dst_h, GPU_RGBA4);
     if (!ok) {
-        /* Evict stale entries and retry once in linear FCRAM. */
+        /* Evict any remaining non-current-frame entries and retry. */
         for (uint32_t i = 0u; i < SC_MGFX_CACHE_SLOTS; ++i) {
-            if (g_tex_cache[i].used && g_tex_cache[i].last_frame + 2u < g_frame_seq) {
+            if (g_tex_cache[i].used && g_tex_cache[i].last_frame < g_frame_seq) {
                 free_tex_slot(&g_tex_cache[i]);
             }
         }
         ok = C3D_TexInit(&slot->tex, dst_w, dst_h, GPU_RGBA4);
-        if (!ok) {
-            return NULL;
-        }
+    }
+    if (!ok && (dst_w > 64u || dst_h > 64u)) {
+        /* Last-resort 2x downscale so large UI panels never vanish under tight linear RAM. */
+        if (dst_w > 64u) { dst_w >>= 1; sx_shift++; }
+        if (dst_h > 64u) { dst_h >>= 1; sy_shift++; }
+        tex_bytes = (uint32_t)dst_w * (uint32_t)dst_h * 2u;
+        ok = C3D_TexInit(&slot->tex, dst_w, dst_h, GPU_RGBA4);
+    }
+    if (!ok) {
+        return NULL;
     }
 
     /* Decode directly into the texture's linear FCRAM buffer (8x8 Morton-swizzled RGBA4444). */
@@ -678,7 +715,7 @@ static ScMenuTexSlot *cache_get_or_decode(const Bt3TexEntry *pix_e,
 
 /* ---- GS TBP/CBP registry for Font_PutSprite / FontIcon ---- */
 
-#define SC_GS_REG_SLOTS 32u
+#define SC_GS_REG_SLOTS 128u
 
 typedef struct ScGsRegBinding {
     int32_t            bp;
@@ -688,7 +725,17 @@ typedef struct ScGsRegBinding {
 static ScGsRegBinding g_tbp_reg[SC_GS_REG_SLOTS];
 static ScGsRegBinding g_cbp_reg[SC_GS_REG_SLOTS];
 
-static void gs_reg_set(ScGsRegBinding *tbl, int32_t bp, const Bt3TexEntry *e) {
+static void gs_reg_set(ScGsRegBinding *tbl, int32_t bp, const Bt3TexEntry *e, int32_t clear_span) {
+    /* Clear any stale sub-block bindings overwritten by a multi-block upload (e.g. Font CLUT at 0x2A00..0x2A03
+     * overwriting BtlMenu CLUTs previously uploaded at 0x2A01..0x2A03). */
+    if (clear_span > 1) {
+        for (uint32_t i = 0u; i < SC_GS_REG_SLOTS; ++i) {
+            if (tbl[i].entry != NULL && tbl[i].bp > bp && tbl[i].bp < bp + clear_span) {
+                tbl[i].entry = NULL;
+                tbl[i].bp = 0;
+            }
+        }
+    }
     int32_t free_i = -1;
     for (uint32_t i = 0u; i < SC_GS_REG_SLOTS; ++i) {
         if (tbl[i].entry != NULL && tbl[i].bp == bp) {
@@ -805,8 +852,6 @@ void sc_menu_gfx_clear_cache(void) {
     for (uint32_t i = 0u; i < SC_MGFX_CACHE_SLOTS; ++i) {
         free_tex_slot(&g_tex_cache[i]);
     }
-    memset(g_tbp_reg, 0, sizeof(g_tbp_reg));
-    memset(g_cbp_reg, 0, sizeof(g_cbp_reg));
     g_cache_vram_bytes = 0u;
     g_cache_fcram_bytes = 0u;
     free_decode_buffers();
@@ -815,6 +860,8 @@ void sc_menu_gfx_clear_cache(void) {
 void sc_menu_gfx_fini(void) {
     g_mgfx_active = 0;
     sc_menu_gfx_clear_cache();
+    memset(g_tbp_reg, 0, sizeof(g_tbp_reg));
+    memset(g_cbp_reg, 0, sizeof(g_cbp_reg));
     if (g_mgfx_vbo != NULL) {
         linearFree(g_mgfx_vbo);
         g_mgfx_vbo = NULL;
@@ -832,6 +879,10 @@ void sc_menu_gfx_set_active(int active) {
 
 int sc_menu_gfx_is_active(void) {
     return g_mgfx_active;
+}
+
+void sc_menu_gfx_set_fcram_cap(uint32_t max_bytes) {
+    g_cache_fcram_cap = (max_bytes >= (256u * 1024u)) ? max_bytes : (256u * 1024u);
 }
 
 void sc_menu_gfx_begin_frame(void) {
@@ -932,17 +983,19 @@ static void push_mask_clear(void) {
 /* ---- BT3 2D menu hooks ---- */
 
 void Sc_MenuTexUploadPixelsHook(const void *tex_entry, int32_t tbp) {
-    if (!g_mgfx_active || tex_entry == NULL || tbp < 0) {
+    if (!g_mgfx_inited || tex_entry == NULL || tbp < 0) {
         return;
     }
-    gs_reg_set(g_tbp_reg, tbp, (const Bt3TexEntry *)tex_entry);
+    gs_reg_set(g_tbp_reg, tbp, (const Bt3TexEntry *)tex_entry, 1);
 }
 
 void Sc_MenuTexUploadClutHook(const void *tex_entry, int32_t cbp) {
-    if (!g_mgfx_active || tex_entry == NULL || cbp < 0) {
+    if (!g_mgfx_inited || tex_entry == NULL || cbp < 0) {
         return;
     }
-    gs_reg_set(g_cbp_reg, cbp, (const Bt3TexEntry *)tex_entry);
+    const Bt3TexEntry *e = (const Bt3TexEntry *)tex_entry;
+    int32_t span = (e->cbp_step > 1) ? e->cbp_step : ((e->clut_size >= 512) ? 4 : 1);
+    gs_reg_set(g_cbp_reg, cbp, e, span);
 }
 
 void Sc_MenuScissorHook(int32_t x0, int32_t y0, int32_t x1, int32_t y1) {
@@ -989,8 +1042,9 @@ int32_t Sc_MenuFlashQuadHook(const void *flash_tex, const void *flash_quad) {
         return 1;
     }
 
-    const Bt3TexEntry *pix_e  = (const Bt3TexEntry *)flash_tex;
-    const Bt3TexEntry *clut_e = pix_e + (q->uv.tex >= 0 ? q->uv.tex : 0);
+    const Bt3TexEntry *base_e = (const Bt3TexEntry *)flash_tex;
+    const Bt3TexEntry *clut_e = base_e + (q->uv.tex >= 0 ? q->uv.tex : 0);
+    const Bt3TexEntry *pix_e  = (clut_e->pix_size > 0 && clut_e->pix != NULL) ? clut_e : base_e;
     ScMenuTexSlot *slot = cache_get_or_decode(pix_e, clut_e, 0u, 0u, 0);
     if (slot == NULL) {
         return 1;
@@ -1109,15 +1163,19 @@ int32_t Sc_MenuSpriteListHook(const void *sprite_res, int32_t x, int32_t y, cons
         float y1 = (float)(spr->y1 + y);
         float px[4] = { x0, x1, x0, x1 };
         float py[4] = { y0, y0, y1, y1 };
-        uint8_t r = ps2_ch_to_u8(spr->r);
-        uint8_t g = ps2_ch_to_u8(spr->g);
-        uint8_t b = ps2_ch_to_u8(spr->b);
         uint8_t a = ps2_ch_to_u8(spr->a);
         if ((spr->flags & BT3_LOAD_SPR_FLAT) || tf == NULL || tf->ent == NULL ||
             spr->tex < 0 || (uint32_t)spr->tex >= tf->count) {
+            /* Flat clears (e.g. loading screen backgrounds) pass 0..255 RGB directly. */
+            uint8_t fr = (uint8_t)(spr->r < 0 ? 0 : (spr->r > 255 ? 255 : spr->r));
+            uint8_t fg = (uint8_t)(spr->g < 0 ? 0 : (spr->g > 255 ? 255 : spr->g));
+            uint8_t fb = (uint8_t)(spr->b < 0 ? 0 : (spr->b > 255 ? 255 : spr->b));
             static const float z[4] = { 0.0f, 0.0f, 0.0f, 0.0f };
-            push_quad(NULL, 0u, (uint8_t)SC_MGFX_MODE_ALPHA, 0u, px, py, z, z, r, g, b, a);
+            push_quad(NULL, 0u, (uint8_t)SC_MGFX_MODE_ALPHA, 0u, px, py, z, z, fr, fg, fb, a);
         } else {
+            uint8_t r = ps2_ch_to_u8(spr->r);
+            uint8_t g = ps2_ch_to_u8(spr->g);
+            uint8_t b = ps2_ch_to_u8(spr->b);
             ScMenuTexSlot *slot = cache_get_or_decode(&tf->ent[spr->tex], &tf->ent[spr->tex], 0u, 0u, 0);
             if (slot != NULL) {
                 float inv_w = 1.0f / (float)slot->orig_w;
@@ -1133,6 +1191,41 @@ int32_t Sc_MenuSpriteListHook(const void *sprite_res, int32_t x, int32_t y, cons
             }
         }
     }
+    return 1;
+}
+
+int32_t Sc_MenuBtlSpriteHook(const void *pix_entry, const void *clut_entry,
+                             int32_t x0, int32_t y0, int32_t x1, int32_t y1,
+                             int32_t u0, int32_t v0, int32_t u1, int32_t v1,
+                             uint32_t rgba) {
+    if (!g_mgfx_active || pix_entry == NULL) {
+        return 0;
+    }
+    const Bt3TexEntry *pix_e  = (const Bt3TexEntry *)pix_entry;
+    const Bt3TexEntry *clut_e = (clut_entry != NULL) ? (const Bt3TexEntry *)clut_entry : pix_e;
+    ScMenuTexSlot *slot = cache_get_or_decode(pix_e, clut_e, 0u, 0u, 0);
+    if (slot == NULL) {
+        return 1;
+    }
+    uint8_t r = ps2_ch_to_u8((int32_t)(rgba & 0xFFu));
+    uint8_t g = ps2_ch_to_u8((int32_t)((rgba >> 8) & 0xFFu));
+    uint8_t b = ps2_ch_to_u8((int32_t)((rgba >> 16) & 0xFFu));
+    uint8_t a = ps2_ch_to_u8((int32_t)((rgba >> 24) & 0xFFu));
+    if (a == 0u) {
+        return 1;
+    }
+    float px[4] = { (float)x0, (float)x1, (float)x0, (float)x1 };
+    float py[4] = { (float)y0, (float)y0, (float)y1, (float)y1 };
+    float inv_w = 1.0f / (float)slot->orig_w;
+    float inv_h = 1.0f / (float)slot->orig_h;
+    float fu0 = (float)u0 * inv_w;
+    float fu1 = (float)u1 * inv_w;
+    float fv0 = (float)v0 * inv_h;
+    float fv1 = (float)v1 * inv_h;
+    float tu[4] = { fu0, fu1, fu0, fu1 };
+    float tv[4] = { fv0, fv0, fv1, fv1 };
+    push_quad(&slot->tex, 1u, (uint8_t)SC_MGFX_MODE_ALPHA, 0u,
+              px, py, tu, tv, r, g, b, a);
     return 1;
 }
 
@@ -1198,158 +1291,168 @@ int32_t Sc_MenuColorFadeHook(int32_t r, int32_t g, int32_t b, int32_t a) {
 
 /* ---- PICA200 frame replay ---- */
 
+static void sc_menu_gfx_flush_batches(void) {
+    g_mgfx_last_quads = g_mgfx_vcount / 6u;
+    if (g_mgfx_nbatches == 0u || g_mgfx_vcount == 0u) {
+        return;
+    }
+
+    GSPGPU_FlushDataCache(g_mgfx_vbo, g_mgfx_vcount * sizeof(ScStageVertex));
+
+    C3D_BindProgram(g_mgfx_prog);
+    C3D_SetAttrInfo(&g_mgfx_attr);
+    C3D_FVUnifMtx4x4(GPU_VERTEX_SHADER, g_mgfx_u_mvp, &g_mgfx_ortho);
+    if (g_mgfx_u_tint >= 0) {
+        C3D_FVUnifSet(GPU_VERTEX_SHADER, g_mgfx_u_tint, 1.0f, 1.0f, 1.0f, 1.0f);
+    }
+
+    C3D_CullFace(GPU_CULL_NONE);
+    C3D_DepthTest(false, GPU_ALWAYS, GPU_WRITE_COLOR);
+    C3D_SetScissor(GPU_SCISSOR_DISABLE, 0, 0, 0, 0);
+
+    C3D_BufInfo buf_info;
+    BufInfo_Init(&buf_info);
+    BufInfo_Add(&buf_info, g_mgfx_vbo, sizeof(ScStageVertex), 3, 0x210);
+    C3D_SetBufInfo(&buf_info);
+
+    int prev_tex_env = -1;
+    uint8_t prev_mode = 0xFFu;
+    int prev_scissor = 0;
+
+    for (uint32_t i = 0u; i < g_mgfx_nbatches; ++i) {
+        const ScMenuBatch *b = &g_mgfx_batches[i];
+
+        if (b->has_scissor) {
+            /* Scale PS2 512x448 scissor to 3DS 400x240 top screen (rotated FB: 240x400). */
+            int32_t sx0 = (b->sc_x0 * 400) / 512;
+            int32_t sx1 = (b->sc_x1 * 400 + 511) / 512;
+            int32_t sy0 = (b->sc_y0 * 240) / 448;
+            int32_t sy1 = (b->sc_y1 * 240 + 447) / 448;
+            if (sx0 < 0) sx0 = 0;
+            if (sx1 > 400) sx1 = 400;
+            if (sy0 < 0) sy0 = 0;
+            if (sy1 > 240) sy1 = 240;
+            if (sx1 <= sx0 || sy1 <= sy0) {
+                continue;
+            }
+            C3D_SetScissor(GPU_SCISSOR_NORMAL,
+                           (u32)(240 - sy1), (u32)sx0,
+                           (u32)(240 - sy0), (u32)sx1);
+            prev_scissor = 1;
+        } else if (prev_scissor) {
+            C3D_SetScissor(GPU_SCISSOR_DISABLE, 0, 0, 0, 0);
+            prev_scissor = 0;
+        }
+
+        if (b->mode != prev_mode) {
+            switch ((ScMenuBlendMode)b->mode) {
+            case SC_MGFX_MODE_MASK_CLEAR:
+                C3D_DepthTest(false, GPU_ALWAYS, (GPU_WRITEMASK)0);
+                C3D_AlphaTest(false, GPU_ALWAYS, 0);
+                C3D_AlphaBlend(GPU_BLEND_ADD, GPU_BLEND_ADD, GPU_ONE, GPU_ZERO, GPU_ONE, GPU_ZERO);
+                C3D_StencilTest(true, GPU_ALWAYS, 0, 0xFF, 0xFF);
+                C3D_StencilOp(GPU_STENCIL_REPLACE, GPU_STENCIL_REPLACE, GPU_STENCIL_REPLACE);
+                break;
+            case SC_MGFX_MODE_MASK_SET:
+                C3D_DepthTest(false, GPU_ALWAYS, (GPU_WRITEMASK)0);
+                C3D_AlphaTest(true, GPU_GREATER, 0);
+                C3D_AlphaBlend(GPU_BLEND_ADD, GPU_BLEND_ADD, GPU_ONE, GPU_ZERO, GPU_ONE, GPU_ZERO);
+                C3D_StencilTest(true, GPU_ALWAYS, 1, 0xFF, 0xFF);
+                C3D_StencilOp(GPU_STENCIL_KEEP, GPU_STENCIL_KEEP, GPU_STENCIL_REPLACE);
+                break;
+            case SC_MGFX_MODE_MASK_ALPHA:
+                C3D_DepthTest(false, GPU_ALWAYS, GPU_WRITE_COLOR);
+                C3D_AlphaTest(true, GPU_GREATER, 16);
+                C3D_StencilTest(true, GPU_EQUAL, 1, 0xFF, 0x00);
+                C3D_StencilOp(GPU_STENCIL_KEEP, GPU_STENCIL_KEEP, GPU_STENCIL_KEEP);
+                C3D_AlphaBlend(GPU_BLEND_ADD, GPU_BLEND_ADD,
+                               GPU_SRC_ALPHA, GPU_ONE_MINUS_SRC_ALPHA, GPU_ONE, GPU_ZERO);
+                break;
+            case SC_MGFX_MODE_MASK_ADD:
+                C3D_DepthTest(false, GPU_ALWAYS, GPU_WRITE_COLOR);
+                C3D_AlphaTest(true, GPU_GREATER, 16);
+                C3D_StencilTest(true, GPU_EQUAL, 1, 0xFF, 0x00);
+                C3D_StencilOp(GPU_STENCIL_KEEP, GPU_STENCIL_KEEP, GPU_STENCIL_KEEP);
+                C3D_AlphaBlend(GPU_BLEND_ADD, GPU_BLEND_ADD,
+                               GPU_SRC_ALPHA, GPU_ONE, GPU_ONE, GPU_ZERO);
+                break;
+            case SC_MGFX_MODE_MASK_SUB:
+                C3D_DepthTest(false, GPU_ALWAYS, GPU_WRITE_COLOR);
+                C3D_AlphaTest(true, GPU_GREATER, 16);
+                C3D_StencilTest(true, GPU_EQUAL, 1, 0xFF, 0x00);
+                C3D_StencilOp(GPU_STENCIL_KEEP, GPU_STENCIL_KEEP, GPU_STENCIL_KEEP);
+                C3D_AlphaBlend(GPU_BLEND_REVERSE_SUBTRACT, GPU_BLEND_ADD,
+                               GPU_SRC_ALPHA, GPU_ONE, GPU_ONE, GPU_ZERO);
+                break;
+            case SC_MGFX_MODE_ADD:
+                C3D_DepthTest(false, GPU_ALWAYS, GPU_WRITE_COLOR);
+                C3D_AlphaTest(true, GPU_GREATER, 0);
+                C3D_StencilTest(false, GPU_ALWAYS, 0, 0xFF, 0x00);
+                C3D_AlphaBlend(GPU_BLEND_ADD, GPU_BLEND_ADD,
+                               GPU_SRC_ALPHA, GPU_ONE, GPU_ONE, GPU_ZERO);
+                break;
+            case SC_MGFX_MODE_SUB:
+                C3D_DepthTest(false, GPU_ALWAYS, GPU_WRITE_COLOR);
+                C3D_AlphaTest(true, GPU_GREATER, 0);
+                C3D_StencilTest(false, GPU_ALWAYS, 0, 0xFF, 0x00);
+                C3D_AlphaBlend(GPU_BLEND_REVERSE_SUBTRACT, GPU_BLEND_ADD,
+                               GPU_SRC_ALPHA, GPU_ONE, GPU_ONE, GPU_ZERO);
+                break;
+            case SC_MGFX_MODE_ALPHA:
+            default:
+                C3D_DepthTest(false, GPU_ALWAYS, GPU_WRITE_COLOR);
+                C3D_AlphaTest(true, GPU_GREATER, 0);
+                C3D_StencilTest(false, GPU_ALWAYS, 0, 0xFF, 0x00);
+                C3D_AlphaBlend(GPU_BLEND_ADD, GPU_BLEND_ADD,
+                               GPU_SRC_ALPHA, GPU_ONE_MINUS_SRC_ALPHA, GPU_ONE, GPU_ZERO);
+                break;
+            }
+            prev_mode = b->mode;
+        }
+
+        if ((int)b->is_tex != prev_tex_env) {
+            C3D_TexEnv *env = C3D_GetTexEnv(0);
+            C3D_TexEnvInit(env);
+            if (b->is_tex) {
+                C3D_TexEnvSrc(env, C3D_Both, GPU_TEXTURE0, GPU_PRIMARY_COLOR, 0);
+                C3D_TexEnvFunc(env, C3D_Both, GPU_MODULATE);
+            } else {
+                C3D_TexEnvSrc(env, C3D_Both, GPU_PRIMARY_COLOR, 0, 0);
+                C3D_TexEnvFunc(env, C3D_Both, GPU_REPLACE);
+            }
+            prev_tex_env = (int)b->is_tex;
+        }
+
+        if (b->is_tex && b->tex != NULL) {
+            GPU_TEXTURE_WRAP_PARAM wrap = b->repeat ? GPU_REPEAT : GPU_CLAMP_TO_EDGE;
+            C3D_TexSetWrap(b->tex, wrap, wrap);
+            C3D_TexBind(0, b->tex);
+        }
+        C3D_DrawArrays(GPU_TRIANGLES, (int)b->start, (int)b->count);
+    }
+
+    C3D_SetScissor(GPU_SCISSOR_DISABLE, 0, 0, 0, 0);
+    C3D_StencilTest(false, GPU_ALWAYS, 0, 0xFF, 0x00);
+    C3D_DepthTest(true, GPU_GEQUAL, GPU_WRITE_ALL);
+    C3D_AlphaTest(false, GPU_ALWAYS, 0);
+}
+
 void sc_menu_gfx_render(C3D_RenderTarget *target) {
     if (!g_mgfx_inited || target == NULL) {
         return;
     }
-    g_mgfx_last_quads = g_mgfx_vcount / 6u;
-
     C3D_FrameBegin(C3D_FRAME_SYNCDRAW);
     C3D_RenderTargetClear(target, C3D_CLEAR_ALL, 0x000000FFu, 0);
     C3D_FrameDrawOn(target);
-
-    if (g_mgfx_nbatches > 0u && g_mgfx_vcount > 0u) {
-        GSPGPU_FlushDataCache(g_mgfx_vbo, g_mgfx_vcount * sizeof(ScStageVertex));
-
-        C3D_BindProgram(g_mgfx_prog);
-        C3D_SetAttrInfo(&g_mgfx_attr);
-        C3D_FVUnifMtx4x4(GPU_VERTEX_SHADER, g_mgfx_u_mvp, &g_mgfx_ortho);
-        if (g_mgfx_u_tint >= 0) {
-            C3D_FVUnifSet(GPU_VERTEX_SHADER, g_mgfx_u_tint, 1.0f, 1.0f, 1.0f, 1.0f);
-        }
-
-        C3D_CullFace(GPU_CULL_NONE);
-        C3D_DepthTest(false, GPU_ALWAYS, GPU_WRITE_COLOR);
-        C3D_SetScissor(GPU_SCISSOR_DISABLE, 0, 0, 0, 0);
-
-        C3D_BufInfo buf_info;
-        BufInfo_Init(&buf_info);
-        BufInfo_Add(&buf_info, g_mgfx_vbo, sizeof(ScStageVertex), 3, 0x210);
-        C3D_SetBufInfo(&buf_info);
-
-        int prev_tex_env = -1;
-        uint8_t prev_mode = 0xFFu;
-        int prev_scissor = 0;
-
-        for (uint32_t i = 0u; i < g_mgfx_nbatches; ++i) {
-            const ScMenuBatch *b = &g_mgfx_batches[i];
-
-            if (b->has_scissor) {
-                /* Scale PS2 512x448 scissor to 3DS 400x240 top screen (rotated FB: 240x400). */
-                int32_t sx0 = (b->sc_x0 * 400) / 512;
-                int32_t sx1 = (b->sc_x1 * 400 + 511) / 512;
-                int32_t sy0 = (b->sc_y0 * 240) / 448;
-                int32_t sy1 = (b->sc_y1 * 240 + 447) / 448;
-                if (sx0 < 0) sx0 = 0;
-                if (sx1 > 400) sx1 = 400;
-                if (sy0 < 0) sy0 = 0;
-                if (sy1 > 240) sy1 = 240;
-                if (sx1 <= sx0 || sy1 <= sy0) {
-                    continue;
-                }
-                C3D_SetScissor(GPU_SCISSOR_NORMAL,
-                               (u32)(240 - sy1), (u32)sx0,
-                               (u32)(240 - sy0), (u32)sx1);
-                prev_scissor = 1;
-            } else if (prev_scissor) {
-                C3D_SetScissor(GPU_SCISSOR_DISABLE, 0, 0, 0, 0);
-                prev_scissor = 0;
-            }
-
-            if (b->mode != prev_mode) {
-                switch ((ScMenuBlendMode)b->mode) {
-                case SC_MGFX_MODE_MASK_CLEAR:
-                    C3D_DepthTest(false, GPU_ALWAYS, (GPU_WRITEMASK)0);
-                    C3D_AlphaTest(false, GPU_ALWAYS, 0);
-                    C3D_AlphaBlend(GPU_BLEND_ADD, GPU_BLEND_ADD, GPU_ONE, GPU_ZERO, GPU_ONE, GPU_ZERO);
-                    C3D_StencilTest(true, GPU_ALWAYS, 0, 0xFF, 0xFF);
-                    C3D_StencilOp(GPU_STENCIL_REPLACE, GPU_STENCIL_REPLACE, GPU_STENCIL_REPLACE);
-                    break;
-                case SC_MGFX_MODE_MASK_SET:
-                    C3D_DepthTest(false, GPU_ALWAYS, (GPU_WRITEMASK)0);
-                    C3D_AlphaTest(true, GPU_GREATER, 0);
-                    C3D_AlphaBlend(GPU_BLEND_ADD, GPU_BLEND_ADD, GPU_ONE, GPU_ZERO, GPU_ONE, GPU_ZERO);
-                    C3D_StencilTest(true, GPU_ALWAYS, 1, 0xFF, 0xFF);
-                    C3D_StencilOp(GPU_STENCIL_KEEP, GPU_STENCIL_KEEP, GPU_STENCIL_REPLACE);
-                    break;
-                case SC_MGFX_MODE_MASK_ALPHA:
-                    C3D_DepthTest(false, GPU_ALWAYS, GPU_WRITE_COLOR);
-                    C3D_AlphaTest(true, GPU_GREATER, 16);
-                    C3D_StencilTest(true, GPU_EQUAL, 1, 0xFF, 0x00);
-                    C3D_StencilOp(GPU_STENCIL_KEEP, GPU_STENCIL_KEEP, GPU_STENCIL_KEEP);
-                    C3D_AlphaBlend(GPU_BLEND_ADD, GPU_BLEND_ADD,
-                                   GPU_SRC_ALPHA, GPU_ONE_MINUS_SRC_ALPHA, GPU_ONE, GPU_ZERO);
-                    break;
-                case SC_MGFX_MODE_MASK_ADD:
-                    C3D_DepthTest(false, GPU_ALWAYS, GPU_WRITE_COLOR);
-                    C3D_AlphaTest(true, GPU_GREATER, 16);
-                    C3D_StencilTest(true, GPU_EQUAL, 1, 0xFF, 0x00);
-                    C3D_StencilOp(GPU_STENCIL_KEEP, GPU_STENCIL_KEEP, GPU_STENCIL_KEEP);
-                    C3D_AlphaBlend(GPU_BLEND_ADD, GPU_BLEND_ADD,
-                                   GPU_SRC_ALPHA, GPU_ONE, GPU_ONE, GPU_ZERO);
-                    break;
-                case SC_MGFX_MODE_MASK_SUB:
-                    C3D_DepthTest(false, GPU_ALWAYS, GPU_WRITE_COLOR);
-                    C3D_AlphaTest(true, GPU_GREATER, 16);
-                    C3D_StencilTest(true, GPU_EQUAL, 1, 0xFF, 0x00);
-                    C3D_StencilOp(GPU_STENCIL_KEEP, GPU_STENCIL_KEEP, GPU_STENCIL_KEEP);
-                    C3D_AlphaBlend(GPU_BLEND_REVERSE_SUBTRACT, GPU_BLEND_ADD,
-                                   GPU_SRC_ALPHA, GPU_ONE, GPU_ONE, GPU_ZERO);
-                    break;
-                case SC_MGFX_MODE_ADD:
-                    C3D_DepthTest(false, GPU_ALWAYS, GPU_WRITE_COLOR);
-                    C3D_AlphaTest(true, GPU_GREATER, 0);
-                    C3D_StencilTest(false, GPU_ALWAYS, 0, 0xFF, 0x00);
-                    C3D_AlphaBlend(GPU_BLEND_ADD, GPU_BLEND_ADD,
-                                   GPU_SRC_ALPHA, GPU_ONE, GPU_ONE, GPU_ZERO);
-                    break;
-                case SC_MGFX_MODE_SUB:
-                    C3D_DepthTest(false, GPU_ALWAYS, GPU_WRITE_COLOR);
-                    C3D_AlphaTest(true, GPU_GREATER, 0);
-                    C3D_StencilTest(false, GPU_ALWAYS, 0, 0xFF, 0x00);
-                    C3D_AlphaBlend(GPU_BLEND_REVERSE_SUBTRACT, GPU_BLEND_ADD,
-                                   GPU_SRC_ALPHA, GPU_ONE, GPU_ONE, GPU_ZERO);
-                    break;
-                case SC_MGFX_MODE_ALPHA:
-                default:
-                    C3D_DepthTest(false, GPU_ALWAYS, GPU_WRITE_COLOR);
-                    C3D_AlphaTest(true, GPU_GREATER, 0);
-                    C3D_StencilTest(false, GPU_ALWAYS, 0, 0xFF, 0x00);
-                    C3D_AlphaBlend(GPU_BLEND_ADD, GPU_BLEND_ADD,
-                                   GPU_SRC_ALPHA, GPU_ONE_MINUS_SRC_ALPHA, GPU_ONE, GPU_ZERO);
-                    break;
-                }
-                prev_mode = b->mode;
-            }
-
-            if ((int)b->is_tex != prev_tex_env) {
-                C3D_TexEnv *env = C3D_GetTexEnv(0);
-                C3D_TexEnvInit(env);
-                if (b->is_tex) {
-                    C3D_TexEnvSrc(env, C3D_Both, GPU_TEXTURE0, GPU_PRIMARY_COLOR, 0);
-                    C3D_TexEnvFunc(env, C3D_Both, GPU_MODULATE);
-                } else {
-                    C3D_TexEnvSrc(env, C3D_Both, GPU_PRIMARY_COLOR, 0, 0);
-                    C3D_TexEnvFunc(env, C3D_Both, GPU_REPLACE);
-                }
-                prev_tex_env = (int)b->is_tex;
-            }
-
-            if (b->is_tex && b->tex != NULL) {
-                GPU_TEXTURE_WRAP_PARAM wrap = b->repeat ? GPU_REPEAT : GPU_CLAMP_TO_EDGE;
-                C3D_TexSetWrap(b->tex, wrap, wrap);
-                C3D_TexBind(0, b->tex);
-            }
-            C3D_DrawArrays(GPU_TRIANGLES, (int)b->start, (int)b->count);
-        }
-
-        C3D_SetScissor(GPU_SCISSOR_DISABLE, 0, 0, 0, 0);
-        C3D_StencilTest(false, GPU_ALWAYS, 0, 0xFF, 0x00);
-        C3D_DepthTest(true, GPU_GREATER, GPU_WRITE_ALL);
-        C3D_AlphaTest(false, GPU_ALWAYS, 0);
-    }
-
+    sc_menu_gfx_flush_batches();
     C3D_FrameEnd(0);
+}
+
+void sc_menu_gfx_render_overlay(void) {
+    if (!g_mgfx_inited) {
+        return;
+    }
+    sc_menu_gfx_flush_batches();
 }
 
 #else /* Host build stubs */
@@ -1360,6 +1463,14 @@ void Sc_MenuScissorHook(int32_t x0, int32_t y0, int32_t x1, int32_t y1) { (void)
 int32_t Sc_MenuFlashQuadHook(const void *flash_tex, const void *flash_quad) { (void)flash_tex; (void)flash_quad; return 0; }
 int32_t Sc_MenuSpritePictureHook(const void *sprite_res, int32_t x, int32_t y, int32_t alpha) { (void)sprite_res; (void)x; (void)y; (void)alpha; return 0; }
 int32_t Sc_MenuSpriteListHook(const void *sprite_res, int32_t x, int32_t y, const void *load_list) { (void)sprite_res; (void)x; (void)y; (void)load_list; return 0; }
+int32_t Sc_MenuBtlSpriteHook(const void *pix_entry, const void *clut_entry,
+                             int32_t x0, int32_t y0, int32_t x1, int32_t y1,
+                             int32_t u0, int32_t v0, int32_t u1, int32_t v1,
+                             uint32_t rgba) {
+    (void)pix_entry; (void)clut_entry; (void)x0; (void)y0; (void)x1; (void)y1;
+    (void)u0; (void)v0; (void)u1; (void)v1; (void)rgba;
+    return 0;
+}
 int32_t Sc_MenuFontSpriteHook(int32_t x0, int32_t y0, int32_t x1, int32_t y1,
                               int32_t u0, int32_t v0, int32_t u1, int32_t v1,
                               uint32_t rgba, uint64_t tex0) {

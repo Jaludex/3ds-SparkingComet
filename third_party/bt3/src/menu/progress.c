@@ -95,6 +95,12 @@ s32 Progress_Main(s32 unused) {
             gProgress->replayFlags |= 1;
         }
     }
+#ifdef __3DS__
+    /* Fall back cleanly to DuelMenu (mode 38) when battle exit targets a mode not yet ported. */
+    if (!Sc_MenuModeEnabled(gProgress->mode)) {
+        gProgress->mode = 38;
+    }
+#endif
     if (gProgress->mode == 1 || gProgress->mode == 4) {
         if (gMenuArc1 == NULL) {
             gMenuArc1 = File_LoadSync(gProgress->baseFile + 1, NULL, 0);

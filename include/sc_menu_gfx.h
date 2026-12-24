@@ -28,13 +28,15 @@ extern "C" {
 int  sc_menu_gfx_init(shaderProgram_s *stage_prog, int u_mvp_loc, int u_tint_loc);
 void sc_menu_gfx_fini(void);
 
-/* Enable/disable menu capture hooks (enabled during Progress_Main, disabled in Battle_Main). */
+/* Enable/disable menu capture hooks (enabled during Progress_Main, Loading, and Battle 2D overlay). */
 void sc_menu_gfx_set_active(int active);
 int  sc_menu_gfx_is_active(void);
+void sc_menu_gfx_set_fcram_cap(uint32_t max_bytes);
 
-/* Reset per-frame draw lists at start of a menu frame, render to target, and clear cache on exit. */
+/* Reset per-frame draw lists at start of a menu frame, render to target (or overlay), and clear cache. */
 void sc_menu_gfx_begin_frame(void);
 void sc_menu_gfx_render(C3D_RenderTarget *target);
+void sc_menu_gfx_render_overlay(void);
 void sc_menu_gfx_clear_cache(void);
 void sc_menu_gfx_get_stats(uint32_t *cache_entries, uint32_t *vram_bytes,
                            uint32_t *fcram_bytes, uint32_t *last_quads);
@@ -48,6 +50,10 @@ void Sc_MenuScissorHook(int32_t x0, int32_t y0, int32_t x1, int32_t y1);
 int32_t Sc_MenuFlashQuadHook(const void *flash_tex, const void *flash_quad);
 int32_t Sc_MenuSpritePictureHook(const void *sprite_res, int32_t x, int32_t y, int32_t alpha);
 int32_t Sc_MenuSpriteListHook(const void *sprite_res, int32_t x, int32_t y, const void *load_list);
+int32_t Sc_MenuBtlSpriteHook(const void *pix_entry, const void *clut_entry,
+                             int32_t x0, int32_t y0, int32_t x1, int32_t y1,
+                             int32_t u0, int32_t v0, int32_t u1, int32_t v1,
+                             uint32_t rgba);
 int32_t Sc_MenuFontSpriteHook(int32_t x0, int32_t y0, int32_t x1, int32_t y1,
                               int32_t u0, int32_t v0, int32_t u1, int32_t v1,
                               uint32_t rgba, uint64_t tex0);

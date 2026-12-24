@@ -95,6 +95,18 @@ void BtlMenu_EndDraw(u64 **pkt) {
    PRIM 0x156 = sprite, textured, blended, UV coordinates; Q = 1.0f; Z = 0xFFFFFFF0; screen offset (0x700, 0x720). */
 void BtlMenu_PutSprite(u64 **pkt, s32 x0, s32 y0, s32 x1, s32 y1, s32 u0, s32 v0, s32 u1, s32 v1, u32 color,
                        s32 tex, s32 clut) {
+#ifdef __3DS__
+    {
+        extern s32 Sc_MenuBtlSpriteHook(const void *pix_entry, const void *clut_entry,
+                                        s32 x0, s32 y0, s32 x1, s32 y1,
+                                        s32 u0, s32 v0, s32 u1, s32 v1, u32 rgba);
+        if (gBtlMenu != NULL && gBtlMenu->tex != NULL &&
+            Sc_MenuBtlSpriteHook(&gBtlMenu->tex->ent[tex], &gBtlMenu->tex->ent[clut],
+                                 x0, y0, x1, y1, u0, v0, u1, v1, color)) {
+            return;
+        }
+    }
+#endif
     x0 += 0x700;
     y0 += 0x720;
     x1 += 0x700;
@@ -125,6 +137,35 @@ void BtlMenu_PutMirrored(u64 **pkt, s32 x0, s32 x1, s32 y0, s32 y1, u32 color, s
     s32 cy = y0 + hh;
     s32 w;
     s32 h;
+
+#ifdef __3DS__
+    {
+        extern s32 Sc_MenuBtlSpriteHook(const void *pix_entry, const void *clut_entry,
+                                        s32 x0, s32 y0, s32 x1, s32 y1,
+                                        s32 u0, s32 v0, s32 u1, s32 v1, u32 rgba);
+        if (gBtlMenu != NULL && gBtlMenu->tex != NULL) {
+            const void *pe = &gBtlMenu->tex->ent[tex];
+            const void *ce = &gBtlMenu->tex->ent[clut];
+            if (halves == 1) {
+                w = hw * 2;
+                h = hh * 2;
+                if (Sc_MenuBtlSpriteHook(pe, ce, cx - hw, cy - hh, cx, cy + hh, 0, 0, w, h, color)) {
+                    (void)Sc_MenuBtlSpriteHook(pe, ce, cx + hw, cy - hh, cx, cy + hh, 0, 0, w, h, color);
+                    return;
+                }
+            } else {
+                w = hw;
+                h = hh;
+                if (Sc_MenuBtlSpriteHook(pe, ce, cx - w, cy - h, cx, cy, 0, 0, w, h, color)) {
+                    (void)Sc_MenuBtlSpriteHook(pe, ce, cx + w, cy - h, cx, cy, 0, 0, w, h, color);
+                    (void)Sc_MenuBtlSpriteHook(pe, ce, cx - w, cy + h, cx, cy, 0, 0, w, h, color);
+                    (void)Sc_MenuBtlSpriteHook(pe, ce, cx + w, cy + h, cx, cy, 0, 0, w, h, color);
+                    return;
+                }
+            }
+        }
+    }
+#endif
 
     cx += 0x700;
     cy += 0x720;
