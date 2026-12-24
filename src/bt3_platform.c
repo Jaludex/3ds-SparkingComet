@@ -713,6 +713,66 @@ int32_t Sc_HudQuadHook(const void *res, int32_t tex_idx, int32_t tex_w, int32_t 
     return 0;
 }
 
+/* ---- Weak default stubs for 3DS menu/loading hooks (overridden by sc_menu_* / main_3ds) ---- */
+
+__attribute__((weak)) void Sc_MenuTexUploadPixelsHook(const void *tex_entry, int32_t tbp) {
+    (void)tex_entry; (void)tbp;
+}
+__attribute__((weak)) void Sc_MenuTexUploadClutHook(const void *tex_entry, int32_t cbp) {
+    (void)tex_entry; (void)cbp;
+}
+__attribute__((weak)) void Sc_MenuScissorHook(int32_t x0, int32_t y0, int32_t x1, int32_t y1) {
+    (void)x0; (void)y0; (void)x1; (void)y1;
+}
+__attribute__((weak)) int32_t Sc_MenuFlashQuadHook(const void *flash_tex, const void *flash_quad) {
+    (void)flash_tex; (void)flash_quad;
+    return 0;
+}
+__attribute__((weak)) int32_t Sc_MenuSpritePictureHook(const void *sprite_res, int32_t x, int32_t y, int32_t alpha) {
+    (void)sprite_res; (void)x; (void)y; (void)alpha;
+    return 0;
+}
+__attribute__((weak)) int32_t Sc_MenuSpriteListHook(const void *sprite_res, int32_t x, int32_t y, const void *load_list) {
+    (void)sprite_res; (void)x; (void)y; (void)load_list;
+    return 0;
+}
+__attribute__((weak)) int32_t Sc_MenuBtlSpriteHook(const void *pix_entry, const void *clut_entry,
+                                                   int32_t x0, int32_t y0, int32_t x1, int32_t y1,
+                                                   int32_t u0, int32_t v0, int32_t u1, int32_t v1,
+                                                   uint32_t rgba) {
+    (void)pix_entry; (void)clut_entry;
+    (void)x0; (void)y0; (void)x1; (void)y1;
+    (void)u0; (void)v0; (void)u1; (void)v1;
+    (void)rgba;
+    return 0;
+}
+__attribute__((weak)) int32_t Sc_MenuFontSpriteHook(int32_t x0, int32_t y0, int32_t x1, int32_t y1,
+                                                    int32_t u0, int32_t v0, int32_t u1, int32_t v1,
+                                                    uint32_t rgba, uint64_t tex0) {
+    (void)x0; (void)y0; (void)x1; (void)y1;
+    (void)u0; (void)v0; (void)u1; (void)v1;
+    (void)rgba; (void)tex0;
+    return 0;
+}
+__attribute__((weak)) int32_t Sc_MenuColorFadeHook(int32_t r, int32_t g, int32_t b, int32_t a) {
+    (void)r; (void)g; (void)b; (void)a;
+    return 0;
+}
+__attribute__((weak)) void Sc_OnBattleSetupRule(int32_t screen_mode, int32_t mode, int32_t bgm,
+                                                int32_t time_limit, int32_t announcer, int32_t stage) {
+    (void)screen_mode; (void)mode; (void)bgm;
+    (void)time_limit; (void)announcer; (void)stage;
+}
+__attribute__((weak)) void Sc_OnBattleSetupSide(int32_t side_no, int32_t control) {
+    (void)side_no; (void)control;
+}
+__attribute__((weak)) void Sc_OnBattleSetupMember(int32_t side_no, int32_t idx, int32_t chara,
+                                                  int32_t costume, int32_t cpu_level) {
+    (void)side_no; (void)idx; (void)chara; (void)costume; (void)cpu_level;
+}
+__attribute__((weak)) void Sc_LoadingBegin(void) {}
+__attribute__((weak)) void Sc_LoadingEnd(void) {}
+
 /* ---- Unreferenced PS2 SDK / CRI middleware table-entry placeholders ---- */
 
 #define SC_DEAD_FN(name) void name(void) {}
