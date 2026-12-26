@@ -1340,6 +1340,11 @@ static int live_pad_hook(int32_t socket, uint8_t data[18]) {
         g_live_fight_frames >= 20u && g_live_fight_frames <= 90u) {
         ps2.held |= SC_PS2_L2;
     }
+    /* Dev capture mode: tap R3 for 3 frames every 2 s to trigger Goku Mid -> SSJ. */
+    if (g_cap_enabled && gBtlSeq != NULL && gBtlSeq->state == 3 && g_live_fight_frames >= 30u &&
+        (g_live_fight_frames % 60u) >= 1u && (g_live_fight_frames % 60u) <= 3u) {
+        ps2.held |= SC_PS2_R3;
+    }
 
     if (ps2.touch_zones_mask != g_drawn_touch_mask) {
         sc_input_draw_touch_grid_bottom(&g_input_cfg, ps2.touch_zones_mask);
@@ -1377,8 +1382,27 @@ static int32_t live_frame_hook(void) {
     /* Check fighter transformations BEFORE C3D_FrameBegin so GPU is idle if VRAM swaps. */
     int32_t oid0 = BattleSide_GetObjId(0);
     int32_t oid1 = BattleSide_GetObjId(1);
+    int32_t prev_c0 = g_loaded_chara[0];
+    u64 hs_t0 = svcGetSystemTick();
     maybe_hotswap_fighter(0, oid0);
     maybe_hotswap_fighter(1, oid1);
+    maybe_hotswap_fighter(0, oid0);
+    maybe_hotswap_fighter(1, oid1);
+    if (g_cap_enabled) {
+        float hs_ms = (float)(svcGetSystemTick() - hs_t0) / (float)CPU_TICKS_PER_MSEC;
+        uint32_t p_ous = 0u, p_ocnt = 0u, p_rus = 0u, p_rkb = 0u;
+        sc_vfs_take_prof(&p_ous, &p_ocnt, &p_rus, &p_rkb);
+        if (g_live_sim_ms >= 15.0f || hs_ms >= 2.0f || g_loaded_chara[0] != prev_c0 || p_rkb > 0u) {
+            FILE *tfp = fopen(BASE_SD_DIR "/live_telemetry.txt", "a");
+            if (tfp != NULL) {
+                fprintf(tfp, "SPIKE frm=%lu fight=%lu cid0=%d->%d sim=%.1f hs=%.1f read=%luus(%luK)\n",
+                        (unsigned long)g_live_frames, (unsigned long)g_live_fight_frames,
+                        (int)prev_c0, (int)g_loaded_chara[0], g_live_sim_ms, hs_ms,
+                        (unsigned long)p_rus, (unsigned long)p_rkb);
+                fclose(tfp);
+            }
+        }
+    }
 
     C3D_FrameBegin(C3D_FRAME_SYNCDRAW);
     C3D_RenderTargetClear(g_top, C3D_CLEAR_ALL, CLEAR_COLOR, 0);
@@ -2369,6 +2393,14 @@ int main(void) {
         fclose(cap_fp);
         g_cap_buf = (uint8_t *)linearAlloc(400u * 240u * 3u);
         g_cap_enabled = (g_cap_buf != NULL);
+        FILE *sfp = fopen(BASE_SD_DIR "/slow_sd.txt", "r");
+        if (sfp != NULL) {
+            unsigned kbps = 0u, open_ms = 0u;
+            if (fscanf(sfp, "%u %u", &kbps, &open_ms) == 2) {
+                sc_vfs_set_slow(kbps, open_ms);
+            }
+            fclose(sfp);
+        }
     }
 
     u32 total_vram_kb = (g_stage.tex_pack.vram_bytes + g_fighters[0].tex_pack.vram_bytes +
@@ -2398,8 +2430,10 @@ int main(void) {
         ScMatchConfig cfg;
         sc_menu_init(&menu);
         sc_menu_get_config(&menu, &cfg);
-        cfg.stage_id = 8u;
-        cfg.mode = SC_MENU_MODE_1P_CPU;
+        cfg.chara[0] = 1u;
+        cfg.chara[1] = 29u;
+        cfg.stage_id = 0u;
+        cfg.mode = SC_MENU_MODE_TRAINING;
         cfg.time_limit = 0u;
         if (load_match_assets(&cfg)) {
             run_live_battle(&cfg);

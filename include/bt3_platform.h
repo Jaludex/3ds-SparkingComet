@@ -32,6 +32,8 @@ void sc_bt3_shutdown(void);
 
 void sc_vfs_set_root(const char *dir);
 void sc_vfs_set_async(int enable);
+void sc_vfs_set_slow(uint32_t kbps, uint32_t open_ms); /* dev-only slow-SD simulation */
+void sc_vfs_take_prof(uint32_t *open_us, uint32_t *open_cnt, uint32_t *read_us, uint32_t *read_kb);
 void sc_vfs_set_missing_hook(ScVfsMissingFn fn);
 int sc_vfs_last_missing(int32_t *ptid_out, int32_t *flid_out);
 void sc_vfs_clear_missing(void);

@@ -187,11 +187,16 @@ typedef struct ScAdxfHandle {
 } ScAdxfHandle;
 
 static int g_vfs_async_enabled = 0;
+static uint32_t g_vfs_read_us = 0u;
+static uint32_t g_vfs_read_bytes = 0u;
+static uint32_t g_vfs_slow_kbps = 0u;
+static uint32_t g_vfs_slow_open_ms = 0u;
 static int32_t g_vfs_pt1_sizes[SC_VFS_SZ_CACHE_MAX];
 static int g_vfs_pt1_sizes_init = 0;
 
 #ifdef __3DS__
 #include <3ds.h>
+static inline uint32_t vfs_ticks_to_us(uint64_t dt) { return (uint32_t)((dt * 1000u) / 268112u); }
 
 typedef struct ScVfsAsyncJob {
     ScAdxfHandle *h;
@@ -219,6 +224,10 @@ static void vfs_worker_main(void *arg) {
             continue;
         }
         ScAdxfHandle *h = g_vfs_job.h;
+        uint64_t jt0 = svcGetSystemTick();
+        if (g_vfs_slow_open_ms > 0u) {
+            svcSleepThread((s64)g_vfs_slow_open_ms * 1000000LL);
+        }
         FILE *fp = fopen(g_vfs_job.path, "rb");
         size_t got = 0u;
         if (fp != NULL) {
@@ -232,6 +241,16 @@ static void vfs_worker_main(void *arg) {
         if (got < g_vfs_job.want) {
             memset(g_vfs_job.dst + got, 0, g_vfs_job.want - got);
         }
+        if (g_vfs_slow_kbps > 0u) {
+            /* Dev-only slow-SD simulation: pad the job up to bytes / throughput. */
+            uint64_t need_us = ((uint64_t)got * 1000u) / g_vfs_slow_kbps;
+            uint64_t have_us = vfs_ticks_to_us(svcGetSystemTick() - jt0);
+            if (need_us > have_us) {
+                svcSleepThread((s64)(need_us - have_us) * 1000LL);
+            }
+        }
+        g_vfs_read_us += vfs_ticks_to_us(svcGetSystemTick() - jt0);
+        g_vfs_read_bytes += (uint32_t)got;
         h->pos_sct += g_vfs_job.nsct;
         __sync_synchronize();
         h->stat = SC_ADXF_STAT_END;
@@ -321,6 +340,20 @@ static void vfs_prefetch_pt1_sizes(const char *root, const char *part_dir) {
     g_vfs_pt1_sizes_init = 1;
 }
 #endif
+
+void sc_vfs_set_slow(uint32_t kbps, uint32_t open_ms) {
+    g_vfs_slow_kbps = kbps;
+    g_vfs_slow_open_ms = open_ms;
+}
+
+void sc_vfs_take_prof(uint32_t *open_us, uint32_t *open_cnt, uint32_t *read_us, uint32_t *read_kb) {
+    if (open_us) *open_us = 0u;
+    if (open_cnt) *open_cnt = 0u;
+    if (read_us) *read_us = g_vfs_read_us;
+    if (read_kb) *read_kb = g_vfs_read_bytes >> 10;
+    g_vfs_read_us = 0u;
+    g_vfs_read_bytes = 0u;
+}
 
 void sc_vfs_set_async(int enable) {
     g_vfs_async_enabled = (enable != 0);
