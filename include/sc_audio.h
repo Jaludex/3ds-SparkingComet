@@ -126,13 +126,14 @@ int sc_audio_run_stress_test(const ScAudioBank *bank,
                              ScAudioStressStats *out_stats);
 
 /*
- * Async CRI ADX voice & StreamSe player backed by an indexed .scvpk pack (voices_en.scvpk).
- * Uses 4 dedicated ndsp channels (12..15) with 64 KiB total linear FCRAM double-buffers
- * and a background libctru thread so SD reads never stall the 30 FPS combat loop.
+ * Async CRI ADX BGM, voice & StreamSe player backed by indexed .scvpk packs (voices_en.scvpk + bgm.scvpk).
+ * Uses 6 dedicated ndsp channels (12..17: BGM, MAP, SE0, SE1, VOICE0, VOICE1) with 128 KiB total
+ * linear FCRAM double-buffers, stereo+loop support, and a background libctru thread.
  */
-#define SC_ADX_MAX_SLOTS 4u
+#define SC_ADX_MAX_SLOTS 6u
 
 int  sc_adx_init(const char *scvpk_path);
+int  sc_adx_add_pack(const char *scvpk_path);
 void sc_adx_fini(void);
 int  sc_adx_play(uint32_t slot, uint32_t global_fid, int32_t vol_cb, int32_t pan, int paused);
 void sc_adx_stop(uint32_t slot);

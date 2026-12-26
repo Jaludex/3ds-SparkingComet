@@ -2455,6 +2455,7 @@ int main(void) {
         (void)sc_audio_bank_load_file(BASE_SD_DIR "/sfx_sys.scaud", &g_sfx_sys);
         (void)sc_audio_bank_load_file(BASE_SD_DIR "/sfx_menu.scaud", &g_sfx_menu);
         (void)sc_adx_init(BASE_SD_DIR "/voices_en.scvpk");
+        (void)sc_adx_add_pack(BASE_SD_DIR "/bgm.scvpk");
     }
     int menu_gfx_ok = shaders_ok ? sc_menu_gfx_init(&g_sh_stage.prog, g_sh_stage.u_mvp, -1) : 0;
     Mtx_PerspTilt(&g_proj_sky, C3D_AngleFromDegrees(55.0f), C3D_AspectRatioTop, 10.0f, 80000.0f, false);

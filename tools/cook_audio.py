@@ -599,3 +599,40 @@ def cook_adx_voice_pack(
     out_path.parent.mkdir(parents=True, exist_ok=True)
     out_path.write_bytes(bytes(out))
     return len(items), len(out)
+
+
+def cook_adx_bgm_pack(
+    reader,
+    out_path: pathlib.Path,
+) -> tuple[int, int]:
+    """Pack all BT3 BGM tracks (0x10B00..0x10B33) and stage ambience (0x10BA4..0x10BC3) into bgm.scvpk."""
+    fids = list(range(0x10B00, 0x10B34)) + list(range(0x10BA4, 0x10BC4))
+    items: list[tuple[int, bytes]] = []
+    for fid in sorted(set(fids)):
+        try:
+            raw, _ = reader.read_file_id(fid)
+        except Exception:
+            continue
+        if len(raw) >= 24 and raw[0:2] == b"\x80\x00":
+            items.append((fid, raw))
+
+    header_size = 16 + len(items) * 12
+    data_ofs = _align_up(header_size, 16)
+    index_buf = bytearray()
+    data_buf = bytearray()
+    cur = data_ofs
+    for fid, raw in items:
+        index_buf.extend(struct.pack("<III", fid, cur, len(raw)))
+        data_buf.extend(raw)
+        pad = _align_up(len(raw), 4) - len(raw)
+        if pad:
+            data_buf.extend(b"\x00" * pad)
+        cur += len(raw) + pad
+
+    out = bytearray(data_ofs)
+    struct.pack_into("<4sIII", out, 0, SCVP_MAGIC, SCVP_VERSION, len(items), 0)
+    out[16 : 16 + len(index_buf)] = index_buf
+    out.extend(data_buf)
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    out_path.write_bytes(bytes(out))
+    return len(items), len(out)

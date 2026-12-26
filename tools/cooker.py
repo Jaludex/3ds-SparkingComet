@@ -869,6 +869,8 @@ def _cmd_cook_all(args: argparse.Namespace) -> int:
     with DiscReader(iso_path=args.iso, extracted_dir=args.extracted_dir, force=args.force) as reader:
         v_cnt, v_bytes = cook_audio.cook_adx_voice_pack(reader, args.out / "voices_en.scvpk", fighters)
         print(f"  voices_en.scvpk: {v_cnt} ADX streams ({v_bytes / (1024 * 1024):.2f} MiB)")
+        b_cnt, b_bytes = cook_audio.cook_adx_bgm_pack(reader, args.out / "bgm.scvpk")
+        print(f"  bgm.scvpk: {b_cnt} ADX tracks ({b_bytes / (1024 * 1024):.2f} MiB)")
     return 0
 
 
