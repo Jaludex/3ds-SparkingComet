@@ -451,7 +451,37 @@ static u32 draw_fighter_live(ScFighterAsset *f, int32_t obj_id, const C3D_Mtx *m
         return 0u;
     }
 
+    /* Honor native BT3 BtlObj visibility & vanish/fade flags (btl_obj.h:41-49, btl_obj.c:854-856). */
+    const uint8_t *obj_bytes = (const uint8_t *)obj;
+    int32_t obj_unk04 = *(const int32_t *)(obj_bytes + 0x0004);
+    int32_t obj_active = *(const int32_t *)(obj_bytes + 0x0008);
+    uint32_t state_flags = *(const uint32_t *)(obj_bytes + 0x0A40);
+    if (obj_unk04 == 0 || obj_active == 0 || (state_flags & 0x2u) == 0u) {
+        return 0u;
+    }
+
+    float tint_rgb = (state_flags & 0x00080000u) ? 0.0f : 1.0f; /* BTL_OBJ_FLAG_COLOR_BLACK */
+    float tint_a = 1.0f;
+    if (state_flags & 0x00400000u) { /* BTL_OBJ_FLAG_COLOR_C (vanish / fade alpha in state.unkDC) */
+        float a_raw = *(const float *)(obj_bytes + 0x0B1C);
+        tint_a = a_raw * (1.0f / 128.0f);
+        if (tint_a <= 0.02f) {
+            return 0u;
+        }
+        if (tint_a > 1.0f) {
+            tint_a = 1.0f;
+        }
+    }
+
     setup_fighter_draw_state(mvp);
+    if (tint_a < 0.98f) {
+        C3D_AlphaBlend(GPU_BLEND_ADD, GPU_BLEND_ADD,
+                       GPU_SRC_ALPHA, GPU_ONE_MINUS_SRC_ALPHA,
+                       GPU_SRC_ALPHA, GPU_ONE_MINUS_SRC_ALPHA);
+    }
+    if (tint_rgb != 1.0f || tint_a != 1.0f) {
+        C3D_FVUnifSet(GPU_VERTEX_SHADER, g_sh_fighter.u_tint, tint_rgb, tint_rgb, tint_rgb, tint_a);
+    }
     C3D_Tex *bound_tex = NULL;
     u32 tris = 0u;
 
