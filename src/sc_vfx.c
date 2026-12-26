@@ -4,13 +4,22 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "pica_assets.h"
 #include "sc_formats.h"
 
 #define VFX_MAX_QUADS   384u
 #define VFX_MAX_VERTS   (VFX_MAX_QUADS * 6u)
+#define VFX_MAX_BATCHES 64u
 #define VFX_TEX_SIZE    32u
 #define VFX_MAX_FLAMES  64u
 #define VFX_MAX_SPARKS  32u
+#define VFX_AURA_PATH   "sdmc:/3ds/SparkingComet/aura_vfx.sctex"
+
+typedef struct ScVfxBatch {
+    C3D_Tex *tex;
+    uint16_t start;
+    uint16_t count;
+} ScVfxBatch;
 
 /* Opaque pointers & getters into libbt3core.a (accessed by documented struct offsets). */
 extern void *gEftHitList;
@@ -27,6 +36,11 @@ extern void BtlCharApi_GetPos(int32_t obj_id, float *out);
 
 static C3D_Tex g_vfx_tex;
 static int g_vfx_tex_ok = 0;
+static ScTexPack g_aura_tex;
+static int g_aura_tex_ok = 0;
+static ScVfxBatch g_vfx_batches[VFX_MAX_BATCHES];
+static uint32_t g_vfx_nbatches = 0u;
+static C3D_Tex *g_vfx_cur_tex = NULL;
 static ScStageVertex *g_vfx_vbo = NULL;
 static uint32_t g_vfx_vcount = 0u;
 static uint32_t g_vfx_anim_frame = 0u;
@@ -103,10 +117,20 @@ int sc_vfx_init(void) {
     C3D_TexSetWrap(&g_vfx_tex, GPU_CLAMP_TO_EDGE, GPU_CLAMP_TO_EDGE);
     linearFree(staging);
     g_vfx_tex_ok = 1;
+    memset(&g_aura_tex, 0, sizeof(g_aura_tex));
+    if (sc_tex_pack_load(VFX_AURA_PATH, &g_aura_tex)) {
+        sc_tex_pack_set_wrap(&g_aura_tex, GPU_CLAMP_TO_EDGE, GPU_CLAMP_TO_EDGE);
+        g_aura_tex_ok = 1;
+    }
     return 1;
 }
 
 void sc_vfx_free(void) {
+    C3D_TexBind(0, NULL);
+    if (g_aura_tex_ok) {
+        sc_tex_pack_free(&g_aura_tex);
+        g_aura_tex_ok = 0;
+    }
     if (g_vfx_tex_ok) {
         C3D_TexDelete(&g_vfx_tex);
         g_vfx_tex_ok = 0;
@@ -119,22 +143,47 @@ void sc_vfx_free(void) {
 
 // ---- Geometry helpers ----
 
+static void vfx_use_tex(C3D_Tex *tex) {
+    g_vfx_cur_tex = (tex != NULL) ? tex : &g_vfx_tex;
+}
+
+static void push_quad_uv(float x0, float y0, float z0,
+                         float x1, float y1, float z1,
+                         float x2, float y2, float z2,
+                         float x3, float y3, float z3,
+                         float u0, float v0, float u1, float v1,
+                         uint8_t r, uint8_t g, uint8_t b, uint8_t a) {
+    if (g_vfx_vcount + 6u > VFX_MAX_VERTS) {
+        return;
+    }
+    C3D_Tex *tex = (g_vfx_cur_tex != NULL) ? g_vfx_cur_tex : &g_vfx_tex;
+    if (g_vfx_nbatches == 0u || g_vfx_batches[g_vfx_nbatches - 1u].tex != tex) {
+        if (g_vfx_nbatches >= VFX_MAX_BATCHES) {
+            return;
+        }
+        ScVfxBatch *bat = &g_vfx_batches[g_vfx_nbatches++];
+        bat->tex = tex;
+        bat->start = (uint16_t)g_vfx_vcount;
+        bat->count = 0u;
+    }
+    ScStageVertex *v = &g_vfx_vbo[g_vfx_vcount];
+    v[0] = (ScStageVertex){ x0, y0, z0, u0, v0, r, g, b, a };
+    v[1] = (ScStageVertex){ x1, y1, z1, u1, v0, r, g, b, a };
+    v[2] = (ScStageVertex){ x2, y2, z2, u1, v1, r, g, b, a };
+    v[3] = (ScStageVertex){ x0, y0, z0, u0, v0, r, g, b, a };
+    v[4] = (ScStageVertex){ x2, y2, z2, u1, v1, r, g, b, a };
+    v[5] = (ScStageVertex){ x3, y3, z3, u0, v1, r, g, b, a };
+    g_vfx_vcount += 6u;
+    g_vfx_batches[g_vfx_nbatches - 1u].count += 6u;
+}
+
 static void push_quad(float x0, float y0, float z0,
                       float x1, float y1, float z1,
                       float x2, float y2, float z2,
                       float x3, float y3, float z3,
                       uint8_t r, uint8_t g, uint8_t b, uint8_t a) {
-    if (g_vfx_vcount + 6u > VFX_MAX_VERTS) {
-        return;
-    }
-    ScStageVertex *v = &g_vfx_vbo[g_vfx_vcount];
-    v[0] = (ScStageVertex){ x0, y0, z0, 0.0f, 0.0f, r, g, b, a };
-    v[1] = (ScStageVertex){ x1, y1, z1, 1.0f, 0.0f, r, g, b, a };
-    v[2] = (ScStageVertex){ x2, y2, z2, 1.0f, 1.0f, r, g, b, a };
-    v[3] = (ScStageVertex){ x0, y0, z0, 0.0f, 0.0f, r, g, b, a };
-    v[4] = (ScStageVertex){ x2, y2, z2, 1.0f, 1.0f, r, g, b, a };
-    v[5] = (ScStageVertex){ x3, y3, z3, 0.0f, 1.0f, r, g, b, a };
-    g_vfx_vcount += 6u;
+    push_quad_uv(x0, y0, z0, x1, y1, z1, x2, y2, z2, x3, y3, z3,
+                 0.0f, 0.0f, 1.0f, 1.0f, r, g, b, a);
 }
 
 static void push_billboard(float cx, float cy, float cz, float hw, float hh,
@@ -149,9 +198,10 @@ static void push_billboard(float cx, float cy, float cz, float hw, float hh,
               r, g, b, a);
 }
 
-static void push_beam_segment(const float a[3], const float b[3], float radius,
-                              const float cam_fwd[3],
-                              uint8_t cr, uint8_t cg, uint8_t cb, uint8_t ca) {
+static void push_beam_segment_uv(const float a[3], const float b[3], float radius,
+                                 const float cam_fwd[3],
+                                 float u0, float v0, float u1, float v1,
+                                 uint8_t cr, uint8_t cg, uint8_t cb, uint8_t ca) {
     float dx = b[0] - a[0];
     float dy = b[1] - a[1];
     float dz = b[2] - a[2];
@@ -165,11 +215,17 @@ static void push_beam_segment(const float a[3], const float b[3], float radius,
     }
     float inv = radius / sqrtf(len2);
     sx *= inv; sy *= inv; sz *= inv;
-    push_quad(a[0] - sx, a[1] - sy, a[2] - sz,
-              a[0] + sx, a[1] + sy, a[2] + sz,
-              b[0] + sx, b[1] + sy, b[2] + sz,
-              b[0] - sx, b[1] - sy, b[2] - sz,
-              cr, cg, cb, ca);
+    push_quad_uv(a[0] - sx, a[1] - sy, a[2] - sz,
+                 a[0] + sx, a[1] + sy, a[2] + sz,
+                 b[0] + sx, b[1] + sy, b[2] + sz,
+                 b[0] - sx, b[1] - sy, b[2] - sz,
+                 u0, v0, u1, v1, cr, cg, cb, ca);
+}
+
+static void push_beam_segment(const float a[3], const float b[3], float radius,
+                              const float cam_fwd[3],
+                              uint8_t cr, uint8_t cg, uint8_t cb, uint8_t ca) {
+    push_beam_segment_uv(a, b, radius, cam_fwd, 0.0f, 0.0f, 1.0f, 1.0f, cr, cg, cb, ca);
 }
 
 static uint8_t clamp_u8_f(float x) {
@@ -205,8 +261,16 @@ uint32_t sc_vfx_draw(const C3D_Mtx *mvp_world, const C3D_Mtx *view_world, int u_
         return 0u;
     }
     g_vfx_vcount = 0u;
+    g_vfx_nbatches = 0u;
     g_vfx_anim_frame++;
     memset(&g_vfx_stats, 0, sizeof(g_vfx_stats));
+    C3D_Tex *aura_flame0 = g_aura_tex_ok ? sc_tex_pack_find(&g_aura_tex, 0u) : NULL;
+    C3D_Tex *aura_flame1 = g_aura_tex_ok ? sc_tex_pack_find(&g_aura_tex, 1u) : NULL;
+    C3D_Tex *aura_spark  = g_aura_tex_ok ? sc_tex_pack_find(&g_aura_tex, 2u) : NULL;
+    if (aura_flame0 == NULL) aura_flame0 = &g_vfx_tex;
+    if (aura_flame1 == NULL) aura_flame1 = aura_flame0;
+    if (aura_spark  == NULL) aura_spark  = &g_vfx_tex;
+    vfx_use_tex(&g_vfx_tex);
 
     float right[3]   = { view_world->r[0].x, view_world->r[0].y, view_world->r[0].z };
     float up[3]      = { view_world->r[1].x, view_world->r[1].y, view_world->r[1].z };
@@ -345,11 +409,12 @@ uint32_t sc_vfx_draw(const C3D_Mtx *mvp_world, const C3D_Mtx *view_world, int u_
         float t = (float)g_vfx_anim_frame;
         float pulse = 0.88f + 0.14f * sinf(t * 0.55f);
 
-        /* Core rising envelope around fighter body (translucent so fighter remains crisp inside) */
+        /* Core rising envelope around fighter body using authentic BT3 flame texture */
+        vfx_use_tex(aura_flame0);
         float body_bot[3] = { cx, cy + h * 0.05f, cz };
         float body_top[3] = { cx, cy + h * 1.42f * pulse, cz };
-        push_beam_segment(body_bot, body_top, h * 0.46f * pulse, cam_fwd, ar, ag, ab, 95u);
-        push_beam_segment(body_bot, body_top, h * 0.22f * pulse, cam_fwd, 255u, 255u, 255u, 55u);
+        push_beam_segment_uv(body_bot, body_top, h * 0.48f * pulse, cam_fwd, 0.0f, 0.0f, 1.0f, 1.0f, ar, ag, ab, 105u);
+        push_beam_segment_uv(body_bot, body_top, h * 0.24f * pulse, cam_fwd, 1.0f, 0.0f, 0.0f, 1.0f, 255u, 255u, 255u, 65u);
 
         /* 6 animated rising flame tongues swirling around the fighter */
         for (int k = 0; k < 6; ++k) {
@@ -362,15 +427,19 @@ uint32_t sc_vfx_draw(const C3D_Mtx *mvp_world, const C3D_Mtx *view_world, int u_
             float y1 = y0 + h * (0.62f + 0.22f * pulse);
             float fa[3] = { cx + ox, y0, cz + oz };
             float fb[3] = { cx + ox * 0.58f, y1, cz + oz * 0.58f };
-            uint8_t fa_a = (uint8_t)((1.0f - rise * 0.55f) * 105.0f);
-            push_beam_segment(fa, fb, h * 0.19f, cam_fwd, ar, ag, ab, fa_a);
+            uint8_t fa_a = (uint8_t)((1.0f - rise * 0.55f) * 115.0f);
+            float u0 = (k & 1) ? 1.0f : 0.0f;
+            float u1 = (k & 1) ? 0.0f : 1.0f;
+            vfx_use_tex((k & 1) ? aura_flame1 : aura_flame0);
+            push_beam_segment_uv(fa, fb, h * 0.21f, cam_fwd, u0, 0.0f, u1, 1.0f, ar, ag, ab, fa_a);
         }
 
-        /* Ground/base energy shock ring at the fighter's feet */
-        push_billboard(cx, cy + h * 0.10f, cz, h * 0.78f * pulse, h * 0.22f * pulse, right, up, ar, ag, ab, 120u);
+        /* Ground/base energy shock ring using authentic BT3 spark texture */
+        vfx_use_tex(aura_spark);
+        push_billboard(cx, cy + h * 0.10f, cz, h * 0.78f * pulse, h * 0.22f * pulse, right, up, ar, ag, ab, 125u);
     }
 
-    /* 2b. Passive/high-Ki fighter aura flames & sparks from gEftAuraPool (subtle constant glow).
+    /* 2b. Passive/high-Ki fighter aura flames & sparks from gEftAuraPool (authentic BT3 textures).
      * Note: eft_n.c stores EftAuraFlame/EftAuraSpark colors normalized in [0.0, 1.0]. */
     if (gEftAuraPool != NULL) {
         const uint8_t *pool = (const uint8_t *)gEftAuraPool;
@@ -380,6 +449,10 @@ uint32_t sc_vfx_draw(const C3D_Mtx *mvp_world, const C3D_Mtx *view_world, int u_
             g_vfx_stats.flames_seen++;
             int32_t flags = *(const int32_t *)(flame + 0x00);
             if (!(flags & 0x1000)) {
+                uint8_t flip = *(const uint8_t *)(flame + 0x0A);
+                float u0 = flip ? 1.0f : 0.0f;
+                float u1 = flip ? 0.0f : 1.0f;
+                vfx_use_tex((flags & 0x100) ? aura_flame1 : aura_flame0);
                 float fscale = *(const float *)(flame + 0x18);
                 float size = *(const float *)(flame + 0x1C);
                 float stretch = *(const float *)(flame + 0x20);
@@ -403,9 +476,9 @@ uint32_t sc_vfx_draw(const C3D_Mtx *mvp_world, const C3D_Mtx *view_world, int u_
                         float inv = hh / sqrtf(dlen2);
                         float a[3] = { px - dx * inv * 0.40f, py - dy * inv * 0.40f, pz - dz * inv * 0.40f };
                         float b[3] = { px + dx * inv * 0.95f, py + dy * inv * 0.95f, pz + dz * inv * 0.95f };
-                        push_beam_segment(a, b, hw * 0.90f, cam_fwd, cr, cg, cb, ca);
+                        push_beam_segment_uv(a, b, hw * 0.90f, cam_fwd, u0, 0.0f, u1, 1.0f, cr, cg, cb, ca);
                         if (ca > 48u) {
-                            push_beam_segment(a, b, hw * 0.42f, cam_fwd, 255u, 255u, 255u, (uint8_t)((ca * 3u) >> 2));
+                            push_beam_segment_uv(a, b, hw * 0.42f, cam_fwd, u0, 0.0f, u1, 1.0f, 255u, 255u, 255u, (uint8_t)((ca * 3u) >> 2));
                         }
                     } else {
                         push_billboard(px, py, pz, hw, hh, right, up, cr, cg, cb, ca);
@@ -417,6 +490,7 @@ uint32_t sc_vfx_draw(const C3D_Mtx *mvp_world, const C3D_Mtx *view_world, int u_
             flame = *(const uint8_t *const *)(flame + 0xC0);
         }
 
+        vfx_use_tex(aura_spark);
         const uint8_t *spark = *(const uint8_t *const *)(pool + 0x020);
         uint32_t s_cnt = 0u;
         while (spark != NULL && s_cnt < VFX_MAX_SPARKS) {
@@ -451,6 +525,7 @@ uint32_t sc_vfx_draw(const C3D_Mtx *mvp_world, const C3D_Mtx *view_world, int u_
     }
 
     /* 3. Speed lines & dash streaks from gEftSpdLine (subtle translucent lines). */
+    vfx_use_tex(&g_vfx_tex);
     if (gEftSpdLine != NULL) {
         const uint8_t *sl = (const uint8_t *)gEftSpdLine;
         /* trails[30] at +0x0000, stride 0x50 */
@@ -581,12 +656,24 @@ uint32_t sc_vfx_draw(const C3D_Mtx *mvp_world, const C3D_Mtx *view_world, int u_
     C3D_AlphaTest(false, GPU_ALWAYS, 0);
     C3D_AlphaBlend(GPU_BLEND_ADD, GPU_BLEND_ADD, GPU_SRC_ALPHA, GPU_ONE, GPU_SRC_ALPHA, GPU_ONE);
     C3D_CullFace(GPU_CULL_NONE);
-    C3D_TexBind(0, &g_vfx_tex);
 
     C3D_BufInfo *buf = C3D_GetBufInfo();
     BufInfo_Init(buf);
     BufInfo_Add(buf, g_vfx_vbo, sizeof(ScStageVertex), 3, 0x210);
-    C3D_DrawArrays(GPU_TRIANGLES, 0, (int)g_vfx_vcount);
+
+    C3D_Tex *bound_tex = NULL;
+    for (uint32_t i = 0u; i < g_vfx_nbatches; ++i) {
+        const ScVfxBatch *bat = &g_vfx_batches[i];
+        if (bat->tex != bound_tex) {
+            C3D_TexBind(0, bat->tex);
+            bound_tex = bat->tex;
+        }
+        C3D_DrawArrays(GPU_TRIANGLES, (int)bat->start, (int)bat->count);
+    }
+
+    C3D_AlphaBlend(GPU_BLEND_ADD, GPU_BLEND_ADD,
+                   GPU_SRC_ALPHA, GPU_ONE_MINUS_SRC_ALPHA,
+                   GPU_SRC_ALPHA, GPU_ONE_MINUS_SRC_ALPHA);
 
     return g_vfx_vcount / 3u;
 }
