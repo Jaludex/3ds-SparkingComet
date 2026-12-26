@@ -102,6 +102,9 @@ extern int32_t BtlSeq_GetTimeLeft(void);
 extern void *BtlObj_Get(int32_t obj_id);
 extern const uint8_t *BtlObj_GetNode(void *obj, int32_t node);
 extern int32_t BtlObj_IsNodeShown(void *obj, int32_t node);
+extern int32_t BtlObj_GetSubState(void *obj);
+extern void *gBtlObjWork;
+extern void BtlObjLight_GetDir(float *out);
 
 // ---- Shader handles & assets ----
 
@@ -115,10 +118,13 @@ typedef struct ScShaderPair {
     int u_ofs_b;
     int u_light_dir;
     int u_tint;
+    int u_outline_scale;
 } ScShaderPair;
 
 static ScShaderPair g_sh_stage;
 static ScShaderPair g_sh_fighter;
+static C3D_Tex g_toon_tex;
+static int g_toon_tex_ok = 0;
 
 static ScStageAsset g_stage;
 static ScFighterAsset g_fighters[2];
@@ -228,6 +234,46 @@ static int init_shaders(void) {
     g_sh_fighter.u_ofs_b = shaderInstanceGetUniformLocation(g_sh_fighter.prog.vertexShader, "ofsB");
     g_sh_fighter.u_light_dir = shaderInstanceGetUniformLocation(g_sh_fighter.prog.vertexShader, "lightDir");
     g_sh_fighter.u_tint = shaderInstanceGetUniformLocation(g_sh_fighter.prog.vertexShader, "tintColor");
+    g_sh_fighter.u_outline_scale = shaderInstanceGetUniformLocation(g_sh_fighter.prog.vertexShader, "outlineScale");
+
+    /* Build 16x8 Morton-swizzled RGBA4444 anime cel-shading ramp (256 B VRAM). */
+    bool toon_vram = C3D_TexInitVRAM(&g_toon_tex, 16u, 8u, GPU_RGBA4);
+    if (toon_vram || C3D_TexInit(&g_toon_tex, 16u, 8u, GPU_RGBA4)) {
+        uint16_t *st = (uint16_t *)linearAlloc(16u * 8u * sizeof(uint16_t));
+        if (st != NULL) {
+            uint8_t morton[64];
+            for (uint32_t i = 0u; i < 64u; ++i) {
+                uint32_t x = (i & 1u) | ((i & 4u) >> 1) | ((i & 16u) >> 2);
+                uint32_t y = ((i & 2u) >> 1) | ((i & 8u) >> 2) | ((i & 32u) >> 3);
+                morton[i] = (uint8_t)(y * 8u + x);
+            }
+            uint32_t pos = 0u;
+            for (uint32_t tx = 0u; tx < 16u; tx += 8u) {
+                for (uint32_t m = 0u; m < 64u; ++m) {
+                    uint32_t sx = tx + (morton[m] & 7u);
+                    /* Crisp 2-band DBZ anime ramp: cool shadow (cols 0..6), 1-px AA edge (col 7), full lit (8..15). */
+                    uint32_t r, g, b;
+                    if (sx <= 6u) {
+                        r = 10u; g = 10u; b = 11u; /* ~0.65 cool anime shadow */
+                    } else if (sx == 7u) {
+                        r = 13u; g = 13u; b = 14u; /* crisp anti-aliased cel step */
+                    } else {
+                        r = 15u; g = 15u; b = 15u; /* full vibrant anime lit tone */
+                    }
+                    st[pos++] = (uint16_t)((r << 12) | (g << 8) | (b << 4) | 15u);
+                }
+            }
+            GSPGPU_FlushDataCache(st, 16u * 8u * sizeof(uint16_t));
+            C3D_TexLoadImage(&g_toon_tex, st, GPU_TEXFACE_2D, 0);
+            if (!toon_vram) {
+                C3D_TexFlush(&g_toon_tex);
+            }
+            C3D_TexSetFilter(&g_toon_tex, GPU_LINEAR, GPU_LINEAR);
+            C3D_TexSetWrap(&g_toon_tex, GPU_CLAMP_TO_EDGE, GPU_CLAMP_TO_EDGE);
+            linearFree(st);
+            g_toon_tex_ok = 1;
+        }
+    }
 
     AttrInfo_Init(&g_attr_stage);
     AttrInfo_AddLoader(&g_attr_stage, 0, GPU_FLOAT, 3);         // v0: position
@@ -243,6 +289,11 @@ static int init_shaders(void) {
 }
 
 static void free_shaders(void) {
+    C3D_TexBind(1, NULL);
+    if (g_toon_tex_ok) {
+        C3D_TexDelete(&g_toon_tex);
+        g_toon_tex_ok = 0;
+    }
     if (g_sh_stage.dvlb != NULL) {
         shaderProgramFree(&g_sh_stage.prog);
         DVLB_Free(g_sh_stage.dvlb);
@@ -402,9 +453,39 @@ static void setup_fighter_draw_state(const C3D_Mtx *mvp) {
     C3D_TexEnvSrc(env, C3D_Both, GPU_TEXTURE0, GPU_PRIMARY_COLOR, 0);
     C3D_TexEnvFunc(env, C3D_Both, GPU_MODULATE);
 
+    C3D_TexEnv *env1 = C3D_GetTexEnv(1);
+    C3D_TexEnvInit(env1);
+    if (g_toon_tex_ok) {
+        C3D_TexBind(1, &g_toon_tex);
+        C3D_TexEnvSrc(env1, C3D_RGB, GPU_PREVIOUS, GPU_TEXTURE1, 0);
+        C3D_TexEnvFunc(env1, C3D_RGB, GPU_MODULATE);
+        C3D_TexEnvSrc(env1, C3D_Alpha, GPU_PREVIOUS, 0, 0);
+        C3D_TexEnvFunc(env1, C3D_Alpha, GPU_REPLACE);
+    }
+
+    float lx = 0.35f, ly = 0.72f, lz = 0.60f;
+    if (gBtlObjWork != NULL) {
+        _Alignas(16) float ldir[4] = { 0.0f, 0.0f, 0.0f, 0.0f };
+        BtlObjLight_GetDir(ldir);
+        float len2 = ldir[0] * ldir[0] + ldir[1] * ldir[1] + ldir[2] * ldir[2];
+        if (len2 > 0.01f) {
+            lx = ldir[0];
+            ly = -ldir[1];
+            lz = -ldir[2];
+        }
+    }
+
     C3D_FVUnifMtx4x4(GPU_VERTEX_SHADER, g_sh_fighter.u_mvp, mvp);
-    C3D_FVUnifSet(GPU_VERTEX_SHADER, g_sh_fighter.u_light_dir, 0.35f, 0.72f, 0.60f, 0.0f);
+    C3D_FVUnifSet(GPU_VERTEX_SHADER, g_sh_fighter.u_light_dir, lx, ly, lz, 0.0f);
     C3D_FVUnifSet(GPU_VERTEX_SHADER, g_sh_fighter.u_tint, 1.0f, 1.0f, 1.0f, 1.0f);
+    C3D_FVUnifSet(GPU_VERTEX_SHADER, g_sh_fighter.u_outline_scale, 0.0f, 0.0f, 0.0f, 0.0f);
+}
+
+static void finish_fighter_draw_state(void) {
+    C3D_TexEnv *env1 = C3D_GetTexEnv(1);
+    C3D_TexEnvInit(env1);
+    C3D_TexBind(1, NULL);
+    C3D_CullFace(GPU_CULL_NONE);
 }
 
 static u32 draw_fighter_idle(ScFighterAsset *f, const C3D_Mtx *mvp, float anim_t) {
@@ -417,7 +498,7 @@ static u32 draw_fighter_idle(ScFighterAsset *f, const C3D_Mtx *mvp, float anim_t
     C3D_Tex *bound_tex = NULL;
     for (uint32_t i = 0; i < f->part_count; ++i) {
         const ScFighterPart *part = &f->parts[i];
-        if (part->index_count < 3u) {
+        if (part->index_count < 3u || part->flags != 0u) {
             continue;
         }
         uint32_t bi = part->bone_index < f->bone_count && part->bone_index < MAX_BONES ? part->bone_index : 0u;
@@ -442,6 +523,7 @@ static u32 draw_fighter_idle(ScFighterAsset *f, const C3D_Mtx *mvp, float anim_t
         tris += part->index_count / 3u;
     }
 
+    finish_fighter_draw_state();
     return tris;
 }
 
@@ -485,6 +567,22 @@ static u32 draw_fighter_live(ScFighterAsset *f, int32_t obj_id, const C3D_Mtx *m
     C3D_Tex *bound_tex = NULL;
     u32 tris = 0u;
 
+    /* Live facial animation state from BT3 BtlObjFace (bobj_b.h:240, 340, gfxm_d_c.c:297, 542). */
+    int32_t sub_state = BtlObj_GetSubState(obj);
+    uint16_t want_mouth_v = (sub_state >= 0 && sub_state < 8 && (f->mouth_mask & (uint16_t)(1u << sub_state)))
+                                ? (uint16_t)(sub_state + 1)
+                                : 0u;
+    int32_t face_tex_idx = -1;
+    const uint8_t *mdl_hdr = *(const uint8_t *const *)(obj_bytes + 0x0040);
+    if (mdl_hdr != NULL) {
+        face_tex_idx = (int32_t)mdl_hdr[0x4C];
+    }
+    int32_t eye_frame = 0;
+    const uint8_t *face_st = *(const uint8_t *const *)(obj_bytes + 0x1664);
+    if (face_st != NULL) {
+        eye_frame = *(const int32_t *)(face_st + 0x10);
+    }
+
     for (uint32_t i = 0; i < f->part_count; ++i) {
         const ScFighterPart *part = &f->parts[i];
         if (part->index_count < 3u) {
@@ -493,6 +591,10 @@ static u32 draw_fighter_live(ScFighterAsset *f, int32_t obj_id, const C3D_Mtx *m
         uint32_t bi = (part->bone_index < f->bone_count) ? part->bone_index : 0u;
         const ScFighterBone *b = &f->bones[bi];
         int32_t node_id = (int32_t)b->node_id;
+        uint16_t expected_v = (node_id == 0x30) ? want_mouth_v : 0u;
+        if (part->flags != expected_v) {
+            continue;
+        }
 
         if (!BtlObj_IsNodeShown(obj, node_id)) {
             continue;
@@ -502,7 +604,17 @@ static u32 draw_fighter_live(ScFighterAsset *f, int32_t obj_id, const C3D_Mtx *m
             continue;
         }
 
-        C3D_Tex *tex = sc_tex_pack_find(&f->tex_pack, part->tex_index);
+        C3D_Tex *tex = NULL;
+        if (face_tex_idx >= 0 && (int32_t)part->tex_index == face_tex_idx) {
+            if (sub_state >= 4 && sub_state < 8) {
+                tex = sc_tex_pack_find(&f->tex_pack, (uint16_t)(0xF100u + (uint32_t)sub_state));
+            } else if (eye_frame > 0) {
+                tex = sc_tex_pack_find(&f->tex_pack, (uint16_t)(0xF000u + (uint32_t)(eye_frame - 1)));
+            }
+        }
+        if (tex == NULL) {
+            tex = sc_tex_pack_find(&f->tex_pack, part->tex_index);
+        }
         if (tex != NULL && tex != bound_tex) {
             C3D_TexBind(0, tex);
             bound_tex = tex;
@@ -530,6 +642,60 @@ static u32 draw_fighter_live(ScFighterAsset *f, int32_t obj_id, const C3D_Mtx *m
         tris += part->index_count / 3u;
     }
 
+    /* Inverted-hull anime ink outline pass (skipped when vanished/fading or black silhouette). */
+    if (tint_a >= 0.85f && tint_rgb > 0.1f) {
+        C3D_TexEnv *env0 = C3D_GetTexEnv(0);
+        C3D_TexEnvInit(env0);
+        C3D_TexEnvSrc(env0, C3D_Both, GPU_PRIMARY_COLOR, 0, 0);
+        C3D_TexEnvFunc(env0, C3D_Both, GPU_REPLACE);
+        C3D_TexEnv *env1 = C3D_GetTexEnv(1);
+        C3D_TexEnvInit(env1);
+        C3D_CullFace(GPU_CULL_BACK_CCW);
+        C3D_FVUnifSet(GPU_VERTEX_SHADER, g_sh_fighter.u_tint, 0.10f, 0.08f, 0.12f, 1.0f);
+        C3D_FVUnifSet(GPU_VERTEX_SHADER, g_sh_fighter.u_outline_scale, 0.06f, 0.0f, 0.0f, 0.0f);
+
+        for (uint32_t i = 0; i < f->part_count; ++i) {
+            const ScFighterPart *part = &f->parts[i];
+            if (part->index_count < 3u) {
+                continue;
+            }
+            uint32_t bi = (part->bone_index < f->bone_count) ? part->bone_index : 0u;
+            const ScFighterBone *b = &f->bones[bi];
+            int32_t node_id = (int32_t)b->node_id;
+            uint16_t expected_v = (node_id == 0x30) ? want_mouth_v : 0u;
+            if (part->flags != expected_v) {
+                continue;
+            }
+            if (!BtlObj_IsNodeShown(obj, node_id)) {
+                continue;
+            }
+            const uint8_t *node = BtlObj_GetNode(obj, node_id);
+            if (node == NULL || node[0x0C] == 0u) {
+                continue;
+            }
+            C3D_Mtx mtx_a, mtx_b;
+            ps2_mtx_to_c3d((const float *)(node + 0x10), &mtx_a);
+            if (b->parent_id >= 0) {
+                ps2_mtx_to_c3d((const float *)(node + 0x50), &mtx_b);
+                C3D_FVUnifSet(GPU_VERTEX_SHADER, g_sh_fighter.u_ofs_b, b->ofs_b[0], b->ofs_b[1], b->ofs_b[2], 1.0f);
+            } else {
+                mtx_b = mtx_a;
+                C3D_FVUnifSet(GPU_VERTEX_SHADER, g_sh_fighter.u_ofs_b, b->ofs_a[0], b->ofs_a[1], b->ofs_a[2], 1.0f);
+            }
+            C3D_FVUnifMtx4x4(GPU_VERTEX_SHADER, g_sh_fighter.u_mtx_a, &mtx_a);
+            C3D_FVUnifMtx4x4(GPU_VERTEX_SHADER, g_sh_fighter.u_mtx_b, &mtx_b);
+            C3D_FVUnifSet(GPU_VERTEX_SHADER, g_sh_fighter.u_ofs_a, b->ofs_a[0], b->ofs_a[1], b->ofs_a[2], 1.0f);
+
+            C3D_BufInfo *buf = C3D_GetBufInfo();
+            BufInfo_Init(buf);
+            const uint8_t *vptr = (const uint8_t *)f->vbo + (size_t)part->vertex_base * sizeof(ScFighterVertex);
+            BufInfo_Add(buf, vptr, sizeof(ScFighterVertex), 4, 0x3210);
+            C3D_DrawElements(GPU_TRIANGLES, (int)part->index_count, C3D_UNSIGNED_SHORT, f->ibo + part->index_offset);
+            tris += part->index_count / 3u;
+        }
+    }
+
+    finish_fighter_draw_state();
     return tris;
 }
 

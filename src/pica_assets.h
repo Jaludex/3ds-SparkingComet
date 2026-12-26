@@ -26,6 +26,7 @@ typedef struct ScFighterAsset {
     void *vbo;
     uint16_t *ibo;
     ScTexPack tex_pack;
+    uint16_t mouth_mask; /* bit (s) set when mouthA[s] swap parts (flags == s+1) exist */
 } ScFighterAsset;
 
 typedef struct ScStageBounds {

@@ -1,4 +1,5 @@
-; PICA200 2-bone linear blend skinning shader with branchless cel shading.
+; PICA200 2-bone linear blend skinning shader with per-pixel 1D cel-shading ramp (texcoord1)
+; and optional inverted-hull anime ink outline extrusion (outlineScale.x).
 ; Rule: write every declared output component on every path to avoid hardware GPU hangs.
 
 .fvec mvp[4]
@@ -8,9 +9,10 @@
 .fvec ofsB
 .fvec lightDir
 .fvec tintColor
+.fvec outlineScale
 
 .constf c_scale(0.0, 1.0, 0.0039215686, 0.0078740157) ; 0, 1, 1/255, 1/127
-.constf c_toon(0.55, 2.5, 0.60, 0.0001)              ; bias, slope, min_shade, eps
+.constf c_ramp(0.5, 0.03125, 0.96875, 0.0001)         ; 0.5, u_min, u_max, eps
 .alias zero  c_scale.xxxx
 .alias one   c_scale.yyyy
 .alias invU8 c_scale.zzzz
@@ -19,6 +21,7 @@
 .out outpos position
 .out outclr color
 .out outtc0 texcoord0
+.out outtc1 texcoord1
 
 .alias inpos v0
 .alias inuv  v1
@@ -26,6 +29,9 @@
 .alias inwgt v3
 
 .proc main
+	; Blend weightA = inwgt.x / 255
+	mul r3,     invU8, inwgt.xxxx
+
 	; Transform position relative to bone A pivot (uniforms in source1 per PICA200 rules)
 	add r0.xyz, -ofsA, inpos
 	mov r0.w,   one
@@ -42,19 +48,12 @@
 	dp4 r2.z,   mtxB[2], r0
 	mov r2.w,   one
 
-	; Blend p = pB + (pA - pB) * weightA
-	mul r3,     invU8, inwgt.xxxx
-	add r4,     r1, -r2
-	mad r4,     r4, r3, r2
-	mov r4.w,   one
+	; Blend skinned world position r6 = pB + (pA - pB) * weightA
+	add r6,     r1, -r2
+	mad r6,     r6, r3, r2
+	mov r6.w,   one
 
-	; Project to clip space
-	dp4 outpos.x, mvp[0], r4
-	dp4 outpos.y, mvp[1], r4
-	dp4 outpos.z, mvp[2], r4
-	dp4 outpos.w, mvp[3], r4
-
-	; Blend rotated normal (safe against zero-length normals via eps)
+	; Blend rotated normal r4 (safe against zero-length normals via eps)
 	mul r0.xyz, invS8, innrm
 	mov r0.w,   zero
 	dp3 r1.x,   mtxA[0], r0
@@ -66,20 +65,32 @@
 	add r4.xyz, r1, -r2
 	mad r4.xyz, r4, r3, r2
 	dp3 r5.x,   r4, r4
-	add r5.x,   c_toon.w, r5.x
+	add r5.x,   c_ramp.w, r5.x
 	rsq r5.x,   r5.x
 	mul r4.xyz, r4, r5.xxxx
 
-	; Branchless 2-band cel shading
+	; Optional inverted-hull outline extrusion along skinned world normal (0 on cel pass)
+	mul r0.xyz, outlineScale.xxxx, r4
+	add r6.xyz, r6, r0
+
+	; Project to clip space
+	dp4 outpos.x, mvp[0], r6
+	dp4 outpos.y, mvp[1], r6
+	dp4 outpos.z, mvp[2], r6
+	dp4 outpos.w, mvp[3], r6
+
+	; Per-pixel 1D anime toon ramp UV: u = clamp(dot(N, L) * 0.5 + 0.5, u_min, u_max)
 	dp3 r0.x,   lightDir, r4
-	mul r0.x,   c_toon.y, r0.x
-	add r0.x,   c_toon.x, r0.x
-	max r0.x,   c_toon.z, r0.x
-	min r0.x,   one, r0.x
+	mul r0.x,   c_ramp.x, r0.x
+	add r0.x,   c_ramp.x, r0.x
+	max r0.x,   c_ramp.y, r0.x
+	min r0.x,   c_ramp.z, r0.x
 
-	mul outclr.xyz, tintColor, r0.xxxx
-	mov outclr.w,   tintColor.w
+	mov outtc1.x,  r0.x
+	mov outtc1.y,  c_ramp.x
+	mov outtc1.zw, zero
 
+	mov outclr,    tintColor
 	mov outtc0.xy, inuv
 	mov outtc0.zw, zero
 	end
