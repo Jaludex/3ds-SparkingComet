@@ -477,6 +477,8 @@ static void free_tex_slot(ScMenuTexSlot *slot) {
     if (!slot->used) {
         return;
     }
+    C3D_FrameSync();
+    C3D_TexBind(0, NULL);
     C3D_TexDelete(&slot->tex);
     if (slot->in_vram) {
         if (g_cache_vram_bytes >= slot->bytes) g_cache_vram_bytes -= slot->bytes;
@@ -1435,6 +1437,9 @@ static void sc_menu_gfx_flush_batches(void) {
     C3D_StencilTest(false, GPU_ALWAYS, 0, 0xFF, 0x00);
     C3D_DepthTest(true, GPU_GEQUAL, GPU_WRITE_ALL);
     C3D_AlphaTest(false, GPU_ALWAYS, 0);
+    C3D_AlphaBlend(GPU_BLEND_ADD, GPU_BLEND_ADD,
+                   GPU_SRC_ALPHA, GPU_ONE_MINUS_SRC_ALPHA,
+                   GPU_SRC_ALPHA, GPU_ONE_MINUS_SRC_ALPHA);
 }
 
 void sc_menu_gfx_render(C3D_RenderTarget *target) {
