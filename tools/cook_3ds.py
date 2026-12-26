@@ -653,6 +653,39 @@ def cook_hud_sheets(
     return stats
 
 
+def cook_vfx_assets(
+    iso_path: pathlib.Path | None,
+    out_dir: pathlib.Path,
+    extracted_dir: pathlib.Path | None = None,
+    force: bool = False,
+) -> dict[str, int]:
+    """Cook authentic BT3 aura flame & spark textures (0x0003 / 00002.bin -> aura_vfx.sctex)."""
+    import dataclasses
+
+    out_dir.mkdir(parents=True, exist_ok=True)
+    aura_texs = []
+    with cooker.DiscReader(iso_path, extracted_dir=extracted_dir, force=force) as reader:
+        common_pak, _ = reader.read_file_id(3)
+        spans = cooker.parse_pak(common_pak)
+        if len(spans) <= 2:
+            raise ValueError(f"Expected >= 3 spans in common effect pack (fid=3), got {len(spans)}")
+        # BtlScene_GetCommonEntry(3) -> span[2] (aura flame sheets, re-indexed 0..1)
+        f_ofs, f_sz = spans[2]
+        flame_texs = gs_tex.decode_tex_file(common_pak[f_ofs : f_ofs + f_sz])
+        for i, tex in enumerate(flame_texs[:2]):
+            aura_texs.append(dataclasses.replace(tex, info=dataclasses.replace(tex.info, index=i)))
+        # BtlScene_GetCommonEntry(2) -> span[1] (aura spark sheet, re-indexed 2)
+        s_ofs, s_sz = spans[1]
+        spark_texs = gs_tex.decode_tex_file(common_pak[s_ofs : s_ofs + s_sz])
+        if spark_texs:
+            aura_texs.append(dataclasses.replace(spark_texs[0], info=dataclasses.replace(spark_texs[0].info, index=2)))
+    blob, meta = cook_sctx(aura_texs, max_w=64, max_h=64, use_tex3ds=False)
+    (out_dir / "aura_vfx.sctex").write_bytes(blob)
+    total_bytes = sum(s for _, _, _, s in meta)
+    print(f"aura_vfx.sctex: {len(meta)} tex, {total_bytes // 1024} KiB RGBA4444")
+    return {"total_bytes": total_bytes, "tex_count": len(meta)}
+
+
 def cook_vertical_slice(
     iso_path: pathlib.Path,
     out_dir: pathlib.Path,
