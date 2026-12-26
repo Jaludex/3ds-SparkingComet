@@ -19,12 +19,17 @@ typedef struct ScVfxStats {
     uint32_t spd_drawn;
     uint32_t bolts_drawn;
     uint32_t hits_drawn;
+    uint32_t ot_pkts;
+    uint32_t ot_tris;
+    uint32_t ot_btl_us;
+    uint32_t ot_dec_us;
 } ScVfxStats;
 
 int sc_vfx_init(void);
 void sc_vfx_free(void);
 
 uint32_t sc_vfx_draw(const C3D_Mtx *mvp_world, const C3D_Mtx *view_world, int u_mvp_loc);
+uint32_t sc_vfx_draw_ot(const C3D_Mtx *ortho, int u_mvp_loc);
 void sc_vfx_get_stats(ScVfxStats *out);
 
 #endif /* SC_VFX_H */

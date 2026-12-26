@@ -41,6 +41,7 @@ uint64_t sc_bt3_rng_digest(void);
 void sc_bt3_set_frame_hook(ScFrameHookFn fn);
 void sc_bt3_set_menu_frame_hook(ScMenuFrameHookFn fn);
 void sc_bt3_set_frame_limit(int32_t max_frames, int skip_draw);
+void sc_bt3_set_wide_factor(float factor);
 int32_t sc_bt3_frames_run(void);
 void sc_bt3_set_pad_hook(ScPadReadFn fn);
 void sc_bt3_set_snd_hook(ScSndPlayFn fn);

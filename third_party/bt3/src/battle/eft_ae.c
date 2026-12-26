@@ -1257,8 +1257,17 @@ void BtlTaskList_Reset(BtlTaskList *list, s32 mask) {
 void BtlTaskList_Draw(BtlTaskList *list) {
     BtlTask *task = list->head;
     BtlTask *next;
+#ifdef __3DS__
+    extern void *gScOtSoftLimit;
+    extern u32 *gOtCur;
+#endif
 
     while (task != NULL) {
+#ifdef __3DS__
+        if (gScOtSoftLimit != NULL && (void *)gOtCur >= gScOtSoftLimit) {
+            return;
+        }
+#endif
         if (task->cls->draw != NULL && BTL_TASK_BITS(task)->updated) {
             task->cls->draw(task);
         }
