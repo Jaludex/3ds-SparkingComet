@@ -955,10 +955,13 @@ static void draw_bt3_native_hud(void) {
         C3D_DrawArrays(GPU_TRIANGLES, (int)b->start, (int)b->count);
     }
 
-    /* Restore default PICA200 stencil/alpha/write state before ending the frame. */
+    /* Restore default PICA200 stencil/alpha/write/blend state before ending the frame. */
     C3D_StencilTest(false, GPU_ALWAYS, 0, 0xFF, 0x00);
     C3D_AlphaTest(false, GPU_ALWAYS, 0);
     C3D_DepthTest(true, GPU_GEQUAL, GPU_WRITE_ALL);
+    C3D_AlphaBlend(GPU_BLEND_ADD, GPU_BLEND_ADD,
+                   GPU_SRC_ALPHA, GPU_ONE_MINUS_SRC_ALPHA,
+                   GPU_SRC_ALPHA, GPU_ONE_MINUS_SRC_ALPHA);
 }
 
 static void maybe_hotswap_fighter(int side, int32_t obj_id) {
