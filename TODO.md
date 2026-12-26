@@ -43,7 +43,7 @@ Milestones follow a strict **kill-gate** discipline: each phase must pass its ob
 - [x] Expand PICA200 combat VFX using original BT3 effect data/pools (`_refs`): fighter auras, Ki charge effects, beam/blast/ultimate variants, and hit sparks within Old 3DS budgets
 - [x] Upgrade combat HUD to match authentic BT3 layout and styling (extracting/cooking original HUD textures from the USA ISO where Old 3DS VRAM budgets allow)
 - [x] Polish authentic BT3 HUD details (fine-tune portrait alignment/aspect and frame color)
-- [ ] Redesign bottom touchscreen combat interface (layout, visual hierarchy, touch feedback)
+- [x] Redesign bottom touchscreen combat interface (layout, visual hierarchy, touch feedback)
 - [ ] Polish menus and UI presentation (title, fighter/stage select, pause, post-match) from demo style to full game feel, plus custom `meta/icon.png` + `meta/banner.png` + README logo and `site/` update for `v0.1.0+`
 - [ ] Verify all 7 curated stages & 17 fighters in-game (including `stage_04` / `stage_08` VRAM-budgeted textures)
 - [ ] Stress-test 10 consecutive matches + transformations + `.cia` install (FBI) on **physical Old 3DS** (`< 64 KiB` memory drift between match #1 and #10, 10 min continuous `ndsp` audio, `< 52 MiB` FCRAM)
