@@ -4,6 +4,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
 
 /* ---- Dummy MMIO registers (replaces raw PS2 0x1000xxxx / 0x1200xxxx accesses) ---- */
 
@@ -72,7 +73,10 @@ uint32_t sc_bt3_vblanks(void) {
     return g_vblanks;
 }
 
+static void vfs_worker_shutdown(void);
+
 void sc_bt3_shutdown(void) {
+    vfs_worker_shutdown();
     for (size_t i = 0; i < (sizeof(g_iop_allocs) / sizeof(g_iop_allocs[0])); ++i) {
         if (g_iop_allocs[i] != NULL) {
             free(g_iop_allocs[i]);
@@ -167,17 +171,196 @@ int32_t Sc_BattleFrameHook(void) {
 
 /* ---- Minimal loose-file virtual AFS backend (CRI ADXF) ---- */
 
-#define SC_ADXF_SECTOR    2048
-#define SC_ADXF_STAT_STOP 1
-#define SC_ADXF_STAT_END  3
+#define SC_ADXF_SECTOR       2048
+#define SC_ADXF_STAT_STOP    1
+#define SC_ADXF_STAT_READING 2
+#define SC_ADXF_STAT_END     3
+#define SC_VFS_SZ_CACHE_MAX  4096
 
 typedef struct ScAdxfHandle {
     FILE *fp;
+    char path[448];
     long file_size;
     int32_t size_sct;
     int32_t pos_sct;
-    int32_t stat;
+    volatile int32_t stat;
 } ScAdxfHandle;
+
+static int g_vfs_async_enabled = 0;
+static uint32_t g_vfs_read_us = 0u;
+static uint32_t g_vfs_read_bytes = 0u;
+static uint32_t g_vfs_slow_kbps = 0u;
+static uint32_t g_vfs_slow_open_ms = 0u;
+static int32_t g_vfs_pt1_sizes[SC_VFS_SZ_CACHE_MAX];
+static int g_vfs_pt1_sizes_init = 0;
+
+#ifdef __3DS__
+#include <3ds.h>
+static inline uint32_t vfs_ticks_to_us(uint64_t dt) { return (uint32_t)((dt * 1000u) / 268112u); }
+
+typedef struct ScVfsAsyncJob {
+    ScAdxfHandle *h;
+    char path[448];
+    long ofs;
+    size_t want;
+    int32_t nsct;
+    uint8_t *dst;
+} ScVfsAsyncJob;
+
+static Thread g_vfs_thread = NULL;
+static LightEvent g_vfs_ev_req;
+static ScVfsAsyncJob g_vfs_job;
+static volatile int g_vfs_job_active = 0;
+static volatile int g_vfs_thread_quit = 0;
+
+static void vfs_worker_main(void *arg) {
+    (void)arg;
+    while (!g_vfs_thread_quit) {
+        LightEvent_Wait(&g_vfs_ev_req);
+        if (g_vfs_thread_quit) {
+            break;
+        }
+        if (!g_vfs_job_active || g_vfs_job.h == NULL) {
+            continue;
+        }
+        ScAdxfHandle *h = g_vfs_job.h;
+        uint64_t jt0 = svcGetSystemTick();
+        if (g_vfs_slow_open_ms > 0u) {
+            svcSleepThread((s64)g_vfs_slow_open_ms * 1000000LL);
+        }
+        FILE *fp = fopen(g_vfs_job.path, "rb");
+        size_t got = 0u;
+        if (fp != NULL) {
+            setvbuf(fp, NULL, _IOFBF, 64u << 10);
+            if (g_vfs_job.ofs > 0) {
+                fseek(fp, g_vfs_job.ofs, SEEK_SET);
+            }
+            got = fread(g_vfs_job.dst, 1u, g_vfs_job.want, fp);
+            fclose(fp);
+        }
+        if (got < g_vfs_job.want) {
+            memset(g_vfs_job.dst + got, 0, g_vfs_job.want - got);
+        }
+        if (g_vfs_slow_kbps > 0u) {
+            /* Dev-only slow-SD simulation: pad the job up to bytes / throughput. */
+            uint64_t need_us = ((uint64_t)got * 1000u) / g_vfs_slow_kbps;
+            uint64_t have_us = vfs_ticks_to_us(svcGetSystemTick() - jt0);
+            if (need_us > have_us) {
+                svcSleepThread((s64)(need_us - have_us) * 1000LL);
+            }
+        }
+        g_vfs_read_us += vfs_ticks_to_us(svcGetSystemTick() - jt0);
+        g_vfs_read_bytes += (uint32_t)got;
+        h->pos_sct += g_vfs_job.nsct;
+        __sync_synchronize();
+        h->stat = SC_ADXF_STAT_END;
+        g_vfs_job_active = 0;
+    }
+}
+
+static void vfs_worker_ensure(void) {
+    if (g_vfs_thread != NULL) {
+        return;
+    }
+    LightEvent_Init(&g_vfs_ev_req, RESET_ONESHOT);
+    g_vfs_thread_quit = 0;
+    g_vfs_job_active = 0;
+    s32 prio = 0x30;
+    svcGetThreadPriority(&prio, CUR_THREAD_HANDLE);
+    /* Run slightly lower priority than main thread; FS IPC yields CPU cleanly either way. */
+    g_vfs_thread = threadCreate(vfs_worker_main, NULL, 16u << 10, prio + 1, -2, false);
+}
+
+static void vfs_worker_wait_idle(const ScAdxfHandle *h) {
+    while (g_vfs_job_active && (h == NULL || g_vfs_job.h == h)) {
+        svcSleepThread(500000LL);
+    }
+}
+
+static void vfs_worker_shutdown(void) {
+    if (g_vfs_thread == NULL) {
+        return;
+    }
+    vfs_worker_wait_idle(NULL);
+    g_vfs_thread_quit = 1;
+    LightEvent_Signal(&g_vfs_ev_req);
+    threadJoin(g_vfs_thread, UINT64_MAX);
+    threadFree(g_vfs_thread);
+    g_vfs_thread = NULL;
+}
+
+static void vfs_prefetch_pt1_sizes(const char *root, const char *part_dir) {
+    for (int i = 0; i < SC_VFS_SZ_CACHE_MAX; ++i) {
+        g_vfs_pt1_sizes[i] = -1;
+    }
+    g_vfs_pt1_sizes_init = 1;
+    /* Strip "sdmc:" prefix for raw FSUSER_OpenDirectory on ARCHIVE_SDMC. */
+    const char *sd_path = root;
+    if (strncmp(sd_path, "sdmc:", 5) == 0) {
+        sd_path += 5;
+    }
+    char dir_utf8[320];
+    snprintf(dir_utf8, sizeof(dir_utf8), "%s/%s", sd_path, part_dir);
+    FS_Archive sdmc = 0;
+    if (R_FAILED(FSUSER_OpenArchive(&sdmc, ARCHIVE_SDMC, fsMakePath(PATH_EMPTY, "")))) {
+        return;
+    }
+    Handle dir_h = 0;
+    if (R_SUCCEEDED(FSUSER_OpenDirectory(&dir_h, sdmc, fsMakePath(PATH_ASCII, dir_utf8)))) {
+        FS_DirectoryEntry entries[32];
+        u32 nread = 0u;
+        while (R_SUCCEEDED(FSDIR_Read(dir_h, &nread, 32u, entries)) && nread > 0u) {
+            for (u32 i = 0u; i < nread; ++i) {
+                /* Parse "NNNNN.bin" from UTF-16 name. */
+                const u16 *w = entries[i].name;
+                int id = 0;
+                int digits = 0;
+                while (digits < 6 && w[digits] >= '0' && w[digits] <= '9') {
+                    id = id * 10 + (int)(w[digits] - '0');
+                    digits++;
+                }
+                if (digits > 0 && w[digits] == '.' && id >= 0 && id < SC_VFS_SZ_CACHE_MAX) {
+                    g_vfs_pt1_sizes[id] = (int32_t)entries[i].fileSize;
+                }
+            }
+        }
+        FSDIR_Close(dir_h);
+    }
+    FSUSER_CloseArchive(sdmc);
+}
+#else
+static void vfs_worker_ensure(void) {}
+static void vfs_worker_wait_idle(const ScAdxfHandle *h) { (void)h; }
+static void vfs_worker_shutdown(void) {}
+static void vfs_prefetch_pt1_sizes(const char *root, const char *part_dir) {
+    (void)root; (void)part_dir;
+    for (int i = 0; i < SC_VFS_SZ_CACHE_MAX; ++i) {
+        g_vfs_pt1_sizes[i] = -1;
+    }
+    g_vfs_pt1_sizes_init = 1;
+}
+#endif
+
+void sc_vfs_set_slow(uint32_t kbps, uint32_t open_ms) {
+    g_vfs_slow_kbps = kbps;
+    g_vfs_slow_open_ms = open_ms;
+}
+
+void sc_vfs_take_prof(uint32_t *open_us, uint32_t *open_cnt, uint32_t *read_us, uint32_t *read_kb) {
+    if (open_us) *open_us = 0u;
+    if (open_cnt) *open_cnt = 0u;
+    if (read_us) *read_us = g_vfs_read_us;
+    if (read_kb) *read_kb = g_vfs_read_bytes >> 10;
+    g_vfs_read_us = 0u;
+    g_vfs_read_bytes = 0u;
+}
+
+void sc_vfs_set_async(int enable) {
+    g_vfs_async_enabled = (enable != 0);
+    if (g_vfs_async_enabled) {
+        vfs_worker_ensure();
+    }
+}
 
 static char g_vfs_root[256] = "gamedata";
 static char g_vfs_part_dir[8][32] = {
@@ -193,6 +376,7 @@ void sc_vfs_set_root(const char *dir) {
         return;
     }
     snprintf(g_vfs_root, sizeof(g_vfs_root), "%s", dir);
+    vfs_prefetch_pt1_sizes(g_vfs_root, g_vfs_part_dir[1]);
 }
 
 void sc_vfs_set_missing_hook(ScVfsMissingFn fn) {
@@ -215,21 +399,12 @@ void sc_vfs_clear_missing(void) {
     g_vfs_missing_flid = -1;
 }
 
-static FILE *vfs_open_rel(const char *rel, long *out_size) {
-    char path[448];
-    snprintf(path, sizeof(path), "%s/%s", g_vfs_root, rel);
-    FILE *fp = fopen(path, "rb");
-    if (fp == NULL) {
-        return NULL;
+static long vfs_stat_size(const char *path) {
+    struct stat st;
+    if (stat(path, &st) != 0) {
+        return -1;
     }
-    /* 64 KiB stdio buffering avoids multi-hundred-ms sdmc: stalls on Old 3DS transforms. */
-    setvbuf(fp, NULL, _IOFBF, 64u << 10);
-    if (out_size != NULL) {
-        fseek(fp, 0, SEEK_END);
-        *out_size = ftell(fp);
-        fseek(fp, 0, SEEK_SET);
-    }
-    return fp;
+    return (long)st.st_size;
 }
 
 static void parse_part_name(const char *afs_name, char *out, size_t out_sz) {
@@ -269,10 +444,21 @@ void *ADXF_Open(const char *fname, void *atr) {
 
 void *ADXF_OpenAfs(int32_t ptid, int32_t flid) {
     char rel[160];
+    char full_path[448];
     snprintf(rel, sizeof(rel), "%s/%05d.bin", g_vfs_part_dir[ptid & 7], (int)flid);
+    snprintf(full_path, sizeof(full_path), "%s/%s", g_vfs_root, rel);
+
     long sz = -1;
-    FILE *fp = vfs_open_rel(rel, &sz);
-    if (fp == NULL || sz < 0) {
+    if (ptid == 1 && g_vfs_pt1_sizes_init && flid >= 0 && flid < SC_VFS_SZ_CACHE_MAX) {
+        sz = g_vfs_pt1_sizes[flid];
+    }
+    if (sz < 0) {
+        sz = vfs_stat_size(full_path);
+        if (sz >= 0 && ptid == 1 && g_vfs_pt1_sizes_init && flid >= 0 && flid < SC_VFS_SZ_CACHE_MAX) {
+            g_vfs_pt1_sizes[flid] = (int32_t)sz;
+        }
+    }
+    if (sz < 0) {
         g_vfs_has_missing = 1;
         g_vfs_missing_ptid = ptid;
         g_vfs_missing_flid = flid;
@@ -283,10 +469,10 @@ void *ADXF_OpenAfs(int32_t ptid, int32_t flid) {
     }
     ScAdxfHandle *h = (ScAdxfHandle *)calloc(1u, sizeof(ScAdxfHandle));
     if (h == NULL) {
-        fclose(fp);
         return NULL;
     }
-    h->fp = fp;
+    snprintf(h->path, sizeof(h->path), "%s", full_path);
+    h->fp = NULL; /* Lazy open on ADXF_ReadNw so File_GetSize/File_Request do 0 SDMC opens. */
     h->file_size = sz;
     h->size_sct = (int32_t)((sz + SC_ADXF_SECTOR - 1) / SC_ADXF_SECTOR);
     h->stat = SC_ADXF_STAT_STOP;
@@ -296,6 +482,7 @@ void *ADXF_OpenAfs(int32_t ptid, int32_t flid) {
 void ADXF_Close(void *hn) {
     ScAdxfHandle *h = (ScAdxfHandle *)hn;
     if (h != NULL) {
+        vfs_worker_wait_idle(h);
         if (h->fp != NULL) {
             fclose(h->fp);
         }
@@ -305,7 +492,7 @@ void ADXF_Close(void *hn) {
 
 int32_t ADXF_ReadNw(void *hn, int32_t nsct, void *buf) {
     ScAdxfHandle *h = (ScAdxfHandle *)hn;
-    if (h == NULL || h->fp == NULL || buf == NULL || nsct <= 0) {
+    if (h == NULL || buf == NULL || nsct <= 0) {
         return 0;
     }
     long ofs = (long)h->pos_sct * SC_ADXF_SECTOR;
@@ -313,6 +500,30 @@ int32_t ADXF_ReadNw(void *hn, int32_t nsct, void *buf) {
     if (ofs >= h->file_size) {
         h->stat = SC_ADXF_STAT_END;
         return 0;
+    }
+#ifdef __3DS__
+    if (g_vfs_async_enabled && g_vfs_thread != NULL) {
+        vfs_worker_wait_idle(NULL);
+        g_vfs_job.h = h;
+        snprintf(g_vfs_job.path, sizeof(g_vfs_job.path), "%s", h->path);
+        g_vfs_job.ofs = ofs;
+        g_vfs_job.want = want;
+        g_vfs_job.nsct = nsct;
+        g_vfs_job.dst = (uint8_t *)buf;
+        h->stat = SC_ADXF_STAT_READING;
+        __sync_synchronize();
+        g_vfs_job_active = 1;
+        LightEvent_Signal(&g_vfs_ev_req);
+        return nsct;
+    }
+#endif
+    if (h->fp == NULL) {
+        h->fp = fopen(h->path, "rb");
+        if (h->fp == NULL) {
+            h->stat = SC_ADXF_STAT_END;
+            return 0;
+        }
+        setvbuf(h->fp, NULL, _IOFBF, 64u << 10);
     }
     fseek(h->fp, ofs, SEEK_SET);
     size_t got = fread(buf, 1u, want, h->fp);
@@ -326,7 +537,10 @@ int32_t ADXF_ReadNw(void *hn, int32_t nsct, void *buf) {
 
 int32_t ADXF_GetStat(void *hn) {
     ScAdxfHandle *h = (ScAdxfHandle *)hn;
-    return h != NULL ? h->stat : SC_ADXF_STAT_END;
+    if (h == NULL) {
+        return SC_ADXF_STAT_END;
+    }
+    return h->stat;
 }
 
 int32_t ADXF_GetFsizeSct(void *hn) {
@@ -352,6 +566,7 @@ int32_t ADXF_Seek(void *hn, int32_t pos, int32_t type) {
 int32_t ADXF_Stop(void *hn) {
     ScAdxfHandle *h = (ScAdxfHandle *)hn;
     if (h != NULL) {
+        vfs_worker_wait_idle(h);
         h->stat = SC_ADXF_STAT_STOP;
     }
     return 0;
@@ -368,7 +583,13 @@ typedef struct ScAdxtChan {
 static ScAdxtChan g_adxt_chans[8];
 static uint32_t g_adxt_next = 0u;
 
-void ADXM_ExecMain(void) {}
+void ADXM_ExecMain(void) {
+#ifdef __3DS__
+    if (g_vfs_job_active) {
+        svcSleepThread(500000LL);
+    }
+#endif
+}
 void ADXM_WaitVsync(void) {
     g_vblanks++;
     if (g_vsync_handler != NULL) {
