@@ -1501,6 +1501,7 @@ static int32_t live_frame_hook(void) {
     }
 
     /* Authentic in-battle 2D overlay: Pause Menu, Skill List, Post-Battle Result Menu, and screen fades. */
+    sc_menu_gfx_set_font_icons(g_hud_icons.count > 0u ? &g_hud_icons : NULL, 0);
     sc_menu_gfx_set_fcram_cap(1024u * 1024u);
     sc_menu_gfx_set_active(1);
     sc_menu_gfx_begin_frame();
@@ -2073,6 +2074,7 @@ static void run_bt3_game_loop(void) {
         sc_menu_bridge_clear_selection();
 
         g_menu_frames = 0u;
+        sc_menu_gfx_set_font_icons(g_hud_icons.count > 0u ? &g_hud_icons : NULL, 1);
         sc_menu_gfx_set_fcram_cap(5120u * 1024u);
         sc_menu_gfx_set_active(1);
         sc_menu_gfx_begin_frame();
