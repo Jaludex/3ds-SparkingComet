@@ -125,7 +125,12 @@ s32 Progress_Main(s32 unused) {
                 done = 1;
                 break;
             default:
+#ifdef __3DS__
+                gProgress->mode = 38;
+                MENU_ARC_FREE(gMenuArc1);
+#else
                 gProgress->mode = 4;
+#endif
                 break;
             case 2:
                 gProgress->mode = ret;

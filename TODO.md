@@ -44,8 +44,8 @@ Milestones follow a strict **kill-gate** discipline: each phase must pass its ob
 - [x] Upgrade combat HUD to match authentic BT3 layout and styling (extracting/cooking original HUD textures from the USA ISO where Old 3DS VRAM budgets allow)
 - [x] Polish authentic BT3 HUD details (fine-tune portrait alignment/aspect and frame color)
 - [x] Redesign bottom touchscreen combat interface (layout, visual hierarchy, touch feedback)
-- [ ] Polish menus and UI presentation (title, fighter/stage select, pause, post-match) from demo style to full game feel, plus custom `meta/icon.png` + `meta/banner.png` + README logo and `site/` update for `v0.1.0+`
-- [ ] Complete the menus and adapt them to the 3DS dual-screen layout (boot from a title screen, then flow through DuelMenu / CharSel / stage select / pause / results using both screens)
+- [ ] Polish menus and UI presentation (title, fighter/stage select, pause, post-match) from demo style to full game feel, plus custom `meta/icon.png` + `meta/banner.png` + port splash logo + README logo and `site/` update for `v0.1.0+`
+- [x] Complete the menus and adapt them to the 3DS dual-screen layout (boot from a title screen, then flow through DuelMenu / CharSel / stage select / pause / results using both screens)
 - [x] Create and import original button/prompt assets (menus currently show the PS2 button icons)
 - [ ] Test importing the missing character voice banks (verify cook + in-game playback for every curated fighter and transformation)
 - [ ] Verify all 7 curated stages & 17 fighters in-game (including `stage_04` / `stage_08` VRAM-budgeted textures)

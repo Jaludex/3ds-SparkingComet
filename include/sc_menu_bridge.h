@@ -37,6 +37,7 @@ int32_t Sc_MenuModeEnabled(int32_t mode);
 
 /* Configure gProgress so Progress_Main boots directly into the requested mode (38 = DuelMenu). */
 void sc_menu_bridge_set_boot_mode(int32_t mode);
+int32_t sc_menu_bridge_get_mode(void);
 
 /* Scan base_sd_dir for cooked fighter_%03d.scmdl and stage_%02d.scstg and update gSaveData bits. */
 void sc_menu_bridge_sync_unlocks(const char *base_sd_dir,

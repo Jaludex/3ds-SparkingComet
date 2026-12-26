@@ -9,6 +9,7 @@
 #include <string.h>
 
 #include "pica_assets.h"
+#include "sc_input.h"
 
 /* ---- Binary layouts matching third_party/bt3/include/sys/{gfxm_b_b,gfxm_c,sprite}.h ---- */
 
@@ -882,6 +883,7 @@ static uint32_t         g_mgfx_last_quads = 0u;
 
 static int              g_cur_has_scissor = 0;
 static int16_t          g_cur_sc[4] = { 0, 0, 512, 448 };
+static uint8_t          g_frame_fade_rgba[4] = { 0u, 0u, 0u, 0u };
 
 int sc_menu_gfx_init(shaderProgram_s *stage_prog, int u_mvp_loc, int u_tint_loc) {
     if (g_mgfx_inited) {
@@ -988,6 +990,10 @@ void sc_menu_gfx_begin_frame(void) {
     g_cur_sc[3] = 448;
     g_gpu_synced_frame = 0;
     g_last_slot = NULL;
+    g_frame_fade_rgba[0] = 0u;
+    g_frame_fade_rgba[1] = 0u;
+    g_frame_fade_rgba[2] = 0u;
+    g_frame_fade_rgba[3] = 0u;
     g_frame_seq++;
 }
 
@@ -1439,9 +1445,16 @@ int32_t Sc_MenuColorFadeHook(int32_t r, int32_t g, int32_t b, int32_t a) {
     static const float px[4] = { 0.0f, 512.0f, 0.0f, 512.0f };
     static const float py[4] = { 0.0f, 0.0f, 448.0f, 448.0f };
     static const float z[4]  = { 0.0f, 0.0f, 0.0f, 0.0f };
+    uint8_t fr = ps2_ch_to_u8(r);
+    uint8_t fg = ps2_ch_to_u8(g);
+    uint8_t fb = ps2_ch_to_u8(b);
+    uint8_t fa = ps2_ch_to_u8(a);
+    g_frame_fade_rgba[0] = fr;
+    g_frame_fade_rgba[1] = fg;
+    g_frame_fade_rgba[2] = fb;
+    g_frame_fade_rgba[3] = fa;
     push_quad(NULL, 0u, (uint8_t)SC_MGFX_MODE_ALPHA, 0u,
-              px, py, z, z,
-              ps2_ch_to_u8(r), ps2_ch_to_u8(g), ps2_ch_to_u8(b), ps2_ch_to_u8(a));
+              px, py, z, z, fr, fg, fb, fa);
     return 1;
 }
 
@@ -1605,6 +1618,8 @@ void sc_menu_gfx_render(C3D_RenderTarget *target) {
     C3D_FrameDrawOn(target);
     sc_menu_gfx_flush_batches();
     C3D_FrameEnd(0);
+    sc_input_apply_menu_bottom_fade(g_frame_fade_rgba[0], g_frame_fade_rgba[1],
+                                    g_frame_fade_rgba[2], g_frame_fade_rgba[3]);
 }
 
 void sc_menu_gfx_render_overlay(void) {
@@ -1612,6 +1627,8 @@ void sc_menu_gfx_render_overlay(void) {
         return;
     }
     sc_menu_gfx_flush_batches();
+    sc_input_apply_menu_bottom_fade(g_frame_fade_rgba[0], g_frame_fade_rgba[1],
+                                    g_frame_fade_rgba[2], g_frame_fade_rgba[3]);
 }
 
 #else /* Host build stubs */
