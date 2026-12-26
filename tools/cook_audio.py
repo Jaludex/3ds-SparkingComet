@@ -539,3 +539,63 @@ def cook_audio_sources(
     out_path.parent.mkdir(parents=True, exist_ok=True)
     out_path.write_bytes(blob)
     return len(entries), len(blob)
+
+
+SCVP_MAGIC = b"SCVP"
+SCVP_VERSION = 1
+
+
+def cook_adx_voice_pack(
+    reader,
+    out_path: pathlib.Path,
+    fighter_ids: list[int] | tuple[int, ...],
+    include_menu_and_stream_se: bool = True,
+    voice_base: int = 0xCC32,
+) -> tuple[int, int]:
+    """Pack raw CRI ADX streams (English USA voices + menu voices + StreamSe/announcer) into one indexed .scvpk file.
+
+    Format (little-endian):
+      Header (16 bytes): magic='SCVP', version=1 (u32), count (u32), reserved (u32)
+      Index  (count * 12 bytes, sorted by fid): (u32 fid, u32 offset, u32 size)
+      Data   (4-byte aligned raw CRI ADX streams)
+    """
+    fids: set[int] = set()
+    if include_menu_and_stream_se:
+        # USA default language (SaveData.flags bit 0 = 1 -> English = base + VOICE_LANG2_OFFSET 0x55C).
+        fids.update(range(0x85C7 + 0x55C, 0x8620 + 0x55C))  # DuelMenu voices (EN: 0x8B23..0x8B7C)
+        fids.update(range(0x86F9 + 0x55C, 0x8750 + 0x55C))  # Title Screen voices (EN: 0x8C55..0x8CAC)
+        fids.update(range(0x8C00, 0x8D4E))                  # StreamSe (battle explosions / cinematic SE)
+        fids.update(range(0x10B6C, 0x10BA4))                # Announcer EN ("FIGHT!", "K.O.!", "YOU WIN!")
+    for cid in fighter_ids:
+        base = voice_base + cid * 100
+        fids.update(range(base, base + 100))
+
+    items: list[tuple[int, bytes]] = []
+    for fid in sorted(fids):
+        try:
+            raw, _ = reader.read_file_id(fid)
+        except Exception:
+            continue
+        if len(raw) >= 20 and raw[0:2] == b"\x80\x00":
+            items.append((fid, raw))
+
+    header_size = 16 + len(items) * 12
+    data_ofs = _align_up(header_size, 16)
+    index_buf = bytearray()
+    data_buf = bytearray()
+    cur = data_ofs
+    for fid, raw in items:
+        index_buf.extend(struct.pack("<III", fid, cur, len(raw)))
+        data_buf.extend(raw)
+        pad = _align_up(len(raw), 4) - len(raw)
+        if pad:
+            data_buf.extend(b"\x00" * pad)
+        cur += len(raw) + pad
+
+    out = bytearray(data_ofs)
+    struct.pack_into("<4sIII", out, 0, SCVP_MAGIC, SCVP_VERSION, len(items), 0)
+    out[16 : 16 + len(index_buf)] = index_buf
+    out.extend(data_buf)
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    out_path.write_bytes(bytes(out))
+    return len(items), len(out)

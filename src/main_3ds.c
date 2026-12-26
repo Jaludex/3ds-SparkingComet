@@ -1289,6 +1289,23 @@ static void live_snd_ctrl_hook(ScSndCtrlOp op, int32_t arg0, int32_t arg1) {
     }
 }
 
+static int32_t live_adx_hook(ScAdxOp op, uint32_t slot, uint32_t global_fid,
+                             int32_t arg0, int32_t arg1) {
+    (void)arg1;
+    if (!g_audio_ok) {
+        return 0;
+    }
+    switch (op) {
+    case SC_ADX_OP_PLAY:       return sc_adx_play(slot, global_fid, arg0, 0, 0);
+    case SC_ADX_OP_STOP:       sc_adx_stop(slot); return 1;
+    case SC_ADX_OP_PAUSE:      sc_adx_pause(slot, arg0); return 1;
+    case SC_ADX_OP_VOL:        sc_adx_set_vol(slot, arg0); return 1;
+    case SC_ADX_OP_PAN:        sc_adx_set_pan(slot, arg0); return 1;
+    case SC_ADX_OP_IS_PLAYING: return sc_adx_is_playing(slot);
+    default:                   return 0;
+    }
+}
+
 static int32_t default_transform_target(int32_t chara_id);
 
 static int live_pad_hook(int32_t socket, uint8_t data[18]) {
@@ -1690,6 +1707,10 @@ static void unload_combat_assets_for_menu(void) {
                 g_tf_voice_id[s] = -1;
             }
         }
+        /* Reload menu SFX bank (3.7 MiB) now that combat banks are freed. */
+        if (!g_sfx_menu.loaded) {
+            (void)sc_audio_bank_load_file(BASE_SD_DIR "/sfx_menu.scaud", &g_sfx_menu);
+        }
     }
 }
 
@@ -1714,6 +1735,12 @@ static int load_match_assets(const ScMatchConfig *cfg) {
 
     C3D_FrameSync();
     C3D_TexBind(0, NULL);
+
+    /* Free 3.7 MiB menu SFX bank during battle to keep generous linear FCRAM headroom. */
+    if (g_audio_ok && g_sfx_menu.loaded) {
+        sc_audio_stop_all(&g_audio);
+        sc_audio_bank_free(&g_sfx_menu);
+    }
 
     if (g_stage_id != (int32_t)cfg->stage_id) {
         if (g_stage_id >= 0) {
@@ -1822,6 +1849,7 @@ static int run_live_battle(const ScMatchConfig *cfg) {
     sc_bt3_set_pad_hook(live_pad_hook);
     sc_bt3_set_snd_hook(live_snd_hook);
     sc_bt3_set_snd_ctrl_hook(live_snd_ctrl_hook);
+    sc_bt3_set_adx_hook(live_adx_hook);
 
     if (setjmp(g_live_missing_jmp) != 0) {
         FILE *tfp = fopen(BASE_SD_DIR "/live_telemetry.txt", "a");
@@ -1885,6 +1913,7 @@ static int run_live_battle(const ScMatchConfig *cfg) {
     sc_bt3_set_pad_hook(NULL);
     sc_bt3_set_snd_hook(NULL);
     sc_bt3_set_snd_ctrl_hook(NULL);
+    sc_bt3_set_adx_hook(NULL);
     if (g_audio_ok) {
         sc_audio_stop_all(&g_audio);
     }
@@ -2130,6 +2159,7 @@ static void run_bt3_game_loop(void) {
         sc_bt3_set_pad_hook(menu_pad_hook);
         sc_bt3_set_snd_hook(menu_snd_hook);
         sc_bt3_set_snd_ctrl_hook(live_snd_ctrl_hook);
+        sc_bt3_set_adx_hook(live_adx_hook);
         sc_menu_bridge_clear_selection();
 
         g_menu_frames = 0u;
@@ -2210,6 +2240,7 @@ static void run_bt3_game_loop(void) {
         sc_bt3_set_pad_hook(live_pad_hook);
         sc_bt3_set_snd_hook(live_snd_hook);
         sc_bt3_set_snd_ctrl_hook(live_snd_ctrl_hook);
+        sc_bt3_set_adx_hook(live_adx_hook);
 
         g_live_prev_tick = svcGetSystemTick();
 
@@ -2235,6 +2266,7 @@ static void run_bt3_game_loop(void) {
         sc_bt3_set_pad_hook(NULL);
         sc_bt3_set_snd_hook(NULL);
         sc_bt3_set_snd_ctrl_hook(NULL);
+        sc_bt3_set_adx_hook(NULL);
         sc_menu_gfx_set_active(0);
         sc_menu_gfx_clear_cache();
         if (g_audio_ok) {
@@ -2254,6 +2286,7 @@ static void run_bt3_game_loop(void) {
     sc_bt3_set_pad_hook(NULL);
     sc_bt3_set_snd_hook(NULL);
     sc_bt3_set_snd_ctrl_hook(NULL);
+    sc_bt3_set_adx_hook(NULL);
     sc_bt3_shutdown();
 }
 
@@ -2421,6 +2454,7 @@ int main(void) {
         (void)sc_audio_bank_load_file(BASE_SD_DIR "/sfx_common.scaud", &g_sfx_common);
         (void)sc_audio_bank_load_file(BASE_SD_DIR "/sfx_sys.scaud", &g_sfx_sys);
         (void)sc_audio_bank_load_file(BASE_SD_DIR "/sfx_menu.scaud", &g_sfx_menu);
+        (void)sc_adx_init(BASE_SD_DIR "/voices_en.scvpk");
     }
     int menu_gfx_ok = shaders_ok ? sc_menu_gfx_init(&g_sh_stage.prog, g_sh_stage.u_mvp, -1) : 0;
     Mtx_PerspTilt(&g_proj_sky, C3D_AngleFromDegrees(55.0f), C3D_AspectRatioTop, 10.0f, 80000.0f, false);
@@ -2524,6 +2558,8 @@ int main(void) {
         g_hud_ok = 0;
     }
     if (g_audio_ok) {
+        sc_bt3_set_adx_hook(NULL);
+        sc_adx_fini();
         sc_audio_bank_free(&g_sfx_common);
         sc_audio_bank_free(&g_sfx_sys);
         sc_audio_bank_free(&g_sfx_menu);

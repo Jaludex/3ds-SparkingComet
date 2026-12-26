@@ -1087,9 +1087,10 @@ void sc_input_draw_menu_bottom(ScMenuBottomScreen screen, uint32_t pressed_btn_m
             /* Subtle divider */
             fill_rect_bottom(fb, fmt, 56u, 126u, 208u, 1u, 0x2A4878u);
 
-            draw_centered_text(fb, fmt, 0u, 320u, 136u, "VERSION  V0.2.0-DEV", 0xFFFFFFu, 0x050C20u, 1);
-            draw_centered_text(fb, fmt, 0u, 320u, 154u, "AUTHORS: JALUDEX & KIWIEZZZ", 0xFFD470u, 0x050C20u, 1);
-            draw_centered_text(fb, fmt, 0u, 320u, 174u, "BUILT ON BT3-DECOMPILED", 0x9CB4D8u, 0x050C20u, 1);
+            draw_centered_text(fb, fmt, 0u, 320u, 134u, "VERSION  V0.2.0-DEV", 0xFFFFFFu, 0x050C20u, 1);
+            draw_centered_text(fb, fmt, 0u, 320u, 150u, "AUTHORS: JALUDEX & KIWIEZZZ", 0xFFD470u, 0x050C20u, 1);
+            draw_centered_text(fb, fmt, 0u, 320u, 168u, "BASED ON BT3-DECOMPILED", 0x9CB4D8u, 0x050C20u, 1);
+            draw_centered_text(fb, fmt, 0u, 320u, 180u, "& TENKAICHI3DECOMP", 0x9CB4D8u, 0x050C20u, 1);
             draw_centered_text(fb, fmt, 0u, 320u, 214u, "NON-COMMERCIAL HOMEBREW PORT", 0x627A9Eu, 0x040812u, 1);
         } else if (screen == SC_MENU_BOT_TITLE) {
             /* Bright Dragon Ball Z sky gradient (matching Title Screen clouds above) */

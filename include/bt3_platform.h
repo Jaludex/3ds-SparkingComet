@@ -19,6 +19,18 @@ typedef int (*ScPadReadFn)(int32_t socket, uint8_t data[18]);
 typedef void (*ScSndPlayFn)(int32_t mask, uint32_t id, uint32_t volume, uint32_t pan,
                             int32_t handle, int32_t loop);
 typedef void (*ScSndCtrlFn)(ScSndCtrlOp op, int32_t arg0, int32_t arg1);
+typedef enum ScAdxOp {
+    SC_ADX_OP_PLAY = 0,
+    SC_ADX_OP_STOP = 1,
+    SC_ADX_OP_PAUSE = 2,
+    SC_ADX_OP_VOL = 3,
+    SC_ADX_OP_PAN = 4,
+    SC_ADX_OP_IS_PLAYING = 5
+} ScAdxOp;
+
+typedef int32_t (*ScAdxHookFn)(ScAdxOp op, uint32_t slot, uint32_t global_fid,
+                               int32_t arg0, int32_t arg1);
+
 typedef void (*ScHudQuadFn)(const void *res, int32_t tex_idx, int32_t tex_w, int32_t tex_h,
                             int32_t additive, const float v[4][4], const int32_t uv[4][2],
                             uint32_t col_l, uint32_t col_r);
@@ -49,6 +61,7 @@ int32_t sc_bt3_frames_run(void);
 void sc_bt3_set_pad_hook(ScPadReadFn fn);
 void sc_bt3_set_snd_hook(ScSndPlayFn fn);
 void sc_bt3_set_snd_ctrl_hook(ScSndCtrlFn fn);
+void sc_bt3_set_adx_hook(ScAdxHookFn fn);
 void sc_bt3_set_hud_quad_hook(ScHudQuadFn fn);
 int32_t sc_bt3_get_hud_mask_mode(void);
 void Sc_HudSetMaskMode(int32_t mode);
