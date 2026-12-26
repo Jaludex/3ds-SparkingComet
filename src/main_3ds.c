@@ -145,7 +145,10 @@ typedef struct ScBt3HudBatch {
 
 #define BT3_HUD_MAX_BATCHES 256u
 
-static ScTexPack g_hud_res[3];
+extern void *FontIcon_GetRes(void);
+
+static ScTexPack g_hud_res[4];
+static ScTexPack g_hud_icons;
 static int g_bt3_hud_ready = 0;
 static ScStageVertex *g_bt3_hud_vbo = NULL;
 static C3D_Mtx g_bt3_hud_ortho;
@@ -784,7 +787,11 @@ static void live_hud_quad_hook(const void *res, int32_t tex_idx, int32_t tex_w, 
         tex = sc_tex_pack_find(&g_hud_res[1], (uint16_t)tex_idx);
     } else if (res == hud_res_ptrs[2]) {
         tex = sc_tex_pack_find(&g_hud_res[2], (uint16_t)tex_idx);
-    } else if (res != hud_res_ptrs[3] && res != hud_res_ptrs[4]) {
+    } else if (res == hud_res_ptrs[3]) {
+        tex = sc_tex_pack_find(&g_hud_res[3], (uint16_t)tex_idx);
+    } else if (res == FontIcon_GetRes()) {
+        tex = sc_tex_pack_find(&g_hud_icons, (uint16_t)tex_idx);
+    } else if (res != hud_res_ptrs[4]) {
         /* Fighter portrait HudRes: pick P1 (left) or P2 (right) by screen X. */
         int side = (v[0][0] + v[1][0]) >= 512.0f ? 1 : 0;
         if (g_portrait_chara[side] >= 0) {
@@ -2104,6 +2111,12 @@ int main(void) {
             if (sc_tex_pack_load(BASE_SD_DIR "/hud_res2.sctex", &g_hud_res[2])) {
                 sc_tex_pack_set_wrap(&g_hud_res[2], GPU_CLAMP_TO_EDGE, GPU_CLAMP_TO_EDGE);
             }
+            if (sc_tex_pack_load(BASE_SD_DIR "/hud_res3.sctex", &g_hud_res[3])) {
+                sc_tex_pack_set_wrap(&g_hud_res[3], GPU_CLAMP_TO_EDGE, GPU_CLAMP_TO_EDGE);
+            }
+            if (sc_tex_pack_load(BASE_SD_DIR "/hud_icons.sctex", &g_hud_icons)) {
+                sc_tex_pack_set_wrap(&g_hud_icons, GPU_CLAMP_TO_EDGE, GPU_CLAMP_TO_EDGE);
+            }
             g_bt3_hud_ready = 1;
         }
     }
@@ -2230,6 +2243,8 @@ int main(void) {
         sc_tex_pack_free(&g_hud_res[0]);
         sc_tex_pack_free(&g_hud_res[1]);
         sc_tex_pack_free(&g_hud_res[2]);
+        sc_tex_pack_free(&g_hud_res[3]);
+        sc_tex_pack_free(&g_hud_icons);
         g_bt3_hud_ready = 0;
     }
     if (g_portrait_vbo != NULL) {

@@ -628,13 +628,15 @@ def cook_hud_sheets(
     extracted_dir: pathlib.Path | None = None,
     force: bool = False,
 ) -> dict[str, int]:
-    """Cook original BT3 HUD sprite sheets (0x0006 -> hud_res{0,1,2}.sctex) in crisp RGBA4444."""
+    """Cook original BT3 HUD sprite sheets (0x0006 -> hud_res{0..3}.sctex + 0x0005 FontIcon -> hud_icons.sctex) in crisp RGBA4444."""
     out_dir.mkdir(parents=True, exist_ok=True)
-    # Mapping from hud_a.c:311-319: res[0]=sub[0] (Gauge/Timer/Team), res[1]=sub[3] (Notice), res[2]=sub[4] (Combo).
+    # Mapping from hud_a.c:324-340: res[0]=sub[0] (Gauge/Timer/Team), res[1]=sub[3] (Notice),
+    # res[2]=sub[4] (Combo), res[3]=sub[1] (HudPrompt rings/arrows/glows).
     sheet_specs = (
         (0, 0, "hud_res0.sctex", 256, 256),
         (1, 3, "hud_res1.sctex", 256, 64),
         (2, 4, "hud_res2.sctex", 256, 256),
+        (3, 1, "hud_res3.sctex", 64, 64),
     )
     stats: dict[str, int] = {"total_bytes": 0, "sheet_count": 0}
     with cooker.DiscReader(iso_path, extracted_dir=extracted_dir, force=force) as reader:
@@ -649,6 +651,18 @@ def cook_hud_sheets(
             stats["total_bytes"] += tex_bytes
             stats["sheet_count"] += 1
             print(f"{fname} (res[{res_idx}]): {len(meta)} tex, {tex_bytes // 1024} KiB RGBA4444")
+        # FontIcon button sheet used by HudPrompt (col_c_b.c:471: boot[8] -> fid=5 span[7]).
+        boot_pak, _ = reader.read_file_id(0x0005)
+        boot_spans = cooker.parse_pak(boot_pak)
+        if len(boot_spans) > 7 and boot_spans[7][1] > 0:
+            i_ofs, i_sz = boot_spans[7]
+            icon_texs = gs_tex.decode_tex_file(boot_pak[i_ofs : i_ofs + i_sz], include_palette_variants=True)
+            i_blob, i_meta = cook_sctx(icon_texs, max_w=64, max_h=64, use_tex3ds=False)
+            (out_dir / "hud_icons.sctex").write_bytes(i_blob)
+            i_bytes = sum(s for _, _, _, s in i_meta)
+            stats["total_bytes"] += i_bytes
+            stats["sheet_count"] += 1
+            print(f"hud_icons.sctex (FontIcon): {len(i_meta)} tex, {i_bytes // 1024} KiB RGBA4444")
     print(f"Total BT3 HUD VRAM footprint: {stats['total_bytes'] // 1024} KiB")
     return stats
 
