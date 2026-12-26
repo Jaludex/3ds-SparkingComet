@@ -46,7 +46,7 @@ Milestones follow a strict **kill-gate** discipline: each phase must pass its ob
 - [x] Redesign bottom touchscreen combat interface (layout, visual hierarchy, touch feedback)
 - [ ] Polish menus and UI presentation (title, fighter/stage select, pause, post-match) from demo style to full game feel, plus custom `meta/icon.png` + `meta/banner.png` + README logo and `site/` update for `v0.1.0+`
 - [ ] Complete the menus and adapt them to the 3DS dual-screen layout (boot from a title screen, then flow through DuelMenu / CharSel / stage select / pause / results using both screens)
-- [ ] Create and import original button/prompt assets (menus currently show the PS2 button icons)
+- [x] Create and import original button/prompt assets (menus currently show the PS2 button icons)
 - [ ] Test importing the missing character voice banks (verify cook + in-game playback for every curated fighter and transformation)
 - [ ] Verify all 7 curated stages & 17 fighters in-game (including `stage_04` / `stage_08` VRAM-budgeted textures)
 - [ ] Stress-test 10 consecutive matches + transformations + `.cia` install (FBI) on **physical Old 3DS** (`< 64 KiB` memory drift between match #1 and #10, 10 min continuous `ndsp` audio, `< 52 MiB` FCRAM)
