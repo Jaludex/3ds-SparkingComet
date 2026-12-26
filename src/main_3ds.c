@@ -608,9 +608,9 @@ static u32 draw_fighter_live(ScFighterAsset *f, int32_t obj_id, const C3D_Mtx *m
         C3D_Tex *tex = NULL;
         if (face_tex_idx >= 0 && (int32_t)part->tex_index == face_tex_idx) {
             if (sub_state >= 4 && sub_state < 8) {
-                tex = sc_tex_pack_find(&f->tex_pack, (uint16_t)(0xF100u + (uint32_t)sub_state));
+                tex = sc_tex_pack_find_exact(&f->tex_pack, (uint16_t)(0xF100u + (uint32_t)sub_state));
             } else if (eye_frame > 0) {
-                tex = sc_tex_pack_find(&f->tex_pack, (uint16_t)(0xF000u + (uint32_t)(eye_frame - 1)));
+                tex = sc_tex_pack_find_exact(&f->tex_pack, (uint16_t)(0xF000u + (uint32_t)(eye_frame - 1)));
             }
         }
         if (tex == NULL) {
@@ -2529,6 +2529,16 @@ int main(void) {
         cfg.chara[0] = 1u;
         cfg.chara[1] = 29u;
         cfg.stage_id = 0u;
+        FILE *cmfp = fopen(BASE_SD_DIR "/cap_match.txt", "r");
+        if (cmfp != NULL) {
+            unsigned st = 0u, c0 = 1u, c1 = 29u;
+            if (fscanf(cmfp, "%u %u %u", &st, &c0, &c1) == 3) {
+                cfg.stage_id = (uint16_t)st;
+                cfg.chara[0] = (uint16_t)c0;
+                cfg.chara[1] = (uint16_t)c1;
+            }
+            fclose(cmfp);
+        }
         cfg.mode = SC_MENU_MODE_TRAINING;
         cfg.time_limit = 0u;
         if (load_match_assets(&cfg)) {

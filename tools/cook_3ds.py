@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
 import pathlib
 import shutil
 import struct
@@ -541,34 +542,37 @@ def cook_roster(
             )
 
         def _extract_face_extras(pak_data: bytes, spans: list[tuple[int, int]]) -> tuple[dict[int, bytes], list[gs_tex.DecodedTexture]]:
+            # BObjFile_GetEntry is 1-based (btl_obj_anim.c:2307-2317); parse_pak() returns 0-based spans:
+            #   mouthA[0..7] -> entries 4..11 (spans 3..10)
+            #   eyes         -> entry 0xD     (span 12)
+            #   mouthB[4..7] -> entries 0xE..0x11 (spans 13..16)
             m_chains: dict[int, bytes] = {}
             for mi in range(8):
-                if 4 + mi < len(spans):
-                    m_ofs, m_sz = spans[4 + mi]
+                if 3 + mi < len(spans):
+                    m_ofs, m_sz = spans[3 + mi]
                     if m_sz >= 32:
                         m_chains[mi] = pak_data[m_ofs : m_ofs + m_sz]
             extra_texs: list[gs_tex.DecodedTexture] = []
-            # Eye blink / expression textures (PAK span 13 -> src_index 0xF000 + ei)
-            if 13 < len(spans) and spans[13][1] >= 16:
+            # Eye blink / expression textures (PAK span 12 -> src_index 0xF000 + ei)
+            if 12 < len(spans) and spans[12][1] >= 16:
                 try:
-                    e_ofs, e_sz = spans[13]
+                    e_ofs, e_sz = spans[12]
                     for ei, et in enumerate(gs_tex.decode_tex_file(pak_data[e_ofs : e_ofs + e_sz])):
-                        et.info.index = 0xF000 + ei
-                        extra_texs.append(et)
-                except Exception:
-                    pass
-            # Alternate face textures mouthB[4..7] (PAK spans 14..17 -> src_index 0xF100 + shape)
+                        extra_texs.append(replace(et, info=replace(et.info, index=0xF000 + ei)))
+                except Exception as exc:
+                    print(f"Warning: failed decoding eye textures (span 12): {exc}")
+            # Alternate face textures mouthB[4..7] (PAK spans 13..16 -> src_index 0xF100 + shape)
             for bi in range(4):
-                sidx = 14 + bi
+                sidx = 13 + bi
                 if sidx < len(spans) and spans[sidx][1] >= 16:
                     try:
                         b_ofs, b_sz = spans[sidx]
                         b_texs = gs_tex.decode_tex_file(pak_data[b_ofs : b_ofs + b_sz])
                         if b_texs:
-                            b_texs[0].info.index = 0xF100 + (4 + bi)
-                            extra_texs.append(b_texs[0])
-                    except Exception:
-                        pass
+                            bt = b_texs[0]
+                            extra_texs.append(replace(bt, info=replace(bt.info, index=0xF100 + (4 + bi))))
+                    except Exception as exc:
+                        print(f"Warning: failed decoding mouthB[{4 + bi}] (span {sidx}): {exc}")
             return m_chains, extra_texs
 
         for cid in fighter_ids:
