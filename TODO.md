@@ -52,7 +52,7 @@ Milestones follow a strict **kill-gate** discipline: each phase must pass its ob
 - [x] Fix CharSel/menu cursor & navigation SFX mismatch (routed `mask 0x01` → `sfx_sys` `0x14B`, `mask 0x02` → `sfx_menu` `0x14C`, matching `BT3-Decompiled`)
 - [x] Fix super attack boost prompt textures showing incorrect sprites during supers (`HudPrompt`: cooked `hud_res3.sctex` + `hud_icons.sctex` from `FontIcon_GetRes()`)
 - [x] Render missing Ki VFX on cinematic / rush-combo supers, Ki charge spheres, and beams via authentic BT3 Ordering Table (`sc_vfx_draw_ot` + 5:3 widescreen + VFP projection + 32 KiB / 4.5 ms budget at 29.6–30.0 FPS)
-- [ ] Depth-test `sc_vfx_draw_ot()` OT effects against the 3D fighter Z-buffer so hit sparks behind a fighter do not render over them
+- [x] Depth-test `sc_vfx_draw_ot()` OT effects against the 3D fighter Z-buffer so hit sparks behind a fighter do not render over them (plus subtle `EftWeather` opacity/size on 3DS)
 - [ ] Reduce the single-frame stutter observed on in-battle transformation (`sim=136 ms` synchronous load spike)
 - [x] Upgrade fighter shader to authentic BT3 cel-shading (per-pixel 1D toon ramp via `GPU_TEXTURE1`, real `BtlObjLight_GetDir` stage lighting, and PICA200 anime ink outline)
 - [x] Cook and wire fighter facial animations (`BtlObjFace` `face.shape` lip-sync mouth swaps + `face.eye` blinking in `tools/cook_3ds.py` and `draw_fighter_live`)

@@ -70,6 +70,7 @@ extern void *gEftSpdLine;
 extern void *gEftZapMgr;
 extern void *gEftBoltPool;
 extern void *gBtlScene;
+extern void *gBtlCamView;
 extern uint32_t *gOtCur;
 extern void *gOtFirst;
 extern void *gOtZ;
@@ -581,7 +582,51 @@ static void ot_push_tri(const ScStageVertex *a, const ScStageVertex *b, const Sc
     g_ot_batches[g_ot_nbatches - 1u].count += 3u;
 }
 
-static void ot_decode_packet(const ScOtPrim *pkt, uint32_t layer) {
+static float g_ot_z_scale = 0.0f;
+static float g_ot_z_bias = 0.0f;
+static float g_ot_z_front = 0.0f;
+static float g_ot_z_min = -0.9995f;
+static float g_ot_z_max = 0.9995f;
+
+static void ot_init_depth_mapping(const C3D_Mtx *ortho) {
+    /* Map PS2 GS 24-bit Z (zOfs + zScale / z_cam) -> PICA200 proj_world (N=1.5, F=12000) NDC
+     * -> ortho clip-space pz so OT particles depth-test against 3D fighters/stage. */
+    float z_ofs = -49.7347f;
+    float z_scale = 3263114.75f;
+    if (gBtlCamView != NULL) {
+        const uint8_t *vb = (const uint8_t *)gBtlCamView;
+        float zmin  = *(const float *)(vb + 0x248);
+        float zmax  = *(const float *)(vb + 0x24C);
+        float nearz = *(const float *)(vb + 0x250);
+        float farz  = *(const float *)(vb + 0x254);
+        float dz = farz - nearz;
+        if (dz > 1.0f && zmax > zmin && nearz > 0.01f) {
+            z_ofs = (-zmax * nearz + zmin * farz) / dz;
+            z_scale = farz * nearz * (zmax - zmin) / dz;
+        }
+    }
+    const float n3 = 1.5f;
+    const float f3 = 12000.0f;
+    const float d3 = f3 - n3;
+    const float a = (f3 * n3) / (d3 * z_scale);
+    const float b = -(f3 / d3) - a * z_ofs;
+
+    float m22 = ortho->r[2].z;
+    float m23 = ortho->r[2].w;
+    if (m22 > -1e-6f && m22 < 1e-6f) {
+        m22 = -1.0f;
+    }
+    float inv_m22 = 1.0f / m22;
+    g_ot_z_scale = a * inv_m22;
+    g_ot_z_bias = (b - m23) * inv_m22;
+    g_ot_z_front = (-0.0005f - m23) * inv_m22;
+    float z0 = (-0.9995f - m23) * inv_m22;
+    float z1 = (-0.0005f - m23) * inv_m22;
+    g_ot_z_min = (z0 < z1) ? z0 : z1;
+    g_ot_z_max = (z0 > z1) ? z0 : z1;
+}
+
+static void ot_decode_packet(const ScOtPrim *pkt, uint32_t layer, uint32_t slot) {
     if (pkt->qwc < 2u || pkt->qwc > 64u) {
         return;
     }
@@ -646,10 +691,20 @@ static void ot_decode_packet(const ScOtPrim *pkt, uint32_t layer) {
                 if (vcnt < 16u) {
                     int32_t ix = (int32_t)(val & 0xFFFFu);
                     int32_t iy = (int32_t)((val >> 16) & 0xFFFFu);
+                    uint32_t iz = (uint32_t)((val >> 32) & 0xFFFFFFu);
                     float px = (float)(ix - 0x7000) * 0.0625f;
                     float py = (float)(iy - 0x7200) * 0.0625f;
-                    /* Port_WideFactor()==1.25 aligns PS2 projection directly to 5:3 [0..512]x[0..448]. */
-                    verts[vcnt++] = (ScStageVertex){ px, py, 0.0f, cur_u, cur_v, cur_r, cur_g, cur_b, cur_a };
+                    float pz;
+                    if (slot == 0u || slot >= OT_SLOT_COUNT - 1u || iz == 0u) {
+                        pz = g_ot_z_front;
+                    } else {
+                        /* If BT3 set front=1 (iz=0xFFFFFF), recover real 3D depth from the OT slot index. */
+                        uint32_t eff_iz = (iz >= 0xFFFF00u) ? (((slot - 1u) << 8) + 128u) : iz;
+                        pz = (float)eff_iz * g_ot_z_scale + g_ot_z_bias;
+                        if (pz < g_ot_z_min) pz = g_ot_z_min;
+                        if (pz > g_ot_z_max) pz = g_ot_z_max;
+                    }
+                    verts[vcnt++] = (ScStageVertex){ px, py, pz, cur_u, cur_v, cur_r, cur_g, cur_b, cur_a };
                 }
                 break;
             default:
@@ -797,6 +852,7 @@ uint32_t sc_vfx_draw_ot(const C3D_Mtx *ortho, int u_mvp_loc) {
     g_ot_vcount = 0u;
     g_ot_nbatches = 0u;
     if (gOtCur != (uint32_t *)g_ot_pkt_buf) {
+        ot_init_depth_mapping(ortho);
         for (uint32_t s = 0u; s < OT_SLOT_COUNT; ++s) {
             for (uint32_t l = 0u; l < OT_LAYER_COUNT; ++l) {
                 ScOtEntry *e = &g_ot_slots[s].layer[l];
@@ -806,7 +862,7 @@ uint32_t sc_vfx_draw_ot(const C3D_Mtx *ortho, int u_mvp_loc) {
                 if (g_ot_vcount + 3u <= OT_MAX_VERTS) {
                     for (const ScOtPrim *p = e->head->next; p != NULL; p = p->next) {
                         pkts++;
-                        ot_decode_packet(p, l);
+                        ot_decode_packet(p, l, s);
                         if (g_ot_vcount + 3u > OT_MAX_VERTS) {
                             break;
                         }
@@ -834,7 +890,7 @@ uint32_t sc_vfx_draw_ot(const C3D_Mtx *ortho, int u_mvp_loc) {
     GSPGPU_FlushDataCache(g_ot_vbo, g_ot_vcount * sizeof(ScStageVertex));
 
     C3D_FVUnifMtx4x4(GPU_VERTEX_SHADER, u_mvp_loc, ortho);
-    C3D_DepthTest(false, GPU_ALWAYS, GPU_WRITE_COLOR);
+    C3D_DepthTest(true, GPU_GEQUAL, GPU_WRITE_COLOR);
     C3D_AlphaTest(false, GPU_ALWAYS, 0);
     C3D_CullFace(GPU_CULL_NONE);
 
