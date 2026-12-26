@@ -1254,7 +1254,7 @@ static int32_t live_frame_hook(void) {
         C3D_TexEnvSrc(env, C3D_Both, GPU_TEXTURE0, GPU_PRIMARY_COLOR, 0);
         C3D_TexEnvFunc(env, C3D_Both, GPU_MODULATE);
         u64 vfx_t0 = svcGetSystemTick();
-        vfx_tris = sc_vfx_draw(&mvp_world, &view_world, g_sh_stage.u_mvp);
+        vfx_tris = sc_vfx_draw_ot(&g_bt3_hud_ortho, g_sh_stage.u_mvp);
         g_live_vfx_us = (u32)(((svcGetSystemTick() - vfx_t0) * 1000u) / (u64)CPU_TICKS_PER_MSEC);
         tris += vfx_tris;
     }
@@ -1362,11 +1362,11 @@ static int32_t live_frame_hook(void) {
                 ScVfxStats vst;
                 sc_vfx_get_stats(&vst);
                 fprintf(tfp,
-                        "stg=%d frm=%lu fight=%lu seq=%d fps=%.1f ms=%.1f sim=%.1f vfx_us=%lu fl=%lu/%lu sp=%lu/%lu cpu=%.1f gpu=%.1f tris=%lu hp0=%d hp1=%d ki0=%d ki1=%d ndsp=%u sfx=%lu heap_pk_kib=%lu lin_free_kib=%lu\n",
+                        "stg=%d frm=%lu fight=%lu seq=%d fps=%.1f ms=%.1f sim=%.1f vfx_us=%lu ot=%lu/%lu btl_us=%lu dec_us=%lu cpu=%.1f gpu=%.1f tris=%lu hp0=%d hp1=%d ki0=%d ki1=%d ndsp=%u sfx=%lu heap_pk_kib=%lu lin_free_kib=%lu\n",
                         (int)g_stage_id, (unsigned long)g_live_frames, (unsigned long)g_live_fight_frames, (int)seq,
                         g_live_fps, g_live_ms, g_live_sim_ms, (unsigned long)g_live_vfx_us,
-                        (unsigned long)vst.flames_drawn, (unsigned long)vst.flames_seen,
-                        (unsigned long)vst.sparks_drawn, (unsigned long)vst.sparks_seen,
+                        (unsigned long)vst.ot_pkts, (unsigned long)vst.ot_tris,
+                        (unsigned long)vst.ot_btl_us, (unsigned long)vst.ot_dec_us,
                         (double)C3D_GetProcessingTime(), (double)C3D_GetDrawingTime(),
                         (unsigned long)g_live_last_tris, (int)hp0, (int)hp1, (int)ki0, (int)ki1,
                         (unsigned)g_audio.ndsp_available, (unsigned long)g_audio.sfx_played,
@@ -1580,6 +1580,7 @@ static int run_live_battle(const ScMatchConfig *cfg) {
     sc_vfs_clear_missing();
     sc_vfs_set_root(SIM_SD_DIR);
     sc_vfs_set_missing_hook(live_missing_hook);
+    sc_bt3_set_wide_factor(1.25f);
     sc_bt3_set_heap_size(20u * 1024u * 1024u);
     sc_bt3_set_seed(0x12345678u);
     sc_bt3_set_frame_limit(0, 1);
@@ -1815,6 +1816,7 @@ void Sc_LoadingEnd(void) {
 static void run_bt3_game_loop(void) {
     sc_vfs_clear_missing();
     sc_vfs_set_root(SIM_SD_DIR);
+    sc_bt3_set_wide_factor(1.25f);
     sc_bt3_set_heap_size(20u * 1024u * 1024u);
     sc_bt3_set_seed(0x12345678u);
 

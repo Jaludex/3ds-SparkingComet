@@ -7,13 +7,52 @@
 #include "pica_assets.h"
 #include "sc_formats.h"
 
-#define VFX_MAX_QUADS   384u
+#define VFX_MAX_QUADS   512u
 #define VFX_MAX_VERTS   (VFX_MAX_QUADS * 6u)
 #define VFX_MAX_BATCHES 64u
 #define VFX_TEX_SIZE    32u
 #define VFX_MAX_FLAMES  64u
 #define VFX_MAX_SPARKS  32u
 #define VFX_AURA_PATH   "sdmc:/3ds/SparkingComet/aura_vfx.sctex"
+
+/* Authentic BT3 ordering-table (OT) scratch + 2D screen-space VFX pass. */
+#define OT_Z_SLOTS      0x1000u
+#define OT_SLOT_COUNT   (OT_Z_SLOTS + 2u)
+#define OT_LAYER_COUNT  2u
+#define OT_ENTRY_COUNT  (OT_SLOT_COUNT * OT_LAYER_COUNT)
+#define OT_PRIM_BUF_SZ  0x73000u
+#define OT_MAX_TRIS     1024u
+#define OT_MAX_VERTS    (OT_MAX_TRIS * 3u)
+#define OT_MAX_BATCHES  128u
+
+enum {
+    OT_BLEND_ALPHA = 0,
+    OT_BLEND_ADD   = 1,
+    OT_BLEND_SUB   = 2
+};
+
+typedef struct ScOtPrim {
+    uint16_t qwc;
+    uint16_t tag_id;
+    struct ScOtPrim *next;
+    uint32_t vif[2];
+} ScOtPrim;
+
+typedef struct ScOtEntry {
+    ScOtPrim *head;
+    ScOtPrim *tail;
+} ScOtEntry;
+
+typedef struct ScOtSlot {
+    ScOtEntry layer[OT_LAYER_COUNT];
+} ScOtSlot;
+
+typedef struct ScOtBatch {
+    C3D_Tex *tex; /* NULL => untextured vertex color */
+    uint16_t start;
+    uint16_t count;
+    uint8_t blend;
+} ScOtBatch;
 
 typedef struct ScVfxBatch {
     C3D_Tex *tex;
@@ -28,6 +67,13 @@ extern void *gEftAuraCfg;
 extern void *gEftSpdLine;
 extern void *gEftZapMgr;
 extern void *gEftBoltPool;
+extern void *gBtlScene;
+extern uint32_t *gOtCur;
+extern void *gOtFirst;
+extern void *gOtZ;
+extern void *gOtLast;
+extern void EftGfx_UpdateClipPlanes(void);
+extern void BtlTaskList_Draw(void *list);
 extern int32_t BattleSide_GetObjId(int32_t side);
 extern int32_t EftCharge_IsActive(int32_t obj_id);
 extern int32_t BtlCharApi_GetAuraType(int32_t obj_id);
@@ -45,6 +91,14 @@ static ScStageVertex *g_vfx_vbo = NULL;
 static uint32_t g_vfx_vcount = 0u;
 static uint32_t g_vfx_anim_frame = 0u;
 static ScVfxStats g_vfx_stats;
+
+static uint8_t *g_ot_pkt_buf = NULL;
+static ScOtSlot *g_ot_slots = NULL;
+static ScOtPrim *g_ot_heads = NULL;
+static ScStageVertex *g_ot_vbo = NULL;
+static ScOtBatch g_ot_batches[OT_MAX_BATCHES];
+static uint32_t g_ot_nbatches = 0u;
+static uint32_t g_ot_vcount = 0u;
 
 void sc_vfx_get_stats(ScVfxStats *out) {
     if (out != NULL) {
@@ -73,11 +127,11 @@ static void build_glow_rgba4444(uint16_t *out) {
                 float dx = ((float)sx + 0.5f) / (float)VFX_TEX_SIZE * 2.0f - 1.0f;
                 float dy = ((float)sy + 0.5f) / (float)VFX_TEX_SIZE * 2.0f - 1.0f;
                 float r2 = dx * dx + dy * dy;
-                float glow = (r2 < 1.0f) ? expf(-r2 * 2.2f) * (1.0f - r2) : 0.0f;
-                float core = (r2 < 0.20f) ? 1.0f : ((r2 < 0.45f) ? (1.0f - (r2 - 0.20f) * 4.0f) : 0.0f);
+                float glow = (r2 < 1.0f) ? expf(-r2 * 4.5f) * (1.0f - r2) : 0.0f;
+                float core = (r2 < 0.06f) ? 1.0f : ((r2 < 0.18f) ? (1.0f - (r2 - 0.06f) * 8.333f) : 0.0f);
                 float alpha_f = core > glow ? core : glow;
                 uint32_t a = (uint32_t)(alpha_f * 15.0f + 0.5f);
-                uint32_t c = (uint32_t)((0.75f + 0.25f * core) * 15.0f + 0.5f);
+                uint32_t c = (uint32_t)((0.80f + 0.20f * core) * 15.0f + 0.5f);
                 if (a > 15u) a = 15u;
                 if (c > 15u) c = 15u;
                 out[pos++] = (uint16_t)((c << 12) | (c << 8) | (c << 4) | a);
@@ -114,19 +168,47 @@ int sc_vfx_init(void) {
         C3D_TexFlush(&g_vfx_tex);
     }
     C3D_TexSetFilter(&g_vfx_tex, GPU_LINEAR, GPU_LINEAR);
-    C3D_TexSetWrap(&g_vfx_tex, GPU_CLAMP_TO_EDGE, GPU_CLAMP_TO_EDGE);
+    C3D_TexSetWrap(&g_vfx_tex, GPU_REPEAT, GPU_REPEAT);
     linearFree(staging);
     g_vfx_tex_ok = 1;
     memset(&g_aura_tex, 0, sizeof(g_aura_tex));
     if (sc_tex_pack_load(VFX_AURA_PATH, &g_aura_tex)) {
-        sc_tex_pack_set_wrap(&g_aura_tex, GPU_CLAMP_TO_EDGE, GPU_CLAMP_TO_EDGE);
+        sc_tex_pack_set_wrap(&g_aura_tex, GPU_REPEAT, GPU_REPEAT);
         g_aura_tex_ok = 1;
+    }
+    g_ot_pkt_buf = (uint8_t *)malloc(OT_PRIM_BUF_SZ);
+    g_ot_slots = (ScOtSlot *)malloc(OT_SLOT_COUNT * sizeof(ScOtSlot));
+    g_ot_heads = (ScOtPrim *)calloc(OT_ENTRY_COUNT, sizeof(ScOtPrim));
+    g_ot_vbo = (ScStageVertex *)linearAlloc(OT_MAX_VERTS * sizeof(ScStageVertex));
+    if (!g_ot_pkt_buf || !g_ot_slots || !g_ot_heads || !g_ot_vbo) {
+        free(g_ot_pkt_buf); g_ot_pkt_buf = NULL;
+        free(g_ot_slots);   g_ot_slots = NULL;
+        free(g_ot_heads);   g_ot_heads = NULL;
+        if (g_ot_vbo) { linearFree(g_ot_vbo); g_ot_vbo = NULL; }
+    } else {
+        for (uint32_t i = 0u; i < OT_SLOT_COUNT; ++i) {
+            ScOtPrim *h0 = &g_ot_heads[i * 2u];
+            ScOtPrim *h1 = &g_ot_heads[i * 2u + 1u];
+            h0->next = NULL;
+            h1->next = NULL;
+            g_ot_slots[i].layer[0].head = h0;
+            g_ot_slots[i].layer[0].tail = h0;
+            g_ot_slots[i].layer[1].head = h1;
+            g_ot_slots[i].layer[1].tail = h1;
+        }
     }
     return 1;
 }
 
 void sc_vfx_free(void) {
     C3D_TexBind(0, NULL);
+    free(g_ot_pkt_buf); g_ot_pkt_buf = NULL;
+    free(g_ot_slots);   g_ot_slots = NULL;
+    free(g_ot_heads);   g_ot_heads = NULL;
+    if (g_ot_vbo != NULL) {
+        linearFree(g_ot_vbo);
+        g_ot_vbo = NULL;
+    }
     if (g_aura_tex_ok) {
         sc_tex_pack_free(&g_aura_tex);
         g_aura_tex_ok = 0;
@@ -333,27 +415,36 @@ uint32_t sc_vfx_draw(const C3D_Mtx *mvp_world, const C3D_Mtx *view_world, int u_
                         uint8_t bb = (obj_id == 0) ? 255u : 55u;
 
                         if (len > 3.0f) {
-                            /* 3-layer Kamehameha cylinder (outer sheath + plasma + white-hot core) */
-                            push_beam_segment(muzzle, head, rad * 2.10f, cam_fwd, br, bg, bb, 190u);
-                            push_beam_segment(muzzle, head, rad * 1.30f, cam_fwd, 150u, 225u, 255u, 235u);
-                            push_beam_segment(muzzle, head, rad * 0.60f, cam_fwd, 255u, 255u, 255u, 255u);
+                            /* Layered energy beam: animated BT3 flame sheath + luminous core + surge rings */
+                            float pulse = 0.90f + 0.12f * sinf((float)g_vfx_anim_frame * 0.7f);
+                            float scroll = fmodf((float)g_vfx_anim_frame * 0.14f, 1.0f);
+                            vfx_use_tex(aura_flame0);
+                            push_beam_segment_uv(muzzle, head, rad * 2.20f * pulse, cam_fwd,
+                                                 0.0f, scroll, 1.0f, scroll + 1.0f, br, bg, bb, 155u);
+                            vfx_use_tex(aura_flame1);
+                            push_beam_segment_uv(muzzle, head, rad * 1.45f * pulse, cam_fwd,
+                                                 1.0f, 1.0f - scroll, 0.0f, 2.0f - scroll, 165u, 232u, 255u, 195u);
+                            vfx_use_tex(&g_vfx_tex);
+                            push_beam_segment(muzzle, head, rad * 0.65f, cam_fwd, 255u, 255u, 255u, 235u);
 
                             /* Energy surge nodes spaced along the beam shaft */
-                            int rings = (int)(len / 26.0f);
+                            int rings = (int)(len / 24.0f);
                             if (rings > 10) rings = 10;
+                            vfx_use_tex(aura_spark);
                             for (int k = 1; k < rings; ++k) {
                                 float t = (float)k / (float)rings;
                                 float rx = muzzle[0] + dx * t;
                                 float ry = muzzle[1] + dy * t;
                                 float rz = muzzle[2] + dz * t;
-                                push_billboard(rx, ry, rz, rad * 1.75f, rad * 1.75f, right, up, br, bg, bb, 180u);
+                                push_billboard(rx, ry, rz, rad * 1.85f * pulse, rad * 1.85f * pulse, right, up, br, bg, bb, 165u);
                             }
 
-                            /* Muzzle charge sphere + massive beam head flare */
-                            push_billboard(muzzle[0], muzzle[1], muzzle[2], rad * 2.0f, rad * 2.0f, right, up, br, bg, bb, 240u);
-                            push_billboard(muzzle[0], muzzle[1], muzzle[2], rad * 0.95f, rad * 0.95f, right, up, 255u, 255u, 255u, 255u);
-                            push_billboard(head[0], head[1], head[2], rad * 2.6f, rad * 2.6f, right, up, br, bg, bb, 255u);
-                            push_billboard(head[0], head[1], head[2], rad * 1.25f, rad * 1.25f, right, up, 255u, 255u, 255u, 255u);
+                            /* Muzzle charge flare + beam head impact flare */
+                            vfx_use_tex(&g_vfx_tex);
+                            push_billboard(muzzle[0], muzzle[1], muzzle[2], rad * 2.2f * pulse, rad * 2.2f * pulse, right, up, br, bg, bb, 225u);
+                            push_billboard(muzzle[0], muzzle[1], muzzle[2], rad * 1.0f, rad * 1.0f, right, up, 255u, 255u, 255u, 245u);
+                            push_billboard(head[0], head[1], head[2], rad * 2.8f * pulse, rad * 2.8f * pulse, right, up, br, bg, bb, 240u);
+                            push_billboard(head[0], head[1], head[2], rad * 1.3f, rad * 1.3f, right, up, 255u, 255u, 255u, 255u);
                         } else {
                             push_billboard(head[0], head[1], head[2], rad * 1.8f, rad * 1.8f, right, up, br, bg, bb, 240u);
                             push_billboard(head[0], head[1], head[2], rad * 0.8f, rad * 0.8f, right, up, 255u, 255u, 255u, 255u);
@@ -676,4 +767,318 @@ uint32_t sc_vfx_draw(const C3D_Mtx *mvp_world, const C3D_Mtx *view_world, int u_
                    GPU_SRC_ALPHA, GPU_ONE_MINUS_SRC_ALPHA);
 
     return g_vfx_vcount / 3u;
+}
+
+/* ---- Authentic BT3 OT (BtlTaskList_Draw) 2D screen-space GIF REGLIST decoder ---- */
+
+static inline void ps2_rgba_to_3ds(uint32_t r, uint32_t g, uint32_t b, uint32_t a,
+                                   uint32_t layer,
+                                   uint8_t *or_, uint8_t *og, uint8_t *ob, uint8_t *oa) {
+    /* Preserve color saturation: PS2 GS 0x80 == 1.0, but BT3 often passes 0..255 hues.
+       Boost RGB gently (1.5x) only when all channels are in 0..128; otherwise keep exact hue. */
+    uint32_t m = r > g ? r : g;
+    if (b > m) m = b;
+    if (m <= 128u) {
+        r += (r >> 1);
+        g += (g >> 1);
+        b += (b >> 1);
+    }
+    /* PS2 GS alpha is 0..128 (0x80 == 1.0). Keep additive slightly softer to avoid blowout. */
+    a = (layer == 1u) ? ((a * 5u) >> 2) : (a << 1);
+    *or_ = (r > 255u) ? 255u : (uint8_t)r;
+    *og  = (g > 255u) ? 255u : (uint8_t)g;
+    *ob  = (b > 255u) ? 255u : (uint8_t)b;
+    *oa  = (a > 255u) ? 255u : (uint8_t)a;
+}
+
+static inline float u32_bits_to_f32(uint32_t bits) {
+    float f;
+    memcpy(&f, &bits, sizeof(f));
+    return f;
+}
+
+static void ot_push_tri(const ScStageVertex *a, const ScStageVertex *b, const ScStageVertex *c,
+                        C3D_Tex *tex, uint8_t blend) {
+    if (g_ot_vcount + 3u > OT_MAX_VERTS) {
+        return;
+    }
+    if (g_ot_nbatches == 0u ||
+        g_ot_batches[g_ot_nbatches - 1u].tex != tex ||
+        g_ot_batches[g_ot_nbatches - 1u].blend != blend) {
+        if (g_ot_nbatches >= OT_MAX_BATCHES) {
+            return;
+        }
+        ScOtBatch *bat = &g_ot_batches[g_ot_nbatches++];
+        bat->tex = tex;
+        bat->start = (uint16_t)g_ot_vcount;
+        bat->count = 0u;
+        bat->blend = blend;
+    }
+    g_ot_vbo[g_ot_vcount++] = *a;
+    g_ot_vbo[g_ot_vcount++] = *b;
+    g_ot_vbo[g_ot_vcount++] = *c;
+    g_ot_batches[g_ot_nbatches - 1u].count += 3u;
+}
+
+static void ot_decode_packet(const ScOtPrim *pkt, uint32_t layer) {
+    if (pkt->qwc < 2u || pkt->qwc > 64u) {
+        return;
+    }
+    const uint64_t *qw = (const uint64_t *)(pkt + 1);
+    uint64_t gif_tag = qw[0];
+    uint64_t regs = qw[1];
+    uint32_t flg = (uint32_t)((gif_tag >> 58) & 3u);
+    if (flg != 1u) {
+        return; /* Only REGLIST (flg == 1); skip A+D state packets. */
+    }
+    uint32_t nloop = (uint32_t)(gif_tag & 0x7FFFu);
+    uint32_t nreg = (uint32_t)((gif_tag >> 60) & 0xFu);
+    if (nreg == 0u) nreg = 16u;
+    uint32_t total_regs = nloop * nreg;
+    uint32_t max_regs = (uint32_t)(pkt->qwc - 1u) * 2u;
+    if (total_regs == 0u || total_regs > max_regs) {
+        return;
+    }
+
+    uint32_t prim = (gif_tag & (1ull << 46)) ? (uint32_t)((gif_tag >> 47) & 0x7FFu) : 0u;
+    uint8_t cur_r = 255u, cur_g = 255u, cur_b = 255u, cur_a = 255u;
+    float cur_q = 1.0f;
+    float cur_u = 0.0f, cur_v = 0.0f;
+    ScStageVertex verts[16];
+    uint32_t vcnt = 0u;
+    const uint64_t *data = qw + 2;
+
+    for (uint32_t i = 0u; i < nloop; ++i) {
+        for (uint32_t r = 0u; r < nreg; ++r) {
+            uint32_t reg_id = (uint32_t)((regs >> (r * 4u)) & 0xFu);
+            uint64_t val = data[i * nreg + r];
+            switch (reg_id) {
+            case 0x0u: /* PRIM */
+                prim = (uint32_t)(val & 0x7FFu);
+                break;
+            case 0x1u: /* RGBAQ */
+                ps2_rgba_to_3ds((uint32_t)(val & 0xFFu),
+                                (uint32_t)((val >> 8) & 0xFFu),
+                                (uint32_t)((val >> 16) & 0xFFu),
+                                (uint32_t)((val >> 24) & 0xFFu),
+                                layer, &cur_r, &cur_g, &cur_b, &cur_a);
+                cur_q = u32_bits_to_f32((uint32_t)(val >> 32));
+                break;
+            case 0x2u: { /* ST */
+                float s = u32_bits_to_f32((uint32_t)(val & 0xFFFFFFFFu));
+                float t = u32_bits_to_f32((uint32_t)(val >> 32));
+                if (cur_q > 1e-5f || cur_q < -1e-5f) {
+                    cur_u = s / cur_q;
+                    cur_v = t / cur_q;
+                } else {
+                    cur_u = s;
+                    cur_v = t;
+                }
+                break;
+            }
+            case 0x4u: /* XYZF2 */
+            case 0x5u: /* XYZ2 */
+                if (vcnt < 16u) {
+                    int32_t ix = (int32_t)(val & 0xFFFFu);
+                    int32_t iy = (int32_t)((val >> 16) & 0xFFFFu);
+                    float px = (float)(ix - 0x7000) * 0.0625f;
+                    float py = (float)(iy - 0x7200) * 0.0625f;
+                    /* Port_WideFactor()==1.25 aligns PS2 projection directly to 5:3 [0..512]x[0..448]. */
+                    verts[vcnt++] = (ScStageVertex){ px, py, 0.0f, cur_u, cur_v, cur_r, cur_g, cur_b, cur_a };
+                }
+                break;
+            default:
+                break;
+            }
+        }
+    }
+
+    if (vcnt < 2u) {
+        return;
+    }
+    uint32_t ptype = prim & 7u;
+    uint32_t tme = (prim >> 4) & 1u;
+    uint32_t ctx = (prim >> 9) & 1u;
+    uint8_t blend = (layer == 1u) ? OT_BLEND_ADD : (ctx ? OT_BLEND_SUB : OT_BLEND_ALPHA);
+
+    /* Normalize sub-atlas UVs on 4-vertex billboard strips so radial glow stays centered. */
+    C3D_Tex *tex = NULL;
+    if (tme) {
+        if (ptype == 4u && vcnt == 4u) {
+            float umin = verts[0].u, umax = verts[0].u;
+            float vmin = verts[0].v, vmax = verts[0].v;
+            for (uint32_t k = 1u; k < 4u; ++k) {
+                if (verts[k].u < umin) umin = verts[k].u;
+                if (verts[k].u > umax) umax = verts[k].u;
+                if (verts[k].v < vmin) vmin = verts[k].v;
+                if (verts[k].v > vmax) vmax = verts[k].v;
+            }
+            float du = umax - umin;
+            float dv = vmax - vmin;
+            if (du > 1e-4f && dv > 1e-4f && (du < 0.95f || dv < 0.95f || umin > 0.05f || vmin > 0.05f)) {
+                for (uint32_t k = 0u; k < 4u; ++k) {
+                    verts[k].u = (verts[k].u - umin) / du;
+                    verts[k].v = (verts[k].v - vmin) / dv;
+                }
+            }
+            tex = &g_vfx_tex;
+        } else {
+            C3D_Tex *at = g_aura_tex_ok ? sc_tex_pack_find(&g_aura_tex, 0u) : NULL;
+            tex = (at != NULL) ? at : &g_vfx_tex;
+        }
+    }
+
+    if (ptype == 3u) { /* TRIANGLE */
+        for (uint32_t k = 0u; k + 2u < vcnt; k += 3u) {
+            ot_push_tri(&verts[k], &verts[k + 1u], &verts[k + 2u], tex, blend);
+        }
+    } else if (ptype == 4u) { /* TRIANGLE_STRIP */
+        for (uint32_t k = 2u; k < vcnt; ++k) {
+            ot_push_tri(&verts[k - 2u], &verts[k - 1u], &verts[k], tex, blend);
+        }
+    } else if (ptype == 5u) { /* TRIANGLE_FAN */
+        for (uint32_t k = 2u; k < vcnt; ++k) {
+            ot_push_tri(&verts[0], &verts[k - 1u], &verts[k], tex, blend);
+        }
+    } else if (ptype == 6u) { /* SPRITE (2 corners -> axis-aligned quad) */
+        for (uint32_t k = 0u; k + 1u < vcnt; k += 2u) {
+            ScStageVertex v0 = verts[k];
+            ScStageVertex v2 = verts[k + 1u];
+            ScStageVertex v1 = v2; v1.py = v0.py; v1.v = v0.v;
+            ScStageVertex v3 = v2; v3.px = v0.px; v3.u = v0.u;
+            ot_push_tri(&v0, &v1, &v2, tex, blend);
+            ot_push_tri(&v0, &v2, &v3, tex, blend);
+        }
+    }
+}
+
+uint32_t sc_vfx_draw_ot(const C3D_Mtx *ortho, int u_mvp_loc) {
+    g_vfx_stats.ot_pkts = 0u;
+    g_vfx_stats.ot_tris = 0u;
+    g_vfx_stats.ot_btl_us = 0u;
+    g_vfx_stats.ot_dec_us = 0u;
+    if (!g_vfx_tex_ok || !g_ot_pkt_buf || !g_ot_slots || !g_ot_heads || !g_ot_vbo) {
+        return 0u;
+    }
+    if (gBtlScene == NULL) {
+        return 0u;
+    }
+    void *root = *(void **)gBtlScene;
+    if (root == NULL) {
+        return 0u;
+    }
+
+    /* Arm compact OT scratch (slots are already reset from init / previous frame). */
+    gOtFirst = &g_ot_slots[0];
+    gOtZ = &g_ot_slots[1];
+    gOtLast = &g_ot_slots[OT_Z_SLOTS + 1u];
+    gOtCur = (uint32_t *)g_ot_pkt_buf;
+
+    u64 t0 = svcGetSystemTick();
+    ((int32_t *)gBtlScene)[0x20 / 4] = 0; /* notFirstView = 0 */
+    EftGfx_UpdateClipPlanes();
+    BtlTaskList_Draw(root);
+    u64 t1 = svcGetSystemTick();
+    g_vfx_stats.ot_btl_us = (uint32_t)(((t1 - t0) * 1000u) / 268112u);
+
+    /* Fast-exit if nothing was queued into the OT this frame. */
+    uint32_t pkts = 0u;
+    g_ot_vcount = 0u;
+    g_ot_nbatches = 0u;
+    if (gOtCur != (uint32_t *)g_ot_pkt_buf) {
+        for (uint32_t s = 0u; s < OT_SLOT_COUNT; ++s) {
+            for (uint32_t l = 0u; l < OT_LAYER_COUNT; ++l) {
+                ScOtEntry *e = &g_ot_slots[s].layer[l];
+                if (e->tail == e->head) {
+                    continue;
+                }
+                if (g_ot_vcount + 3u <= OT_MAX_VERTS) {
+                    for (const ScOtPrim *p = e->head->next; p != NULL; p = p->next) {
+                        pkts++;
+                        ot_decode_packet(p, l);
+                        if (g_ot_vcount + 3u > OT_MAX_VERTS) {
+                            break;
+                        }
+                    }
+                }
+                /* Reset only non-empty slots so next frame needs zero bulk memset. */
+                e->head->next = NULL;
+                e->tail = e->head;
+            }
+        }
+    }
+
+    gOtFirst = NULL;
+    gOtZ = NULL;
+    gOtLast = NULL;
+    gOtCur = NULL;
+
+    g_vfx_stats.ot_pkts = pkts;
+    g_vfx_stats.ot_tris = g_ot_vcount / 3u;
+    if (g_ot_vcount == 0u) {
+        g_vfx_stats.ot_dec_us = (uint32_t)(((svcGetSystemTick() - t1) * 1000u) / 268112u);
+        return 0u;
+    }
+
+    GSPGPU_FlushDataCache(g_ot_vbo, g_ot_vcount * sizeof(ScStageVertex));
+
+    C3D_FVUnifMtx4x4(GPU_VERTEX_SHADER, u_mvp_loc, ortho);
+    C3D_DepthTest(false, GPU_ALWAYS, GPU_WRITE_COLOR);
+    C3D_AlphaTest(false, GPU_ALWAYS, 0);
+    C3D_CullFace(GPU_CULL_NONE);
+
+    C3D_BufInfo *buf = C3D_GetBufInfo();
+    BufInfo_Init(buf);
+    BufInfo_Add(buf, g_ot_vbo, sizeof(ScStageVertex), 3, 0x210);
+
+    C3D_Tex *bound_tex = (C3D_Tex *)1; /* sentinel */
+    uint8_t cur_blend = 0xFFu;
+    int cur_textured = -1;
+
+    for (uint32_t i = 0u; i < g_ot_nbatches; ++i) {
+        const ScOtBatch *bat = &g_ot_batches[i];
+        int want_tex = (bat->tex != NULL);
+        if (want_tex != cur_textured) {
+            C3D_TexEnv *env = C3D_GetTexEnv(0);
+            C3D_TexEnvInit(env);
+            if (want_tex) {
+                C3D_TexEnvSrc(env, C3D_Both, GPU_TEXTURE0, GPU_PRIMARY_COLOR, 0);
+                C3D_TexEnvFunc(env, C3D_Both, GPU_MODULATE);
+            } else {
+                C3D_TexEnvSrc(env, C3D_Both, GPU_PRIMARY_COLOR, 0, 0);
+                C3D_TexEnvFunc(env, C3D_Both, GPU_REPLACE);
+            }
+            cur_textured = want_tex;
+        }
+        if (want_tex && bat->tex != bound_tex) {
+            C3D_TexBind(0, bat->tex);
+            bound_tex = bat->tex;
+        }
+        if (bat->blend != cur_blend) {
+            if (bat->blend == OT_BLEND_ADD) {
+                C3D_AlphaBlend(GPU_BLEND_ADD, GPU_BLEND_ADD, GPU_SRC_ALPHA, GPU_ONE, GPU_SRC_ALPHA, GPU_ONE);
+            } else if (bat->blend == OT_BLEND_SUB) {
+                C3D_AlphaBlend(GPU_BLEND_REVERSE_SUBTRACT, GPU_BLEND_ADD, GPU_SRC_ALPHA, GPU_ONE, GPU_ZERO, GPU_ONE);
+            } else {
+                C3D_AlphaBlend(GPU_BLEND_ADD, GPU_BLEND_ADD,
+                               GPU_SRC_ALPHA, GPU_ONE_MINUS_SRC_ALPHA,
+                               GPU_SRC_ALPHA, GPU_ONE_MINUS_SRC_ALPHA);
+            }
+            cur_blend = bat->blend;
+        }
+        C3D_DrawArrays(GPU_TRIANGLES, (int)bat->start, (int)bat->count);
+    }
+
+    /* Restore default TexEnv, AlphaBlend, and DepthTest for HUD/overlays. */
+    C3D_TexEnv *env = C3D_GetTexEnv(0);
+    C3D_TexEnvInit(env);
+    C3D_TexEnvSrc(env, C3D_Both, GPU_TEXTURE0, GPU_PRIMARY_COLOR, 0);
+    C3D_TexEnvFunc(env, C3D_Both, GPU_MODULATE);
+    C3D_AlphaBlend(GPU_BLEND_ADD, GPU_BLEND_ADD,
+                   GPU_SRC_ALPHA, GPU_ONE_MINUS_SRC_ALPHA,
+                   GPU_SRC_ALPHA, GPU_ONE_MINUS_SRC_ALPHA);
+    C3D_DepthTest(true, GPU_GEQUAL, GPU_WRITE_ALL);
+
+    g_vfx_stats.ot_dec_us = (uint32_t)(((svcGetSystemTick() - t1) * 1000u) / 268112u);
+    return g_ot_vcount / 3u;
 }
