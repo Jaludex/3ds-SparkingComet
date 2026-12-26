@@ -1655,6 +1655,24 @@ static void unload_combat_assets_for_menu(void) {
             g_tf_portrait_chara[s] = -1;
         }
     }
+    /* Free combat-only PCM16 audio banks (linear FCRAM) so menus don't thrash their 2D texture cache. */
+    if (g_audio_ok) {
+        sc_audio_stop_all(&g_audio);
+        if (g_sfx_stage_id >= 0) {
+            sc_audio_bank_free(&g_sfx_stage);
+            g_sfx_stage_id = -1;
+        }
+        for (int s = 0; s < 2; ++s) {
+            if (g_sfx_voice_id[s] >= 0) {
+                sc_audio_bank_free(&g_sfx_voice[s]);
+                g_sfx_voice_id[s] = -1;
+            }
+            if (g_tf_voice_id[s] >= 0) {
+                sc_audio_bank_free(&g_tf_voice_cache[s]);
+                g_tf_voice_id[s] = -1;
+            }
+        }
+    }
 }
 
 static int load_fighter_with_costume(int32_t chara_id, int32_t costume, ScFighterAsset *out) {
