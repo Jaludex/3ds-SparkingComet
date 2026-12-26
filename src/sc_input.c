@@ -983,52 +983,41 @@ void sc_input_apply_menu_bottom_fade(uint8_t r, uint8_t g, uint8_t b, uint8_t a)
     present_menu_bottom_with_fade(r, g, b, a);
 }
 
-/* Draw the Sparking Comet emblem (golden comet head + dual cyan/orange energy tail, matching meta/icon.png). */
+#include "sc_logo_orb.h"
+
+/* Draw the 56x56 Sparking Comet 3-Star Blue Orb emblem with alpha blending over the splash gradient. */
 static void draw_sparking_comet_logo(uint8_t *fb, GSPGPU_FramebufferFormat fmt, uint16_t cx, uint16_t cy) {
-    /* Circular dark badge with glowing cyan rim */
-    for (int dy = -26; dy <= 26; ++dy) {
-        for (int dx = -26; dx <= 26; ++dx) {
-            int d2 = dx * dx + dy * dy;
-            if (d2 <= 26 * 26) {
-                uint32_t col = (d2 >= 24 * 24) ? 0x32B4FFu
-                             : ((d2 >= 22 * 22) ? 0x0A1836u : 0x0E1A36u);
-                put_pixel_bottom(fb, fmt, (uint16_t)(cx + dx), (uint16_t)(cy + dy),
-                                 (uint8_t)((col >> 16u) & 0xFFu),
-                                 (uint8_t)((col >> 8u) & 0xFFu),
-                                 (uint8_t)(col & 0xFFu));
-            }
+    int x0 = (int)cx - (int)(SC_LOGO_ORB_W / 2u);
+    int y0 = (int)cy - (int)(SC_LOGO_ORB_H / 2u);
+    for (uint16_t sy = 0u; sy < SC_LOGO_ORB_H; ++sy) {
+        int dy = y0 + (int)sy;
+        if (dy < 0 || dy >= (int)SC_BOTTOM_SCREEN_H) {
+            continue;
         }
-    }
-    /* Diagonal dual energy tail (cyan outer + orange inner) trailing down-left from comet head */
-    for (int t = 0; t <= 22; ++t) {
-        int tx = (int)cx + 5 - t;
-        int ty = (int)cy - 5 + t;
-        int half_w = 7 - (t / 4);
-        if (half_w < 2) half_w = 2;
-        for (int w = -half_w; w <= half_w; ++w) {
-            int px = tx + w;
-            int py = ty + w / 2;
-            uint32_t col = (w < 0) ? 0x42C4FFu : 0xFF8C1Au;
-            put_pixel_bottom(fb, fmt, (uint16_t)px, (uint16_t)py,
-                             (uint8_t)((col >> 16u) & 0xFFu),
-                             (uint8_t)((col >> 8u) & 0xFFu),
-                             (uint8_t)(col & 0xFFu));
-        }
-    }
-    /* Golden comet sphere + bright white-yellow core */
-    int hx = (int)cx + 6;
-    int hy = (int)cy - 6;
-    for (int dy = -10; dy <= 10; ++dy) {
-        for (int dx = -10; dx <= 10; ++dx) {
-            int d2 = dx * dx + dy * dy;
-            if (d2 <= 10 * 10) {
-                uint32_t col = (d2 <= 5 * 5) ? 0xFFFCE0u
-                             : ((d2 <= 8 * 8) ? 0xFFD438u : 0xF0A018u);
-                put_pixel_bottom(fb, fmt, (uint16_t)(hx + dx), (uint16_t)(hy + dy),
-                                 (uint8_t)((col >> 16u) & 0xFFu),
-                                 (uint8_t)((col >> 8u) & 0xFFu),
-                                 (uint8_t)(col & 0xFFu));
+        uint32_t bg = mix_rgb(0x0B1630u, 0x050914u, (uint32_t)dy, SC_BOTTOM_SCREEN_H - 1u);
+        uint32_t br = (bg >> 16u) & 0xFFu;
+        uint32_t bg_g = (bg >> 8u) & 0xFFu;
+        uint32_t bb = bg & 0xFFu;
+        for (uint16_t sx = 0u; sx < SC_LOGO_ORB_W; ++sx) {
+            int dx = x0 + (int)sx;
+            if (dx < 0 || dx >= (int)SC_BOTTOM_SCREEN_W) {
+                continue;
             }
+            uint16_t p = k_sc_logo_orb_rgba4444[sy * SC_LOGO_ORB_W + sx];
+            uint32_t a4 = (uint32_t)(p & 0x0Fu);
+            if (a4 == 0u) {
+                continue;
+            }
+            uint32_t r = ((uint32_t)((p >> 12u) & 0x0Fu) * 255u) / 15u;
+            uint32_t g = ((uint32_t)((p >> 8u) & 0x0Fu) * 255u) / 15u;
+            uint32_t b = ((uint32_t)((p >> 4u) & 0x0Fu) * 255u) / 15u;
+            if (a4 < 15u) {
+                uint32_t inv = 15u - a4;
+                r = (r * a4 + br * inv) / 15u;
+                g = (g * a4 + bg_g * inv) / 15u;
+                b = (b * a4 + bb * inv) / 15u;
+            }
+            put_pixel_bottom(fb, fmt, (uint16_t)dx, (uint16_t)dy, (uint8_t)r, (uint8_t)g, (uint8_t)b);
         }
     }
 }

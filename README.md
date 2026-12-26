@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="site/assets/logo-orb.png" alt="3ds-SparkingComet Logo" width="112" height="112">
+</p>
+
 <h1 align="center">3ds-SparkingComet</h1>
 
 <p align="center"><i>A native Old Nintendo 3DS / 2DS port and demake of Dragon Ball Z: Budokai Tenkaichi 3.</i></p>
@@ -86,7 +90,7 @@ sdmc:/
 | **Y / X / A / B** | Melee / Ki Blast & Super / Guard / Dash *(also skips intro)* |
 | **L / R** | Charge Ki & Super modifier (`L2`) / Ascend (`R1`) |
 | **D-Pad Up / Down / Left-Right** | Lock-on (`L1`) / Descend (`R2`) / Transform (`R3`) |
-| **Bottom Touch Pad** | `TRANSF`, `BLAST1`, `BLAST2`, `ULTIM`, `ASCEND`, `DESCEN`, `GUARD`, `LOCKON` |
+| **Bottom Touch Pad** | `TRANSFORM`, `SWITCH (5v5)`, `DESCEND`, `Z-SEARCH` |
 | **START + SELECT** | Return to post-match / menu |
 
 ## Building from Source
