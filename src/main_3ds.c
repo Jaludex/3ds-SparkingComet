@@ -790,6 +790,10 @@ static void load_voice_bank_for_side(int side, int32_t chara_id) {
         g_tf_voice_id[side] = prev_id;
         return;
     }
+    /* Avoid a 40 ms doomed SDMC read when Old 3DS linear FCRAM cannot fit a second 1.2+ MiB voice bank. */
+    if (g_sfx_voice[side].loaded && linearSpaceFree() < (1536u << 10)) {
+        return;
+    }
     char path[128];
     snprintf(path, sizeof(path), BASE_SD_DIR "/sfx_voice_%03d.scaud", (int)chara_id);
     ScAudioBank next_b;
@@ -1488,6 +1492,8 @@ static int32_t live_frame_hook(void) {
 
     C3D_FrameEnd(0);
     g_live_frames++;
+    /* Stream ADXF reads asynchronously on worker thread during active combat so transforms don't stall. */
+    sc_vfs_set_async(seq_now == 3 ? 1 : 0);
     if (seq_now == 3) {
         g_live_fight_frames++;
     }
@@ -1764,6 +1770,7 @@ static int run_live_battle(const ScMatchConfig *cfg) {
         }
         sc_vfs_set_missing_hook(NULL);
         sc_bt3_set_frame_hook(NULL);
+    sc_vfs_set_async(0);
         sc_bt3_set_pad_hook(NULL);
         sc_bt3_set_snd_hook(NULL);
         sc_bt3_set_snd_ctrl_hook(NULL);
@@ -1813,6 +1820,7 @@ static int run_live_battle(const ScMatchConfig *cfg) {
 
     sc_vfs_set_missing_hook(NULL);
     sc_bt3_set_frame_hook(NULL);
+    sc_vfs_set_async(0);
     sc_bt3_set_pad_hook(NULL);
     sc_bt3_set_snd_hook(NULL);
     sc_bt3_set_snd_ctrl_hook(NULL);
@@ -2033,6 +2041,7 @@ static void run_bt3_game_loop(void) {
         sc_vfs_set_missing_hook(live_missing_hook);
         sc_bt3_set_frame_limit(0, 0);
         sc_bt3_set_frame_hook(NULL);
+    sc_vfs_set_async(0);
         sc_bt3_set_menu_frame_hook(menu_frame_hook);
         sc_bt3_set_pad_hook(menu_pad_hook);
         sc_bt3_set_snd_hook(menu_snd_hook);
@@ -2137,6 +2146,7 @@ static void run_bt3_game_loop(void) {
         sc_vfs_set_missing_hook(NULL);
         sc_bt3_set_menu_frame_hook(NULL);
         sc_bt3_set_frame_hook(NULL);
+    sc_vfs_set_async(0);
         sc_bt3_set_pad_hook(NULL);
         sc_bt3_set_snd_hook(NULL);
         sc_bt3_set_snd_ctrl_hook(NULL);
@@ -2155,6 +2165,7 @@ static void run_bt3_game_loop(void) {
 
     sc_bt3_set_menu_frame_hook(NULL);
     sc_bt3_set_frame_hook(NULL);
+    sc_vfs_set_async(0);
     sc_bt3_set_pad_hook(NULL);
     sc_bt3_set_snd_hook(NULL);
     sc_bt3_set_snd_ctrl_hook(NULL);
