@@ -177,6 +177,7 @@ class MeshChunk:
     bone_id: int
     vertices: list[MeshVertex] = field(default_factory=list)
     indices: list[int] = field(default_factory=list)  # Triangles (len % 3 == 0), u16-safe
+    variant: int = 0  # 0 = default part, 1..8 = mouthA[variant - 1] swap for node 0x30
 
 
 @dataclass
@@ -302,6 +303,7 @@ def _resolve_tex_index(
 def parse_fighter_pmdl(
     pmdl_bytes: bytes,
     tex_file_bytes: bytes | None = None,
+    mouth_chains: dict[int, bytes] | None = None,
 ) -> ParsedModel:
     """Parse a BT3 fighter `pmdl` file (VU1 prog0 strips + optional seam section)."""
     if len(pmdl_bytes) < 0x80 or pmdl_bytes[:4] != b"pmdl":
@@ -357,7 +359,9 @@ def parse_fighter_pmdl(
         min_cbp = 0
 
     chunks_by_key: dict[tuple[int, int, str], MeshChunk] = {}
-    for node_id, batches in part_batches:
+
+    def _emit_batches(node_id: int, batches: list[dict[int, tuple[int, int, int, int]]], variant: int) -> None:
+        nonlocal skipped
         for b in batches:
             if 1 not in b or 3 not in b:
                 skipped += 1
@@ -387,7 +391,25 @@ def parse_fighter_pmdl(
             if not valid:
                 skipped += 1
                 continue
-            _append_strip_chunk(chunks_by_key, (tex_idx, node_id, f"node_{node_id:02x}_t{tex_idx:02d}"), verts)
+            cname = f"node_{node_id:02x}_t{tex_idx:02d}" if variant == 0 else f"node_{node_id:02x}_m{variant}_t{tex_idx:02d}"
+            key = (tex_idx, node_id, cname)
+            _append_strip_chunk(chunks_by_key, key, verts)
+            chunks_by_key[key].variant = variant
+
+    for node_id, batches in part_batches:
+        _emit_batches(node_id, batches, 0)
+
+    # Optional mouthA[0..7] VIF DMA chains (PAK spans 4..11) that replace node 0x30 during lip-sync.
+    if mouth_chains:
+        for shape_idx, chain_bytes in sorted(mouth_chains.items()):
+            if not (0 <= shape_idx < 8) or len(chain_bytes) < 32:
+                continue
+            m_words = extract_vif_words(chain_bytes, 0)
+            if not m_words:
+                continue
+            m_batches = run_vif_batches(m_words)
+            if m_batches:
+                _emit_batches(0x30, m_batches, shape_idx + 1)
 
     # Optional seam section (ObjSeamSec: vtx stride 0x70, tri stride 0x20).
     if seam_ofs > 0 and seam_ofs + 16 <= len(pmdl_bytes):

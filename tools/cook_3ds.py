@@ -164,6 +164,7 @@ def split_chunk_u16(chunk: vif_mesh.MeshChunk, max_verts: int = 65535) -> list[v
                     bone_id=chunk.bone_id,
                     vertices=list(cur_verts),
                     indices=list(cur_indices),
+                    variant=chunk.variant,
                 )
             )
             cur_verts.clear()
@@ -385,7 +386,7 @@ def cook_scmd(model: vif_mesh.ParsedModel) -> bytes:
             vert_count += len(ch.vertices)
             idx_bytes.extend(struct.pack(f"<{len(ch.indices)}H", *ch.indices))
             idx_count += len(ch.indices)
-            part_bytes.extend(SC_FIGHTER_PART.pack(bidx, ch.tex_index, 0, 0, iofs, len(ch.indices), vbase, 0))
+            part_bytes.extend(SC_FIGHTER_PART.pack(bidx, ch.tex_index, ch.variant, 0, iofs, len(ch.indices), vbase, 0))
             part_count += 1
 
     bones_ofs = SC_FIGHTER_HEADER.size
@@ -539,16 +540,49 @@ def cook_roster(
                 f"non-geo est={(len(s_pak) - len(stg_bytes)) // 1024} KiB)"
             )
 
+        def _extract_face_extras(pak_data: bytes, spans: list[tuple[int, int]]) -> tuple[dict[int, bytes], list[gs_tex.DecodedTexture]]:
+            m_chains: dict[int, bytes] = {}
+            for mi in range(8):
+                if 4 + mi < len(spans):
+                    m_ofs, m_sz = spans[4 + mi]
+                    if m_sz >= 32:
+                        m_chains[mi] = pak_data[m_ofs : m_ofs + m_sz]
+            extra_texs: list[gs_tex.DecodedTexture] = []
+            # Eye blink / expression textures (PAK span 13 -> src_index 0xF000 + ei)
+            if 13 < len(spans) and spans[13][1] >= 16:
+                try:
+                    e_ofs, e_sz = spans[13]
+                    for ei, et in enumerate(gs_tex.decode_tex_file(pak_data[e_ofs : e_ofs + e_sz])):
+                        et.info.index = 0xF000 + ei
+                        extra_texs.append(et)
+                except Exception:
+                    pass
+            # Alternate face textures mouthB[4..7] (PAK spans 14..17 -> src_index 0xF100 + shape)
+            for bi in range(4):
+                sidx = 14 + bi
+                if sidx < len(spans) and spans[sidx][1] >= 16:
+                    try:
+                        b_ofs, b_sz = spans[sidx]
+                        b_texs = gs_tex.decode_tex_file(pak_data[b_ofs : b_ofs + b_sz])
+                        if b_texs:
+                            b_texs[0].info.index = 0xF100 + (4 + bi)
+                            extra_texs.append(b_texs[0])
+                    except Exception:
+                        pass
+            return m_chains, extra_texs
+
         for cid in fighter_ids:
             f_fid = 0x0590 + cid * 10
             f_pak, _ = reader.read_file_id(f_fid)
             f_spans = cooker.parse_pak(f_pak)
             pmdl = f_pak[f_spans[2][0] : f_spans[2][0] + f_spans[2][1]]
             tex_bytes = f_pak[f_spans[11][0] : f_spans[11][0] + f_spans[11][1]]
-            f_model = vif_mesh.parse_fighter_pmdl(pmdl, tex_bytes)
+            f_mouths, f_face_texs = _extract_face_extras(f_pak, f_spans)
+            f_model = vif_mesh.parse_fighter_pmdl(pmdl, tex_bytes, mouth_chains=f_mouths)
             f_blob = cook_scmd(f_model)
-            tex_list = prune_unused_textures(f_model.textures, f_model.chunks) if prune_unused else f_model.textures
+            tex_list = prune_unused_textures(f_model.textures, f_model.chunks) if prune_unused else list(f_model.textures)
             pruned = len(f_model.textures) - len(tex_list)
+            tex_list.extend(f_face_texs)
             stats["pruned_textures"] += pruned
             f_tex_blob, f_tmeta = cook_sctx(
                 tex_list, max_w=256, max_h=256, vram_budget_bytes=fighter_budget
@@ -587,11 +621,13 @@ def cook_roster(
                         continue
                     c_pmdl = c_pak[c_spans[2][0] : c_spans[2][0] + c_spans[2][1]]
                     c_tex_bytes = c_pak[c_spans[11][0] : c_spans[11][0] + c_spans[11][1]]
-                    c_model = vif_mesh.parse_fighter_pmdl(c_pmdl, c_tex_bytes)
+                    c_mouths, c_face_texs = _extract_face_extras(c_pak, c_spans)
+                    c_model = vif_mesh.parse_fighter_pmdl(c_pmdl, c_tex_bytes, mouth_chains=c_mouths)
                     if not c_model.chunks:
                         continue
                     c_blob = cook_scmd(c_model)
-                    c_tex_list = prune_unused_textures(c_model.textures, c_model.chunks) if prune_unused else c_model.textures
+                    c_tex_list = prune_unused_textures(c_model.textures, c_model.chunks) if prune_unused else list(c_model.textures)
+                    c_tex_list.extend(c_face_texs)
                     c_tex_blob, c_tmeta = cook_sctx(
                         c_tex_list, max_w=256, max_h=256, vram_budget_bytes=fighter_budget
                     )
