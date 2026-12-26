@@ -686,7 +686,7 @@ class RosterScalingCookerTests(unittest.TestCase):
             tmp_path = pathlib.Path(tmp)
             sim_p1 = tmp_path / "sim" / "pzs3us1"
             sim_p1.mkdir(parents=True)
-            for fid in (0x14A, 0x14E + 0, 0xBDA + 0, 0xBDA + 1):
+            for fid in (0x14A, 0x14E + 0, 0xC7B + 0, 0xC7B + 1):
                 _, idx = cooker.map_file_id(fid)
                 (sim_p1 / f"{idx:05d}.bin").write_bytes(bank_raw)
 

@@ -576,3 +576,504 @@ int sc_audio_run_stress_test(const ScAudioBank *bank,
     sc_audio_fini(&sys);
     return errors == 0u ? 1 : 0;
 }
+
+/* ============================================================================
+ * Async CRI ADX Voice & StreamSe Player (voices_en.scvpk -> ndsp ch 12..15)
+ * ============================================================================ */
+
+#ifdef __3DS__
+
+#include <math.h>
+
+#define SC_ADX_NDSP_BASE_CH   12
+#define SC_ADX_BUF_SAMPLES    4096u  /* 170 ms per double-buffer half at 24 kHz mono */
+#define SC_ADX_BUF_BYTES      (SC_ADX_BUF_SAMPLES * sizeof(int16_t))
+#define SC_ADX_IO_CHUNK_BLKS  128u   /* 128 * 18 B = 2304 B -> 4096 samples per SD read */
+#define SC_ADX_IO_CHUNK_BYTES (SC_ADX_IO_CHUNK_BLKS * 18u)
+
+typedef struct ScvpEntry {
+    uint32_t fid;
+    uint32_t offset;
+    uint32_t size;
+} ScvpEntry;
+
+typedef struct ScAdxSlot {
+    int16_t    *pcm[2];
+    ndspWaveBuf wbuf[2];
+    /* Command mailbox (written by main thread under lock, consumed by worker thread) */
+    uint32_t    req_ofs;
+    uint32_t    req_size;
+    int32_t     vol_cb;     /* 0..-960 (0.1 dB units from ADXT_SetOutVol) */
+    int32_t     pan;        /* -16..15 from ADXT_SetOutPan */
+    uint8_t     pending_play;
+    uint8_t     pending_stop;
+    uint8_t     paused;
+    uint8_t     mix_dirty;
+    volatile uint8_t playing;
+    /* Worker-owned decoder state */
+    uint32_t    file_ofs;
+    uint32_t    file_end;
+    uint32_t    samples_left;
+    int32_t     coef1;
+    int32_t     coef2;
+    int32_t     h1;
+    int32_t     h2;
+    uint32_t    sample_rate;
+    uint8_t     active;
+    uint8_t     eof;
+} ScAdxSlot;
+
+static FILE       *g_adx_fp = NULL;
+static uint8_t    *g_adx_stdio_buf = NULL;
+static ScvpEntry  *g_adx_index = NULL;
+static uint32_t    g_adx_count = 0u;
+static ScAdxSlot   g_adx_slots[SC_ADX_MAX_SLOTS];
+static LightLock   g_adx_lock;
+static LightEvent  g_adx_ev;
+static Thread      g_adx_thread = NULL;
+static volatile int g_adx_quit = 0;
+static int         g_adx_inited = 0;
+
+static uint16_t adx_be16(const uint8_t *p) {
+    return (uint16_t)(((uint16_t)p[0] << 8u) | (uint16_t)p[1]);
+}
+
+static uint32_t adx_be32(const uint8_t *p) {
+    return ((uint32_t)p[0] << 24u) | ((uint32_t)p[1] << 16u) |
+           ((uint32_t)p[2] << 8u) | (uint32_t)p[3];
+}
+
+static const ScvpEntry *adx_find_entry(uint32_t fid) {
+    uint32_t lo = 0u;
+    uint32_t hi = g_adx_count;
+    while (lo < hi) {
+        uint32_t mid = lo + ((hi - lo) >> 1u);
+        uint32_t mf = g_adx_index[mid].fid;
+        if (mf == fid) {
+            return &g_adx_index[mid];
+        }
+        if (mf < fid) {
+            lo = mid + 1u;
+        } else {
+            hi = mid;
+        }
+    }
+    return NULL;
+}
+
+static void adx_apply_mix_worker(uint32_t slot_idx, int32_t vol_cb, int32_t pan) {
+    float gain = 1.0f;
+    if (vol_cb <= -900) {
+        gain = 0.0f;
+    } else if (vol_cb < 0) {
+        gain = powf(10.0f, (float)vol_cb / 200.0f);
+    }
+    /* Boost voice presence slightly relative to SFX bus for clarity on 3DS speakers. */
+    gain *= 0.92f;
+    if (gain > 1.0f) gain = 1.0f;
+    float p = (float)pan / 16.0f;
+    if (p < -1.0f) p = -1.0f;
+    if (p > 1.0f) p = 1.0f;
+    float gl = gain * (p <= 0.0f ? 1.0f : (1.0f - p * 0.5f));
+    float gr = gain * (p >= 0.0f ? 1.0f : (1.0f + p * 0.5f));
+    float mix[12];
+    memset(mix, 0, sizeof(mix));
+    mix[0] = gl;
+    mix[1] = gr;
+    ndspChnSetMix(SC_ADX_NDSP_BASE_CH + (int)slot_idx, mix);
+}
+
+static uint32_t adx_decode_blocks_mono(ScAdxSlot *s, const uint8_t *src, uint32_t src_bytes,
+                                       int16_t *dst, uint32_t max_samples) {
+    uint32_t out_n = 0u;
+    uint32_t pos = 0u;
+    int32_t c1 = s->coef1;
+    int32_t c2 = s->coef2;
+    int32_t h1 = s->h1;
+    int32_t h2 = s->h2;
+
+    while (pos + 18u <= src_bytes && out_n < max_samples && s->samples_left > 0u) {
+        int32_t scale = (int32_t)(adx_be16(src + pos) & 0x1FFFu) + 1;
+        for (uint32_t j = 2u; j < 18u && out_n < max_samples && s->samples_left > 0u; ++j) {
+            uint8_t bv = src[pos + j];
+            for (int k = 0; k < 2 && out_n < max_samples && s->samples_left > 0u; ++k) {
+                int32_t nib = (k == 0) ? ((bv >> 4) & 0x0F) : (bv & 0x0F);
+                if (nib >= 8) nib -= 16;
+                int32_t pred = (c1 * h1 + c2 * h2) >> 12;
+                int32_t val = nib * scale + pred;
+                if (val > 32767) val = 32767;
+                else if (val < -32768) val = -32768;
+                dst[out_n++] = (int16_t)val;
+                h2 = h1;
+                h1 = val;
+                s->samples_left--;
+            }
+        }
+        pos += 18u;
+    }
+    s->h1 = h1;
+    s->h2 = h2;
+    return out_n;
+}
+
+static void adx_refill_wbuf_worker(uint32_t slot_idx, int bidx, uint8_t *io_buf) {
+    ScAdxSlot *s = &g_adx_slots[slot_idx];
+    if (!s->active || s->eof || s->samples_left == 0u || s->file_ofs >= s->file_end) {
+        s->eof = 1u;
+        return;
+    }
+    uint32_t avail = s->file_end - s->file_ofs;
+    uint32_t want = SC_ADX_IO_CHUNK_BYTES;
+    if (want > avail) {
+        want = avail;
+    }
+    want = (want / 18u) * 18u;
+    if (want == 0u) {
+        s->eof = 1u;
+        return;
+    }
+    if (fseek(g_adx_fp, (long)s->file_ofs, SEEK_SET) != 0) {
+        s->eof = 1u;
+        return;
+    }
+    size_t got = fread(io_buf, 1u, want, g_adx_fp);
+    if (got < 18u) {
+        s->eof = 1u;
+        return;
+    }
+    uint32_t usable = ((uint32_t)got / 18u) * 18u;
+    s->file_ofs += usable;
+    uint32_t decoded = adx_decode_blocks_mono(s, io_buf, usable, s->pcm[bidx], SC_ADX_BUF_SAMPLES);
+    if (decoded == 0u) {
+        s->eof = 1u;
+        return;
+    }
+    DSP_FlushDataCache(s->pcm[bidx], decoded * sizeof(int16_t));
+    memset(&s->wbuf[bidx], 0, sizeof(ndspWaveBuf));
+    s->wbuf[bidx].data_vaddr = s->pcm[bidx];
+    s->wbuf[bidx].nsamples = decoded;
+    s->wbuf[bidx].looping = false;
+    ndspChnWaveBufAdd(SC_ADX_NDSP_BASE_CH + (int)slot_idx, &s->wbuf[bidx]);
+    if (s->samples_left == 0u || s->file_ofs >= s->file_end) {
+        s->eof = 1u;
+    }
+}
+
+static void adx_start_slot_worker(uint32_t slot_idx, uint32_t ofs, uint32_t size,
+                                  int32_t vol_cb, int32_t pan, uint8_t paused, uint8_t *io_buf) {
+    ScAdxSlot *s = &g_adx_slots[slot_idx];
+    int ch = SC_ADX_NDSP_BASE_CH + (int)slot_idx;
+    ndspChnWaveBufClear(ch);
+    s->active = 0u;
+    s->eof = 1u;
+
+    if (size < 24u || fseek(g_adx_fp, (long)ofs, SEEK_SET) != 0) {
+        s->playing = 0u;
+        return;
+    }
+    uint8_t hdr[24];
+    if (fread(hdr, 1u, sizeof(hdr), g_adx_fp) != sizeof(hdr)) {
+        s->playing = 0u;
+        return;
+    }
+    if (adx_be16(hdr) != 0x8000u || hdr[4] != 3u || hdr[5] != 18u || hdr[6] != 4u || hdr[7] != 1u) {
+        s->playing = 0u;
+        return;
+    }
+    uint32_t data_ofs = (uint32_t)adx_be16(hdr + 2) + 4u;
+    uint32_t rate = adx_be32(hdr + 8);
+    uint32_t total_samples = adx_be32(hdr + 12);
+    uint16_t hp = adx_be16(hdr + 16);
+    if (data_ofs >= size || rate < 4000u || rate > 48000u || total_samples == 0u) {
+        s->playing = 0u;
+        return;
+    }
+
+    double a = sqrt(2.0) - cos(2.0 * 3.14159265358979323846 * (double)hp / (double)rate);
+    double b = sqrt(2.0) - 1.0;
+    double c = (a - sqrt((a + b) * (a - b))) / b;
+    s->coef1 = (int32_t)floor(c * 8192.0);
+    s->coef2 = (int32_t)floor(-(c * c) * 4096.0);
+    s->h1 = 0;
+    s->h2 = 0;
+    s->sample_rate = rate;
+    s->file_ofs = ofs + data_ofs;
+    s->file_end = ofs + size;
+    s->samples_left = total_samples;
+    s->active = 1u;
+    s->eof = 0u;
+
+    ndspChnReset(ch);
+    ndspChnSetInterp(ch, NDSP_INTERP_LINEAR);
+    ndspChnSetRate(ch, (float)rate);
+    ndspChnSetFormat(ch, NDSP_FORMAT_MONO_PCM16);
+    adx_apply_mix_worker(slot_idx, vol_cb, pan);
+    ndspChnSetPaused(ch, paused != 0u);
+
+    adx_refill_wbuf_worker(slot_idx, 0, io_buf);
+    if (!s->eof) {
+        adx_refill_wbuf_worker(slot_idx, 1, io_buf);
+    }
+}
+
+static void adx_worker_main(void *arg) {
+    (void)arg;
+    uint8_t *io_buf = (uint8_t *)malloc(SC_ADX_IO_CHUNK_BYTES);
+    if (io_buf == NULL) {
+        return;
+    }
+    while (!g_adx_quit) {
+        int any_active = 0;
+        for (uint32_t i = 0u; i < SC_ADX_MAX_SLOTS; ++i) {
+            ScAdxSlot *s = &g_adx_slots[i];
+            int do_play = 0;
+            int do_stop = 0;
+            int do_mix = 0;
+            uint32_t req_ofs = 0u, req_sz = 0u;
+            int32_t vol = 0, pan = 0;
+            uint8_t paused = 0u;
+
+            LightLock_Lock(&g_adx_lock);
+            if (s->pending_stop) {
+                do_stop = 1;
+                s->pending_stop = 0u;
+                s->pending_play = 0u;
+            } else if (s->pending_play) {
+                do_play = 1;
+                req_ofs = s->req_ofs;
+                req_sz = s->req_size;
+                vol = s->vol_cb;
+                pan = s->pan;
+                paused = s->paused;
+                s->pending_play = 0u;
+                s->mix_dirty = 0u;
+            } else if (s->mix_dirty) {
+                do_mix = 1;
+                vol = s->vol_cb;
+                pan = s->pan;
+                paused = s->paused;
+                s->mix_dirty = 0u;
+            }
+            LightLock_Unlock(&g_adx_lock);
+
+            int ch = SC_ADX_NDSP_BASE_CH + (int)i;
+            if (do_stop) {
+                ndspChnWaveBufClear(ch);
+                s->active = 0u;
+                s->eof = 1u;
+                s->playing = 0u;
+            } else if (do_play) {
+                adx_start_slot_worker(i, req_ofs, req_sz, vol, pan, paused, io_buf);
+            } else if (do_mix && s->active) {
+                adx_apply_mix_worker(i, vol, pan);
+                ndspChnSetPaused(ch, paused != 0u);
+            }
+
+            if (s->active) {
+                any_active = 1;
+                if (!s->eof) {
+                    for (int b = 0; b < 2; ++b) {
+                        if (s->wbuf[b].status == NDSP_WBUF_DONE || s->wbuf[b].status == NDSP_WBUF_FREE) {
+                            adx_refill_wbuf_worker(i, b, io_buf);
+                        }
+                    }
+                }
+                if (s->eof && !ndspChnIsPlaying(ch)) {
+                    s->active = 0u;
+                    s->playing = 0u;
+                }
+            }
+        }
+        if (any_active) {
+            LightEvent_WaitTimeout(&g_adx_ev, 15000000LL);
+        } else {
+            LightEvent_WaitTimeout(&g_adx_ev, 60000000LL);
+        }
+    }
+    free(io_buf);
+}
+
+int sc_adx_init(const char *scvpk_path) {
+    if (g_adx_inited || scvpk_path == NULL) {
+        return g_adx_inited;
+    }
+    FILE *fp = fopen(scvpk_path, "rb");
+    if (fp == NULL) {
+        return 0;
+    }
+    g_adx_stdio_buf = (uint8_t *)malloc(32u << 10);
+    if (g_adx_stdio_buf != NULL) {
+        setvbuf(fp, (char *)g_adx_stdio_buf, _IOFBF, 32u << 10);
+    }
+    uint8_t hdr[16];
+    if (fread(hdr, 1u, sizeof(hdr), fp) != sizeof(hdr) ||
+        memcmp(hdr, "SCVP", 4) != 0) {
+        fclose(fp);
+        free(g_adx_stdio_buf);
+        g_adx_stdio_buf = NULL;
+        return 0;
+    }
+    uint32_t count = 0u;
+    memcpy(&count, hdr + 8, sizeof(count));
+    if (count == 0u || count > 65536u) {
+        fclose(fp);
+        free(g_adx_stdio_buf);
+        g_adx_stdio_buf = NULL;
+        return 0;
+    }
+    g_adx_index = (ScvpEntry *)malloc((size_t)count * sizeof(ScvpEntry));
+    if (g_adx_index == NULL ||
+        fread(g_adx_index, sizeof(ScvpEntry), count, fp) != count) {
+        free(g_adx_index);
+        g_adx_index = NULL;
+        fclose(fp);
+        free(g_adx_stdio_buf);
+        g_adx_stdio_buf = NULL;
+        return 0;
+    }
+
+    memset(g_adx_slots, 0, sizeof(g_adx_slots));
+    for (uint32_t i = 0u; i < SC_ADX_MAX_SLOTS; ++i) {
+        g_adx_slots[i].pcm[0] = (int16_t *)linearAlloc(SC_ADX_BUF_BYTES);
+        g_adx_slots[i].pcm[1] = (int16_t *)linearAlloc(SC_ADX_BUF_BYTES);
+        if (g_adx_slots[i].pcm[0] == NULL || g_adx_slots[i].pcm[1] == NULL) {
+            sc_adx_fini();
+            fclose(fp);
+            return 0;
+        }
+    }
+
+    g_adx_fp = fp;
+    g_adx_count = count;
+    g_adx_quit = 0;
+    LightLock_Init(&g_adx_lock);
+    LightEvent_Init(&g_adx_ev, RESET_ONESHOT);
+    int32_t prio = 0x30;
+    svcGetThreadPriority(&prio, CUR_THREAD_HANDLE);
+    g_adx_thread = threadCreate(adx_worker_main, NULL, 16u << 10, prio + 2, -2, false);
+    if (g_adx_thread == NULL) {
+        sc_adx_fini();
+        return 0;
+    }
+    g_adx_inited = 1;
+    return 1;
+}
+
+void sc_adx_fini(void) {
+    if (g_adx_thread != NULL) {
+        g_adx_quit = 1;
+        LightEvent_Signal(&g_adx_ev);
+        threadJoin(g_adx_thread, U64_MAX);
+        threadFree(g_adx_thread);
+        g_adx_thread = NULL;
+    }
+    for (uint32_t i = 0u; i < SC_ADX_MAX_SLOTS; ++i) {
+        ndspChnWaveBufClear(SC_ADX_NDSP_BASE_CH + (int)i);
+        if (g_adx_slots[i].pcm[0] != NULL) {
+            linearFree(g_adx_slots[i].pcm[0]);
+            g_adx_slots[i].pcm[0] = NULL;
+        }
+        if (g_adx_slots[i].pcm[1] != NULL) {
+            linearFree(g_adx_slots[i].pcm[1]);
+            g_adx_slots[i].pcm[1] = NULL;
+        }
+    }
+    if (g_adx_fp != NULL) {
+        fclose(g_adx_fp);
+        g_adx_fp = NULL;
+    }
+    free(g_adx_index);
+    g_adx_index = NULL;
+    g_adx_count = 0u;
+    free(g_adx_stdio_buf);
+    g_adx_stdio_buf = NULL;
+    g_adx_inited = 0;
+}
+
+int sc_adx_play(uint32_t slot, uint32_t global_fid, int32_t vol_cb, int32_t pan, int paused) {
+    if (!g_adx_inited || slot >= SC_ADX_MAX_SLOTS) {
+        return 0;
+    }
+    const ScvpEntry *e = adx_find_entry(global_fid);
+    if (e == NULL) {
+        return 0;
+    }
+    LightLock_Lock(&g_adx_lock);
+    ScAdxSlot *s = &g_adx_slots[slot];
+    s->req_ofs = e->offset;
+    s->req_size = e->size;
+    s->vol_cb = vol_cb;
+    s->pan = pan;
+    s->paused = paused ? 1u : 0u;
+    s->pending_stop = 0u;
+    s->pending_play = 1u;
+    s->playing = 1u;
+    LightLock_Unlock(&g_adx_lock);
+    LightEvent_Signal(&g_adx_ev);
+    return 1;
+}
+
+void sc_adx_stop(uint32_t slot) {
+    if (!g_adx_inited || slot >= SC_ADX_MAX_SLOTS) {
+        return;
+    }
+    LightLock_Lock(&g_adx_lock);
+    g_adx_slots[slot].pending_stop = 1u;
+    g_adx_slots[slot].pending_play = 0u;
+    g_adx_slots[slot].playing = 0u;
+    LightLock_Unlock(&g_adx_lock);
+    LightEvent_Signal(&g_adx_ev);
+}
+
+void sc_adx_pause(uint32_t slot, int paused) {
+    if (!g_adx_inited || slot >= SC_ADX_MAX_SLOTS) {
+        return;
+    }
+    LightLock_Lock(&g_adx_lock);
+    g_adx_slots[slot].paused = paused ? 1u : 0u;
+    g_adx_slots[slot].mix_dirty = 1u;
+    LightLock_Unlock(&g_adx_lock);
+    LightEvent_Signal(&g_adx_ev);
+}
+
+void sc_adx_set_vol(uint32_t slot, int32_t vol_cb) {
+    if (!g_adx_inited || slot >= SC_ADX_MAX_SLOTS) {
+        return;
+    }
+    LightLock_Lock(&g_adx_lock);
+    g_adx_slots[slot].vol_cb = vol_cb;
+    g_adx_slots[slot].mix_dirty = 1u;
+    LightLock_Unlock(&g_adx_lock);
+}
+
+void sc_adx_set_pan(uint32_t slot, int32_t pan) {
+    if (!g_adx_inited || slot >= SC_ADX_MAX_SLOTS) {
+        return;
+    }
+    LightLock_Lock(&g_adx_lock);
+    g_adx_slots[slot].pan = pan;
+    g_adx_slots[slot].mix_dirty = 1u;
+    LightLock_Unlock(&g_adx_lock);
+}
+
+int sc_adx_is_playing(uint32_t slot) {
+    if (!g_adx_inited || slot >= SC_ADX_MAX_SLOTS) {
+        return 0;
+    }
+    return g_adx_slots[slot].playing ? 1 : 0;
+}
+
+#else /* Host stubs */
+
+int sc_adx_init(const char *scvpk_path) { (void)scvpk_path; return 0; }
+void sc_adx_fini(void) {}
+int sc_adx_play(uint32_t slot, uint32_t global_fid, int32_t vol_cb, int32_t pan, int paused) {
+    (void)slot; (void)global_fid; (void)vol_cb; (void)pan; (void)paused; return 0;
+}
+void sc_adx_stop(uint32_t slot) { (void)slot; }
+void sc_adx_pause(uint32_t slot, int paused) { (void)slot; (void)paused; }
+void sc_adx_set_vol(uint32_t slot, int32_t vol_cb) { (void)slot; (void)vol_cb; }
+void sc_adx_set_pan(uint32_t slot, int32_t pan) { (void)slot; (void)pan; }
+int sc_adx_is_playing(uint32_t slot) { (void)slot; return 0; }
+
+#endif /* __3DS__ */

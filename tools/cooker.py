@@ -792,7 +792,8 @@ def cook_roster_audio(
     for stage in stage_ids:
         jobs.append((0x14E + stage, out_dir / f"sfx_stage_{stage:02d}.scaud"))
     for cid in fighter_ids:
-        jobs.append((0xBDA + cid, out_dir / f"sfx_voice_{cid:03d}.scaud"))
+        # 0xC7B + cid = BTL_FILE_VOICE_ALT (English USA default, matching Save_SetDefaults bit 0 = 1).
+        jobs.append((0xC7B + cid, out_dir / f"sfx_voice_{cid:03d}.scaud"))
 
     banks_cooked = 0
     total_bytes = 0
@@ -864,6 +865,10 @@ def _cmd_cook_all(args: argparse.Namespace) -> int:
         dst_rate=args.rate,
         highpass_hz=args.highpass_hz,
     )
+    import cook_audio
+    with DiscReader(iso_path=args.iso, extracted_dir=args.extracted_dir, force=args.force) as reader:
+        v_cnt, v_bytes = cook_audio.cook_adx_voice_pack(reader, args.out / "voices_en.scvpk", fighters)
+        print(f"  voices_en.scvpk: {v_cnt} ADX streams ({v_bytes / (1024 * 1024):.2f} MiB)")
     return 0
 
 
