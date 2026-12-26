@@ -978,6 +978,13 @@ __attribute__((weak)) int32_t Sc_MenuFontSpriteHook(int32_t x0, int32_t y0, int3
     (void)rgba; (void)tex0;
     return 0;
 }
+__attribute__((weak)) int32_t Sc_MenuFontIconHook(int32_t icon_tex, int32_t x0, int32_t y0, int32_t x1, int32_t y1,
+                                                  int32_t u0, int32_t v0, int32_t u1, int32_t v1,
+                                                  uint32_t rgba) {
+    (void)icon_tex; (void)x0; (void)y0; (void)x1; (void)y1;
+    (void)u0; (void)v0; (void)u1; (void)v1; (void)rgba;
+    return 0;
+}
 __attribute__((weak)) int32_t Sc_MenuColorFadeHook(int32_t r, int32_t g, int32_t b, int32_t a) {
     (void)r; (void)g; (void)b; (void)a;
     return 0;

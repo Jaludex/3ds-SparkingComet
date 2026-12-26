@@ -946,6 +946,34 @@ int sc_menu_gfx_is_active(void) {
     return g_mgfx_active;
 }
 
+extern void *FontIcon_GetRes(void);
+
+static ScTexPack *g_font_icons_pack = NULL;
+static int        g_font_icons_menu_mode = 0;
+
+void sc_menu_gfx_set_font_icons(void *tex_pack, int menu_mode) {
+    g_font_icons_pack = (ScTexPack *)tex_pack;
+    g_font_icons_menu_mode = menu_mode ? 1 : 0;
+}
+
+/* Remap combat-ordered hud_icons.sctex index to 3DS menu controls (menu_pad_hook). */
+static uint16_t remap_font_icon_for_menu(uint16_t idx) {
+    switch (idx) {
+    case 10u: return 11u; /* PS2 Circle   -> 3DS Y */
+    case 11u: return 12u; /* PS2 Square   -> 3DS X */
+    case 12u: return 13u; /* PS2 Triangle -> 3DS B (back/cancel) */
+    case 13u: return 10u; /* PS2 Cross    -> 3DS A (confirm) */
+    case 14u: return 15u; /* PS2 L1       -> 3DS L (page/tab) */
+    case 20u: return 21u; /* Circle anim  -> Y anim */
+    case 21u: return 22u; /* Square anim  -> X anim */
+    case 22u: return 23u; /* Triangle anim-> B anim */
+    case 23u: return 20u; /* Cross anim   -> A anim */
+    case 24u: return 25u; /* Square hold  -> X hold */
+    case 25u: return 13u; /* Triangle hold-> B */
+    default:  return idx;
+    }
+}
+
 void sc_menu_gfx_set_fcram_cap(uint32_t max_bytes) {
     g_cache_fcram_cap = (max_bytes >= (256u * 1024u)) ? max_bytes : (256u * 1024u);
 }
@@ -1307,20 +1335,45 @@ int32_t Sc_MenuFontSpriteHook(int32_t x0, int32_t y0, int32_t x1, int32_t y1,
     uint32_t csa = (uint32_t)((tex0 >> 56) & 0x1Fu);
 
     const Bt3TexEntry *pix_e = gs_reg_find_tbp(tbp);
-    uint32_t cbp_delta = 0u;
-    const Bt3TexEntry *clut_e = gs_reg_find_cbp(cbp, &cbp_delta);
     if (pix_e == NULL) {
         return 1;
     }
-    ScMenuTexSlot *slot = cache_get_or_decode(pix_e, clut_e, cbp_delta, csa, 1);
-    if (slot == NULL) {
-        return 1;
+
+    C3D_Tex *tex = NULL;
+    float inv_w = 0.0f;
+    float inv_h = 0.0f;
+
+    /* Replace PS2 FontIcon sprites with cooked Old 3DS button prompts when available. */
+    if (g_font_icons_pack != NULL) {
+        const Bt3TexFile *fi = (const Bt3TexFile *)FontIcon_GetRes();
+        if (fi != NULL && fi->ent != NULL &&
+            pix_e >= fi->ent && pix_e < fi->ent + fi->count) {
+            uint16_t icon_idx = (uint16_t)(pix_e - fi->ent);
+            if (g_font_icons_menu_mode || y0 >= 395) {
+                icon_idx = remap_font_icon_for_menu(icon_idx);
+            }
+            tex = sc_tex_pack_find(g_font_icons_pack, icon_idx);
+            if (tex != NULL && tex->width > 0u && tex->height > 0u) {
+                inv_w = 1.0f / (float)tex->width;
+                inv_h = 1.0f / (float)tex->height;
+            }
+        }
+    }
+
+    if (tex == NULL) {
+        uint32_t cbp_delta = 0u;
+        const Bt3TexEntry *clut_e = gs_reg_find_cbp(cbp, &cbp_delta);
+        ScMenuTexSlot *slot = cache_get_or_decode(pix_e, clut_e, cbp_delta, csa, 1);
+        if (slot == NULL) {
+            return 1;
+        }
+        tex = &slot->tex;
+        inv_w = 1.0f / (float)slot->orig_w;
+        inv_h = 1.0f / (float)slot->orig_h;
     }
 
     float px[4] = { (float)x0, (float)x1, (float)x0, (float)x1 };
     float py[4] = { (float)y0, (float)y0, (float)y1, (float)y1 };
-    float inv_w = 1.0f / (float)slot->orig_w;
-    float inv_h = 1.0f / (float)slot->orig_h;
     float fu0 = ((float)u0 + 0.5f) * inv_w;
     float fu1 = ((float)u1 + 0.5f) * inv_w;
     float fv0 = ((float)v0 + 0.5f) * inv_h;
@@ -1333,7 +1386,43 @@ int32_t Sc_MenuFontSpriteHook(int32_t x0, int32_t y0, int32_t x1, int32_t y1,
     uint8_t g = (uint8_t)((rgba >> 8) & 0xFFu);
     uint8_t b = (uint8_t)((rgba >> 16) & 0xFFu);
     uint8_t a = ps2_ch_to_u8((int32_t)((rgba >> 24) & 0xFFu));
-    push_quad(&slot->tex, 1u, (uint8_t)SC_MGFX_MODE_ALPHA, 0u,
+    push_quad(tex, 1u, (uint8_t)SC_MGFX_MODE_ALPHA, 0u,
+              px, py, tu, tv, r, g, b, a);
+    return 1;
+}
+
+int32_t Sc_MenuFontIconHook(int32_t icon_tex, int32_t x0, int32_t y0, int32_t x1, int32_t y1,
+                            int32_t u0, int32_t v0, int32_t u1, int32_t v1,
+                            uint32_t rgba) {
+    if (!g_mgfx_active || g_font_icons_pack == NULL || icon_tex < 0) {
+        return 0;
+    }
+    uint16_t mapped_idx = (uint16_t)icon_tex;
+    if (g_font_icons_menu_mode || y0 >= 395) {
+        mapped_idx = remap_font_icon_for_menu(mapped_idx);
+    }
+    C3D_Tex *tex = sc_tex_pack_find(g_font_icons_pack, mapped_idx);
+    if (tex == NULL || tex->width == 0u || tex->height == 0u) {
+        return 1;
+    }
+
+    float px[4] = { (float)x0, (float)x1, (float)x0, (float)x1 };
+    float py[4] = { (float)y0, (float)y0, (float)y1, (float)y1 };
+    float inv_w = 1.0f / (float)tex->width;
+    float inv_h = 1.0f / (float)tex->height;
+    float fu0 = (float)u0 * inv_w;
+    float fu1 = (float)u1 * inv_w;
+    float fv0 = (float)v0 * inv_h;
+    float fv1 = (float)v1 * inv_h;
+    float tu[4] = { fu0, fu1, fu0, fu1 };
+    float tv[4] = { fv0, fv0, fv1, fv1 };
+
+    /* FontIcon uses gFontStyle.color2 (default 0x80808080 where 0x80 = 1.0 in PS2 GS). */
+    uint8_t r = ps2_ch_to_u8((int32_t)(rgba & 0xFFu));
+    uint8_t g = ps2_ch_to_u8((int32_t)((rgba >> 8) & 0xFFu));
+    uint8_t b = ps2_ch_to_u8((int32_t)((rgba >> 16) & 0xFFu));
+    uint8_t a = ps2_ch_to_u8((int32_t)((rgba >> 24) & 0xFFu));
+    push_quad(tex, 1u, (uint8_t)SC_MGFX_MODE_ALPHA, 0u,
               px, py, tu, tv, r, g, b, a);
     return 1;
 }
@@ -1545,6 +1634,13 @@ int32_t Sc_MenuFontSpriteHook(int32_t x0, int32_t y0, int32_t x1, int32_t y1,
                               int32_t u0, int32_t v0, int32_t u1, int32_t v1,
                               uint32_t rgba, uint64_t tex0) {
     (void)x0; (void)y0; (void)x1; (void)y1; (void)u0; (void)v0; (void)u1; (void)v1; (void)rgba; (void)tex0;
+    return 0;
+}
+int32_t Sc_MenuFontIconHook(int32_t icon_tex, int32_t x0, int32_t y0, int32_t x1, int32_t y1,
+                            int32_t u0, int32_t v0, int32_t u1, int32_t v1,
+                            uint32_t rgba) {
+    (void)icon_tex; (void)x0; (void)y0; (void)x1; (void)y1;
+    (void)u0; (void)v0; (void)u1; (void)v1; (void)rgba;
     return 0;
 }
 int32_t Sc_MenuColorFadeHook(int32_t r, int32_t g, int32_t b, int32_t a) { (void)r; (void)g; (void)b; (void)a; return 0; }

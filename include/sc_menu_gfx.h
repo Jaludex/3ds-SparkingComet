@@ -32,6 +32,10 @@ void sc_menu_gfx_fini(void);
 void sc_menu_gfx_set_active(int active);
 int  sc_menu_gfx_is_active(void);
 void sc_menu_gfx_set_fcram_cap(uint32_t max_bytes);
+/* Bind cooked 3DS FontIcon pack (hud_icons.sctex). menu_mode=1 remaps icons to 3DS menu controls
+ * (A=Cross, B=Triangle, X=Square, Y=Circle, L=L1); menu_mode=0 uses combat mapping for Skill List
+ * and menu mapping for the bottom navigation footer (y >= 395). */
+void sc_menu_gfx_set_font_icons(void *tex_pack, int menu_mode);
 
 /* Reset per-frame draw lists at start of a menu frame, render to target (or overlay), and clear cache. */
 void sc_menu_gfx_begin_frame(void);
@@ -57,6 +61,9 @@ int32_t Sc_MenuBtlSpriteHook(const void *pix_entry, const void *clut_entry,
 int32_t Sc_MenuFontSpriteHook(int32_t x0, int32_t y0, int32_t x1, int32_t y1,
                               int32_t u0, int32_t v0, int32_t u1, int32_t v1,
                               uint32_t rgba, uint64_t tex0);
+int32_t Sc_MenuFontIconHook(int32_t icon_tex, int32_t x0, int32_t y0, int32_t x1, int32_t y1,
+                            int32_t u0, int32_t v0, int32_t u1, int32_t v1,
+                            uint32_t rgba);
 int32_t Sc_MenuColorFadeHook(int32_t r, int32_t g, int32_t b, int32_t a);
 
 #ifdef __cplusplus
