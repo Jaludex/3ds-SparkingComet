@@ -73,5 +73,5 @@ Milestones follow a strict **kill-gate** discipline: each phase must pass its ob
 ## Phase 6 — Full BT3 Battle Content (All Fighters, Stages & BGM)
 - [ ] Scale the offline cooker and catalogs (`sc_menu` + `cook-all`) from the curated slice to the **full BT3 (`SLUS-21678`) battle roster** (all playable fighters and in-battle transformations) within Old 3DS VRAM/FCRAM budgets
 - [ ] Cook and validate **all BT3 battle stages** (including time-of-day variants and destructive/VRAM-budgeted textures)
-- [ ] Cook and stream **full BT3 battle BGM** (`PCM16` double-buffered `ndsp` streaming) with per-stage/selectable music tracks
+- [x] Cook and stream **full BT3 battle BGM** (`PCM16` double-buffered `ndsp` streaming) with per-stage/selectable music tracks
 - [ ] **Kill gate:** Full-roster cooker completes cleanly from a legal USA ISO, any fighter/stage/BGM combination boots and plays at locked 30 FPS on Old 3DS within `< 5.5 MiB` VRAM and `< 52 MiB` FCRAM

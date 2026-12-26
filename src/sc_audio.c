@@ -586,10 +586,10 @@ int sc_audio_run_stress_test(const ScAudioBank *bank,
 #include <math.h>
 
 #define SC_ADX_NDSP_BASE_CH   12
-#define SC_ADX_BUF_SAMPLES    4096u  /* 170 ms per double-buffer half at 24 kHz mono */
-#define SC_ADX_BUF_BYTES      (SC_ADX_BUF_SAMPLES * sizeof(int16_t))
-#define SC_ADX_IO_CHUNK_BLKS  128u   /* 128 * 18 B = 2304 B -> 4096 samples per SD read */
-#define SC_ADX_IO_CHUNK_BYTES (SC_ADX_IO_CHUNK_BLKS * 18u)
+#define SC_ADX_MAX_PACKS      2u
+#define SC_ADX_BUF_FRAMES     4096u  /* 170 ms per double-buffer half at 24 kHz */
+#define SC_ADX_IO_CHUNK_BLKS  128u   /* 128 * 36 B = 4608 B -> 4096 stereo frames per SD read */
+#define SC_ADX_IO_CHUNK_BYTES (SC_ADX_IO_CHUNK_BLKS * 36u)
 
 typedef struct ScvpEntry {
     uint32_t fid;
@@ -597,10 +597,19 @@ typedef struct ScvpEntry {
     uint32_t size;
 } ScvpEntry;
 
+typedef struct ScAdxPack {
+    FILE      *fp;
+    uint8_t   *stdio_buf;
+    ScvpEntry *index;
+    uint32_t   count;
+} ScAdxPack;
+
 typedef struct ScAdxSlot {
     int16_t    *pcm[2];
+    uint32_t    max_channels; /* 2 for BGM/MAP (slots 0..1), 1 for SE/VOICE (slots 2..5) */
     ndspWaveBuf wbuf[2];
     /* Command mailbox (written by main thread under lock, consumed by worker thread) */
+    uint8_t     req_pack;
     uint32_t    req_ofs;
     uint32_t    req_size;
     int32_t     vol_cb;     /* 0..-960 (0.1 dB units from ADXT_SetOutVol) */
@@ -611,22 +620,27 @@ typedef struct ScAdxSlot {
     uint8_t     mix_dirty;
     volatile uint8_t playing;
     /* Worker-owned decoder state */
+    uint8_t     pack_idx;
+    uint8_t     channels;
+    uint8_t     has_loop;
+    uint32_t    data_start_ofs;
     uint32_t    file_ofs;
     uint32_t    file_end;
-    uint32_t    samples_left;
+    uint32_t    cur_sample;
+    uint32_t    total_samples;
+    uint32_t    loop_start;
+    uint32_t    loop_end;
     int32_t     coef1;
     int32_t     coef2;
-    int32_t     h1;
-    int32_t     h2;
+    int32_t     h1[2];
+    int32_t     h2[2];
     uint32_t    sample_rate;
     uint8_t     active;
     uint8_t     eof;
 } ScAdxSlot;
 
-static FILE       *g_adx_fp = NULL;
-static uint8_t    *g_adx_stdio_buf = NULL;
-static ScvpEntry  *g_adx_index = NULL;
-static uint32_t    g_adx_count = 0u;
+static ScAdxPack   g_adx_packs[SC_ADX_MAX_PACKS];
+static uint32_t    g_adx_pack_count = 0u;
 static ScAdxSlot   g_adx_slots[SC_ADX_MAX_SLOTS];
 static LightLock   g_adx_lock;
 static LightEvent  g_adx_ev;
@@ -643,19 +657,22 @@ static uint32_t adx_be32(const uint8_t *p) {
            ((uint32_t)p[2] << 8u) | (uint32_t)p[3];
 }
 
-static const ScvpEntry *adx_find_entry(uint32_t fid) {
-    uint32_t lo = 0u;
-    uint32_t hi = g_adx_count;
-    while (lo < hi) {
-        uint32_t mid = lo + ((hi - lo) >> 1u);
-        uint32_t mf = g_adx_index[mid].fid;
-        if (mf == fid) {
-            return &g_adx_index[mid];
-        }
-        if (mf < fid) {
-            lo = mid + 1u;
-        } else {
-            hi = mid;
+static const ScvpEntry *adx_find_entry(uint32_t fid, uint8_t *out_pack_idx) {
+    for (uint32_t p = 0u; p < g_adx_pack_count; ++p) {
+        const ScAdxPack *pk = &g_adx_packs[p];
+        uint32_t lo = 0u;
+        uint32_t hi = pk->count;
+        while (lo < hi) {
+            uint32_t mid = lo + ((hi - lo) >> 1u);
+            uint32_t mf = pk->index[mid].fid;
+            if (mf == fid) {
+                if (out_pack_idx != NULL) {
+                    *out_pack_idx = (uint8_t)p;
+                }
+                return &pk->index[mid];
+            }
+            if (mf < fid) lo = mid + 1u;
+            else          hi = mid;
         }
     }
     return NULL;
@@ -668,8 +685,8 @@ static void adx_apply_mix_worker(uint32_t slot_idx, int32_t vol_cb, int32_t pan)
     } else if (vol_cb < 0) {
         gain = powf(10.0f, (float)vol_cb / 200.0f);
     }
-    /* Boost voice presence slightly relative to SFX bus for clarity on 3DS speakers. */
-    gain *= 0.92f;
+    /* Balance BGM slightly below voices/SFX so character lines stay crisp on 3DS speakers. */
+    gain *= (slot_idx < 2u) ? 0.68f : 0.94f;
     if (gain > 1.0f) gain = 1.0f;
     float p = (float)pan / 16.0f;
     if (p < -1.0f) p = -1.0f;
@@ -683,83 +700,124 @@ static void adx_apply_mix_worker(uint32_t slot_idx, int32_t vol_cb, int32_t pan)
     ndspChnSetMix(SC_ADX_NDSP_BASE_CH + (int)slot_idx, mix);
 }
 
-static uint32_t adx_decode_blocks_mono(ScAdxSlot *s, const uint8_t *src, uint32_t src_bytes,
-                                       int16_t *dst, uint32_t max_samples) {
-    uint32_t out_n = 0u;
+static uint32_t adx_decode_blocks(ScAdxSlot *s, const uint8_t *src, uint32_t src_bytes,
+                                  int16_t *dst, uint32_t max_frames) {
+    uint32_t out_frames = 0u;
     uint32_t pos = 0u;
+    uint32_t nch = s->channels;
+    uint32_t stride = 18u * nch;
     int32_t c1 = s->coef1;
     int32_t c2 = s->coef2;
-    int32_t h1 = s->h1;
-    int32_t h2 = s->h2;
+    uint32_t limit = (s->has_loop && s->loop_end > s->loop_start) ? s->loop_end : s->total_samples;
 
-    while (pos + 18u <= src_bytes && out_n < max_samples && s->samples_left > 0u) {
-        int32_t scale = (int32_t)(adx_be16(src + pos) & 0x1FFFu) + 1;
-        for (uint32_t j = 2u; j < 18u && out_n < max_samples && s->samples_left > 0u; ++j) {
-            uint8_t bv = src[pos + j];
-            for (int k = 0; k < 2 && out_n < max_samples && s->samples_left > 0u; ++k) {
-                int32_t nib = (k == 0) ? ((bv >> 4) & 0x0F) : (bv & 0x0F);
-                if (nib >= 8) nib -= 16;
-                int32_t pred = (c1 * h1 + c2 * h2) >> 12;
-                int32_t val = nib * scale + pred;
-                if (val > 32767) val = 32767;
-                else if (val < -32768) val = -32768;
-                dst[out_n++] = (int16_t)val;
-                h2 = h1;
-                h1 = val;
-                s->samples_left--;
+    while (pos + stride <= src_bytes && out_frames < max_frames && s->cur_sample < limit) {
+        uint32_t rem_in_blk = limit - s->cur_sample;
+        if (rem_in_blk > 32u) rem_in_blk = 32u;
+        if (out_frames + rem_in_blk > max_frames) rem_in_blk = max_frames - out_frames;
+
+        for (uint32_t ch = 0u; ch < nch; ++ch) {
+            const uint8_t *blk = src + pos + ch * 18u;
+            int32_t scale = (int32_t)(adx_be16(blk) & 0x1FFFu) + 1;
+            int32_t h1 = s->h1[ch];
+            int32_t h2 = s->h2[ch];
+            uint32_t done = 0u;
+            for (uint32_t j = 2u; j < 18u && done < rem_in_blk; ++j) {
+                uint8_t bv = blk[j];
+                for (int k = 0; k < 2 && done < rem_in_blk; ++k) {
+                    int32_t nib = (k == 0) ? ((bv >> 4) & 0x0F) : (bv & 0x0F);
+                    if (nib >= 8) nib -= 16;
+                    int32_t pred = (c1 * h1 + c2 * h2) >> 12;
+                    int32_t val = nib * scale + pred;
+                    if (val > 32767) val = 32767;
+                    else if (val < -32768) val = -32768;
+                    dst[(out_frames + done) * nch + ch] = (int16_t)val;
+                    h2 = h1;
+                    h1 = val;
+                    done++;
+                }
             }
+            s->h1[ch] = h1;
+            s->h2[ch] = h2;
         }
-        pos += 18u;
+        out_frames += rem_in_blk;
+        s->cur_sample += rem_in_blk;
+        pos += stride;
     }
-    s->h1 = h1;
-    s->h2 = h2;
-    return out_n;
+    return out_frames;
 }
 
 static void adx_refill_wbuf_worker(uint32_t slot_idx, int bidx, uint8_t *io_buf) {
     ScAdxSlot *s = &g_adx_slots[slot_idx];
-    if (!s->active || s->eof || s->samples_left == 0u || s->file_ofs >= s->file_end) {
+    if (!s->active || s->eof || s->pack_idx >= g_adx_pack_count) {
         s->eof = 1u;
         return;
     }
-    uint32_t avail = s->file_end - s->file_ofs;
-    uint32_t want = SC_ADX_IO_CHUNK_BYTES;
-    if (want > avail) {
-        want = avail;
-    }
-    want = (want / 18u) * 18u;
-    if (want == 0u) {
+    FILE *fp = g_adx_packs[s->pack_idx].fp;
+    if (fp == NULL) {
         s->eof = 1u;
         return;
     }
-    if (fseek(g_adx_fp, (long)s->file_ofs, SEEK_SET) != 0) {
-        s->eof = 1u;
+    uint32_t nch = s->channels;
+    uint32_t stride = 18u * nch;
+    uint32_t total_decoded = 0u;
+
+    while (total_decoded < SC_ADX_BUF_FRAMES && !s->eof) {
+        uint32_t limit = (s->has_loop && s->loop_end > s->loop_start) ? s->loop_end : s->total_samples;
+        if (s->cur_sample >= limit || s->file_ofs + stride > s->file_end) {
+            if (s->has_loop && s->loop_end > s->loop_start) {
+                uint32_t loop_blk = s->loop_start / 32u;
+                s->cur_sample = loop_blk * 32u;
+                s->file_ofs = s->data_start_ofs + loop_blk * stride;
+                s->h1[0] = s->h2[0] = 0;
+                s->h1[1] = s->h2[1] = 0;
+                continue;
+            }
+            s->eof = 1u;
+            break;
+        }
+        uint32_t max_f = SC_ADX_BUF_FRAMES - total_decoded;
+        uint32_t want_blks = (max_f + 31u) / 32u;
+        if (want_blks > SC_ADX_IO_CHUNK_BLKS) want_blks = SC_ADX_IO_CHUNK_BLKS;
+        uint32_t want = want_blks * stride;
+        uint32_t avail = s->file_end - s->file_ofs;
+        if (want > avail) want = (avail / stride) * stride;
+        if (want < stride) {
+            s->eof = 1u;
+            break;
+        }
+        if (fseek(fp, (long)s->file_ofs, SEEK_SET) != 0) {
+            s->eof = 1u;
+            break;
+        }
+        size_t got = fread(io_buf, 1u, want, fp);
+        uint32_t usable = ((uint32_t)got / stride) * stride;
+        if (usable < stride) {
+            s->eof = 1u;
+            break;
+        }
+        uint32_t got_frames = adx_decode_blocks(s, io_buf, usable,
+                                                s->pcm[bidx] + total_decoded * nch, max_f);
+        uint32_t blks_used = (got_frames + 31u) / 32u;
+        s->file_ofs += blks_used * stride;
+        total_decoded += got_frames;
+        if (got_frames == 0u) {
+            s->eof = 1u;
+            break;
+        }
+    }
+
+    if (total_decoded == 0u) {
         return;
     }
-    size_t got = fread(io_buf, 1u, want, g_adx_fp);
-    if (got < 18u) {
-        s->eof = 1u;
-        return;
-    }
-    uint32_t usable = ((uint32_t)got / 18u) * 18u;
-    s->file_ofs += usable;
-    uint32_t decoded = adx_decode_blocks_mono(s, io_buf, usable, s->pcm[bidx], SC_ADX_BUF_SAMPLES);
-    if (decoded == 0u) {
-        s->eof = 1u;
-        return;
-    }
-    DSP_FlushDataCache(s->pcm[bidx], decoded * sizeof(int16_t));
+    DSP_FlushDataCache(s->pcm[bidx], total_decoded * nch * sizeof(int16_t));
     memset(&s->wbuf[bidx], 0, sizeof(ndspWaveBuf));
     s->wbuf[bidx].data_vaddr = s->pcm[bidx];
-    s->wbuf[bidx].nsamples = decoded;
+    s->wbuf[bidx].nsamples = total_decoded;
     s->wbuf[bidx].looping = false;
     ndspChnWaveBufAdd(SC_ADX_NDSP_BASE_CH + (int)slot_idx, &s->wbuf[bidx]);
-    if (s->samples_left == 0u || s->file_ofs >= s->file_end) {
-        s->eof = 1u;
-    }
 }
 
-static void adx_start_slot_worker(uint32_t slot_idx, uint32_t ofs, uint32_t size,
+static void adx_start_slot_worker(uint32_t slot_idx, uint8_t pack_idx, uint32_t ofs, uint32_t size,
                                   int32_t vol_cb, int32_t pan, uint8_t paused, uint8_t *io_buf) {
     ScAdxSlot *s = &g_adx_slots[slot_idx];
     int ch = SC_ADX_NDSP_BASE_CH + (int)slot_idx;
@@ -767,16 +825,20 @@ static void adx_start_slot_worker(uint32_t slot_idx, uint32_t ofs, uint32_t size
     s->active = 0u;
     s->eof = 1u;
 
-    if (size < 24u || fseek(g_adx_fp, (long)ofs, SEEK_SET) != 0) {
+    if (pack_idx >= g_adx_pack_count || g_adx_packs[pack_idx].fp == NULL ||
+        size < 24u || fseek(g_adx_packs[pack_idx].fp, (long)ofs, SEEK_SET) != 0) {
         s->playing = 0u;
         return;
     }
-    uint8_t hdr[24];
-    if (fread(hdr, 1u, sizeof(hdr), g_adx_fp) != sizeof(hdr)) {
+    uint8_t hdr[56];
+    size_t hdr_read = (size < sizeof(hdr)) ? size : sizeof(hdr);
+    if (fread(hdr, 1u, hdr_read, g_adx_packs[pack_idx].fp) < 24u) {
         s->playing = 0u;
         return;
     }
-    if (adx_be16(hdr) != 0x8000u || hdr[4] != 3u || hdr[5] != 18u || hdr[6] != 4u || hdr[7] != 1u) {
+    uint8_t nch = hdr[7];
+    if (adx_be16(hdr) != 0x8000u || hdr[4] != 3u || hdr[5] != 18u || hdr[6] != 4u ||
+        (nch != 1u && nch != 2u) || nch > s->max_channels) {
         s->playing = 0u;
         return;
     }
@@ -784,29 +846,48 @@ static void adx_start_slot_worker(uint32_t slot_idx, uint32_t ofs, uint32_t size
     uint32_t rate = adx_be32(hdr + 8);
     uint32_t total_samples = adx_be32(hdr + 12);
     uint16_t hp = adx_be16(hdr + 16);
+    uint8_t ver = hdr[18];
     if (data_ofs >= size || rate < 4000u || rate > 48000u || total_samples == 0u) {
         s->playing = 0u;
         return;
     }
+
+    s->has_loop = 0u;
+    s->loop_start = 0u;
+    s->loop_end = total_samples;
+    if (ver == 3u && data_ofs >= 40u && hdr_read >= 40u && adx_be32(hdr + 24) != 0u) {
+        s->has_loop = 1u;
+        s->loop_start = adx_be32(hdr + 28);
+        s->loop_end = adx_be32(hdr + 36);
+    } else if (ver == 4u && data_ofs >= 52u && hdr_read >= 52u && adx_be32(hdr + 36) != 0u) {
+        s->has_loop = 1u;
+        s->loop_start = adx_be32(hdr + 40);
+        s->loop_end = adx_be32(hdr + 48);
+    }
+    if (s->loop_end > total_samples) s->loop_end = total_samples;
 
     double a = sqrt(2.0) - cos(2.0 * 3.14159265358979323846 * (double)hp / (double)rate);
     double b = sqrt(2.0) - 1.0;
     double c = (a - sqrt((a + b) * (a - b))) / b;
     s->coef1 = (int32_t)floor(c * 8192.0);
     s->coef2 = (int32_t)floor(-(c * c) * 4096.0);
-    s->h1 = 0;
-    s->h2 = 0;
+    s->h1[0] = s->h2[0] = 0;
+    s->h1[1] = s->h2[1] = 0;
+    s->pack_idx = pack_idx;
+    s->channels = nch;
     s->sample_rate = rate;
-    s->file_ofs = ofs + data_ofs;
+    s->data_start_ofs = ofs + data_ofs;
+    s->file_ofs = s->data_start_ofs;
     s->file_end = ofs + size;
-    s->samples_left = total_samples;
+    s->cur_sample = 0u;
+    s->total_samples = total_samples;
     s->active = 1u;
     s->eof = 0u;
 
     ndspChnReset(ch);
     ndspChnSetInterp(ch, NDSP_INTERP_LINEAR);
     ndspChnSetRate(ch, (float)rate);
-    ndspChnSetFormat(ch, NDSP_FORMAT_MONO_PCM16);
+    ndspChnSetFormat(ch, (nch == 2u) ? NDSP_FORMAT_STEREO_PCM16 : NDSP_FORMAT_MONO_PCM16);
     adx_apply_mix_worker(slot_idx, vol_cb, pan);
     ndspChnSetPaused(ch, paused != 0u);
 
@@ -829,6 +910,7 @@ static void adx_worker_main(void *arg) {
             int do_play = 0;
             int do_stop = 0;
             int do_mix = 0;
+            uint8_t req_pk = 0u;
             uint32_t req_ofs = 0u, req_sz = 0u;
             int32_t vol = 0, pan = 0;
             uint8_t paused = 0u;
@@ -840,6 +922,7 @@ static void adx_worker_main(void *arg) {
                 s->pending_play = 0u;
             } else if (s->pending_play) {
                 do_play = 1;
+                req_pk = s->req_pack;
                 req_ofs = s->req_ofs;
                 req_sz = s->req_size;
                 vol = s->vol_cb;
@@ -863,7 +946,7 @@ static void adx_worker_main(void *arg) {
                 s->eof = 1u;
                 s->playing = 0u;
             } else if (do_play) {
-                adx_start_slot_worker(i, req_ofs, req_sz, vol, pan, paused, io_buf);
+                adx_start_slot_worker(i, req_pk, req_ofs, req_sz, vol, pan, paused, io_buf);
             } else if (do_mix && s->active) {
                 adx_apply_mix_worker(i, vol, pan);
                 ndspChnSetPaused(ch, paused != 0u);
@@ -893,58 +976,69 @@ static void adx_worker_main(void *arg) {
     free(io_buf);
 }
 
-int sc_adx_init(const char *scvpk_path) {
-    if (g_adx_inited || scvpk_path == NULL) {
-        return g_adx_inited;
+static int adx_load_pack_file(const char *scvpk_path) {
+    if (scvpk_path == NULL || g_adx_pack_count >= SC_ADX_MAX_PACKS) {
+        return 0;
     }
     FILE *fp = fopen(scvpk_path, "rb");
     if (fp == NULL) {
         return 0;
     }
-    g_adx_stdio_buf = (uint8_t *)malloc(32u << 10);
-    if (g_adx_stdio_buf != NULL) {
-        setvbuf(fp, (char *)g_adx_stdio_buf, _IOFBF, 32u << 10);
+    uint8_t *sbuf = (uint8_t *)malloc(32u << 10);
+    if (sbuf != NULL) {
+        setvbuf(fp, (char *)sbuf, _IOFBF, 32u << 10);
     }
     uint8_t hdr[16];
-    if (fread(hdr, 1u, sizeof(hdr), fp) != sizeof(hdr) ||
-        memcmp(hdr, "SCVP", 4) != 0) {
+    if (fread(hdr, 1u, sizeof(hdr), fp) != sizeof(hdr) || memcmp(hdr, "SCVP", 4) != 0) {
         fclose(fp);
-        free(g_adx_stdio_buf);
-        g_adx_stdio_buf = NULL;
+        free(sbuf);
         return 0;
     }
     uint32_t count = 0u;
     memcpy(&count, hdr + 8, sizeof(count));
     if (count == 0u || count > 65536u) {
         fclose(fp);
-        free(g_adx_stdio_buf);
-        g_adx_stdio_buf = NULL;
+        free(sbuf);
         return 0;
     }
-    g_adx_index = (ScvpEntry *)malloc((size_t)count * sizeof(ScvpEntry));
-    if (g_adx_index == NULL ||
-        fread(g_adx_index, sizeof(ScvpEntry), count, fp) != count) {
-        free(g_adx_index);
-        g_adx_index = NULL;
+    ScvpEntry *idx = (ScvpEntry *)malloc((size_t)count * sizeof(ScvpEntry));
+    if (idx == NULL || fread(idx, sizeof(ScvpEntry), count, fp) != count) {
+        free(idx);
         fclose(fp);
-        free(g_adx_stdio_buf);
-        g_adx_stdio_buf = NULL;
+        free(sbuf);
         return 0;
+    }
+    ScAdxPack *pk = &g_adx_packs[g_adx_pack_count++];
+    pk->fp = fp;
+    pk->stdio_buf = sbuf;
+    pk->index = idx;
+    pk->count = count;
+    return 1;
+}
+
+int sc_adx_init(const char *scvpk_path) {
+    if (g_adx_inited) {
+        return 1;
+    }
+    memset(g_adx_packs, 0, sizeof(g_adx_packs));
+    g_adx_pack_count = 0u;
+    if (scvpk_path != NULL) {
+        (void)adx_load_pack_file(scvpk_path);
     }
 
     memset(g_adx_slots, 0, sizeof(g_adx_slots));
     for (uint32_t i = 0u; i < SC_ADX_MAX_SLOTS; ++i) {
-        g_adx_slots[i].pcm[0] = (int16_t *)linearAlloc(SC_ADX_BUF_BYTES);
-        g_adx_slots[i].pcm[1] = (int16_t *)linearAlloc(SC_ADX_BUF_BYTES);
+        uint32_t nch = (i < 2u) ? 2u : 1u; /* Slots 0..1 (BGM/MAP) stereo; 2..5 (SE/VOICE) mono */
+        size_t bsz = (size_t)SC_ADX_BUF_FRAMES * nch * sizeof(int16_t);
+        g_adx_slots[i].max_channels = nch;
+        g_adx_slots[i].pcm[0] = (int16_t *)linearAlloc(bsz);
+        g_adx_slots[i].pcm[1] = (int16_t *)linearAlloc(bsz);
         if (g_adx_slots[i].pcm[0] == NULL || g_adx_slots[i].pcm[1] == NULL) {
             sc_adx_fini();
-            fclose(fp);
             return 0;
         }
     }
 
-    g_adx_fp = fp;
-    g_adx_count = count;
     g_adx_quit = 0;
     LightLock_Init(&g_adx_lock);
     LightEvent_Init(&g_adx_ev, RESET_ONESHOT);
@@ -957,6 +1051,16 @@ int sc_adx_init(const char *scvpk_path) {
     }
     g_adx_inited = 1;
     return 1;
+}
+
+int sc_adx_add_pack(const char *scvpk_path) {
+    if (!g_adx_inited) {
+        return sc_adx_init(scvpk_path);
+    }
+    LightLock_Lock(&g_adx_lock);
+    int ok = adx_load_pack_file(scvpk_path);
+    LightLock_Unlock(&g_adx_lock);
+    return ok;
 }
 
 void sc_adx_fini(void) {
@@ -978,15 +1082,15 @@ void sc_adx_fini(void) {
             g_adx_slots[i].pcm[1] = NULL;
         }
     }
-    if (g_adx_fp != NULL) {
-        fclose(g_adx_fp);
-        g_adx_fp = NULL;
+    for (uint32_t p = 0u; p < g_adx_pack_count; ++p) {
+        if (g_adx_packs[p].fp != NULL) {
+            fclose(g_adx_packs[p].fp);
+        }
+        free(g_adx_packs[p].index);
+        free(g_adx_packs[p].stdio_buf);
     }
-    free(g_adx_index);
-    g_adx_index = NULL;
-    g_adx_count = 0u;
-    free(g_adx_stdio_buf);
-    g_adx_stdio_buf = NULL;
+    memset(g_adx_packs, 0, sizeof(g_adx_packs));
+    g_adx_pack_count = 0u;
     g_adx_inited = 0;
 }
 
@@ -994,12 +1098,14 @@ int sc_adx_play(uint32_t slot, uint32_t global_fid, int32_t vol_cb, int32_t pan,
     if (!g_adx_inited || slot >= SC_ADX_MAX_SLOTS) {
         return 0;
     }
-    const ScvpEntry *e = adx_find_entry(global_fid);
+    uint8_t pk_idx = 0u;
+    const ScvpEntry *e = adx_find_entry(global_fid, &pk_idx);
     if (e == NULL) {
         return 0;
     }
     LightLock_Lock(&g_adx_lock);
     ScAdxSlot *s = &g_adx_slots[slot];
+    s->req_pack = pk_idx;
     s->req_ofs = e->offset;
     s->req_size = e->size;
     s->vol_cb = vol_cb;
@@ -1066,6 +1172,7 @@ int sc_adx_is_playing(uint32_t slot) {
 #else /* Host stubs */
 
 int sc_adx_init(const char *scvpk_path) { (void)scvpk_path; return 0; }
+int sc_adx_add_pack(const char *scvpk_path) { (void)scvpk_path; return 0; }
 void sc_adx_fini(void) {}
 int sc_adx_play(uint32_t slot, uint32_t global_fid, int32_t vol_cb, int32_t pan, int paused) {
     (void)slot; (void)global_fid; (void)vol_cb; (void)pan; (void)paused; return 0;

@@ -606,17 +606,16 @@ static uint32_t adxt_slot_of(const ScAdxtChan *c) {
     if (c == NULL || c < g_adxt_chans || c >= g_adxt_chans + 8) {
         return 0xFFu;
     }
-    /* BT3 creates 6 players in order: 0=BGM, 1=MAP, 2=VOICE0, 3=VOICE1, 4=SE0, 5=SE1.
-     * Map VOICE0..SE1 (indices 2..5) -> streamer slots 0..3. */
+    /* BT3 creates 6 players in order: 0=BGM, 1=MAP, 2=SE0, 3=SE1, 4=VOICE0, 5=VOICE1. */
     uint32_t idx = (uint32_t)(c - g_adxt_chans);
-    return (idx >= 2u && idx <= 5u) ? (idx - 2u) : 0xFFu;
+    return (idx < 6u) ? idx : 0xFFu;
 }
 
 void ADXT_Stop(void *adxt) {
     ScAdxtChan *c = (ScAdxtChan *)adxt;
     if (c != NULL) {
         uint32_t slot = adxt_slot_of(c);
-        if (g_adx_hook != NULL && slot < 4u) {
+        if (g_adx_hook != NULL && slot < 6u) {
             (void)g_adx_hook(SC_ADX_OP_STOP, slot, 0u, 0, 0);
         }
         c->stat = 0; /* ADXT_STAT_STOP */
@@ -630,7 +629,7 @@ int32_t ADXT_GetStat(void *adxt) {
     }
     if (c->stat == 3) {
         uint32_t slot = adxt_slot_of(c);
-        if (g_adx_hook != NULL && slot < 4u && c->ticks < 0) {
+        if (g_adx_hook != NULL && slot < 6u && c->ticks < 0) {
             if (!g_adx_hook(SC_ADX_OP_IS_PLAYING, slot, 0u, 0, 0)) {
                 c->stat = 5; /* ADXT_STAT_PLAYEND */
             }
@@ -648,7 +647,7 @@ void ADXT_Pause(void *adxt, int32_t sw) {
     ScAdxtChan *c = (ScAdxtChan *)adxt;
     if (c != NULL) {
         uint32_t slot = adxt_slot_of(c);
-        if (g_adx_hook != NULL && slot < 4u) {
+        if (g_adx_hook != NULL && slot < 6u) {
             (void)g_adx_hook(SC_ADX_OP_PAUSE, slot, 0u, sw, 0);
         }
     }
@@ -658,7 +657,7 @@ void ADXT_SetOutVol(void *adxt, int32_t vol) {
     if (c != NULL) {
         c->vol = vol;
         uint32_t slot = adxt_slot_of(c);
-        if (g_adx_hook != NULL && slot < 4u) {
+        if (g_adx_hook != NULL && slot < 6u) {
             (void)g_adx_hook(SC_ADX_OP_VOL, slot, 0u, vol, 0);
         }
     }
@@ -672,7 +671,7 @@ void ADXT_SetOutPan(void *adxt, int32_t chan, int32_t pan) {
     ScAdxtChan *c = (ScAdxtChan *)adxt;
     if (c != NULL) {
         uint32_t slot = adxt_slot_of(c);
-        if (g_adx_hook != NULL && slot < 4u) {
+        if (g_adx_hook != NULL && slot < 6u) {
             (void)g_adx_hook(SC_ADX_OP_PAN, slot, 0u, pan, 0);
         }
     }
@@ -683,7 +682,7 @@ void ADXT_StartAfs(void *adxt, int32_t patid, int32_t fid) {
         uint32_t global_fid = (uint32_t)((patid == 2) ? (fid + 0xD48)
                                         : ((patid == 1) ? (fid + 1) : fid));
         uint32_t slot = adxt_slot_of(c);
-        if (g_adx_hook != NULL && slot < 4u &&
+        if (g_adx_hook != NULL && slot < 6u &&
             g_adx_hook(SC_ADX_OP_PLAY, slot, global_fid, c->vol, 0) != 0) {
             c->stat = 3;
             c->ticks = -1; /* Real ADX stream tracks completion via SC_ADX_OP_IS_PLAYING */
