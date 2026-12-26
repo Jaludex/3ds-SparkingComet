@@ -42,7 +42,7 @@ Milestones follow a strict **kill-gate** discipline: each phase must pass its ob
 - [x] Extend `cook-roster` (or add `cook-all`) to also batch `sim/` (`cook-sim-slice`) and 4-slot `sfx_*.scaud` (`cook-audio`) for all curated stages & fighters in one command
 - [x] Expand PICA200 combat VFX using original BT3 effect data/pools (`_refs`): fighter auras, Ki charge effects, beam/blast/ultimate variants, and hit sparks within Old 3DS budgets
 - [x] Upgrade combat HUD to match authentic BT3 layout and styling (extracting/cooking original HUD textures from the USA ISO where Old 3DS VRAM budgets allow)
-- [ ] Polish authentic BT3 HUD details (fine-tune portrait alignment/aspect and frame color)
+- [x] Polish authentic BT3 HUD details (fine-tune portrait alignment/aspect and frame color)
 - [ ] Redesign bottom touchscreen combat interface (layout, visual hierarchy, touch feedback)
 - [ ] Polish menus and UI presentation (title, fighter/stage select, pause, post-match) from demo style to full game feel, plus custom `meta/icon.png` + `meta/banner.png` + README logo and `site/` update for `v0.1.0+`
 - [ ] Verify all 7 curated stages & 17 fighters in-game (including `stage_04` / `stage_08` VRAM-budgeted textures)

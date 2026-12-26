@@ -231,6 +231,17 @@ void HudSprite_DrawAlphaClear(HudCSprite *spr) {
     v[1][1] = Sprite_ConvY(v[1][1]);
     v[2][1] = Sprite_ConvY(v[2][1]);
     v[3][1] = Sprite_ConvY(v[3][1]);
+#ifdef PORT
+    {
+        extern s32 Sc_HudQuadHook(const void *res, s32 tex_idx, s32 tex_w, s32 tex_h,
+                                  s32 additive, const f32 v[4][4], const s32 uv[4][2],
+                                  u32 col_l, u32 col_r);
+        static const s32 zero_uv[4][2] = { { 0, 0 }, { 0, 0 }, { 0, 0 }, { 0, 0 } };
+        if (Sc_HudQuadHook(NULL, -2, 0, 0, 0, v, zero_uv, 0u, 0u)) {
+            return;
+        }
+    }
+#endif
     p = Dma_BeginDirect();
     p[0] = GIF_TAG(5, 0, 1);
     p[1] = GIF_REG_AD;

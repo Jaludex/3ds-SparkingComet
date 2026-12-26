@@ -158,6 +158,17 @@ void sc_tex_pack_free(ScTexPack *pack) {
     memset(pack, 0, sizeof(*pack));
 }
 
+void sc_tex_pack_set_wrap(ScTexPack *pack, GPU_TEXTURE_WRAP_PARAM wrap_s, GPU_TEXTURE_WRAP_PARAM wrap_t) {
+    if (pack == NULL || pack->textures == NULL || pack->valid == NULL) {
+        return;
+    }
+    for (uint32_t i = 0; i < pack->count; ++i) {
+        if (pack->valid[i]) {
+            C3D_TexSetWrap(&pack->textures[i], wrap_s, wrap_t);
+        }
+    }
+}
+
 C3D_Tex *sc_tex_pack_find(ScTexPack *pack, uint16_t src_index) {
     for (uint32_t i = 0; i < pack->count; ++i) {
         if (pack->src_indices[i] == src_index && pack->valid[i]) {

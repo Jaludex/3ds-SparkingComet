@@ -556,18 +556,14 @@ def cook_roster(
             f_stem = f"fighter_{cid:03d}"
             (out_dir / f"{f_stem}.scmdl").write_bytes(f_blob)
             (out_dir / f"{f_stem}.sctex").write_bytes(f_tex_blob)
-            # Also cook authentic BT3 HUD portraits (P1 right-facing 8+cid*2, P2 left-facing 8+cid*2+1) in crisp RGBA4444 (8 KiB).
+            # Also cook authentic BT3 battle HUD portraits from fighter PAK span[0]
+            # (2 textures, 64x64 each: index 0 = P1 left-side, index 1 = P2 right-side, RGBA4444 = 16 KiB).
             try:
-                import dataclasses
-
-                p1_raw, _ = reader.read_file_id(8 + cid * 2)
-                p2_raw, _ = reader.read_file_id(8 + cid * 2 + 1)
-                p1_raw_tex = gs_tex.decode_tex_file(p1_raw)[0]
-                p2_raw_tex = gs_tex.decode_tex_file(p2_raw)[0]
-                p1_tex = dataclasses.replace(p1_raw_tex, info=dataclasses.replace(p1_raw_tex.info, index=0))
-                p2_tex = dataclasses.replace(p2_raw_tex, info=dataclasses.replace(p2_raw_tex.info, index=1))
-                port_blob, _ = cook_sctx([p1_tex, p2_tex], max_w=64, max_h=32, use_tex3ds=False)
-                (out_dir / f"portrait_{cid:03d}.sctex").write_bytes(port_blob)
+                face_ofs, face_sz = f_spans[0]
+                face_texs = gs_tex.decode_tex_file(f_pak[face_ofs : face_ofs + face_sz])
+                if len(face_texs) >= 2:
+                    port_blob, _ = cook_sctx(face_texs[:2], max_w=64, max_h=64, use_tex3ds=False)
+                    (out_dir / f"portrait_{cid:03d}.sctex").write_bytes(port_blob)
             except Exception as exc:
                 print(f"Warning: could not cook portrait_{cid:03d}.sctex ({exc})")
             f_tex_bytes = sum(sz for _, _, _, sz in f_tmeta)
