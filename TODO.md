@@ -52,7 +52,7 @@ Milestones follow a strict **kill-gate** discipline: each phase must pass its ob
 - [x] Fix CharSel/menu cursor & navigation SFX mismatch (routed `mask 0x01` → `sfx_sys` `0x14B`, `mask 0x02` → `sfx_menu` `0x14C`, matching `BT3-Decompiled`)
 - [x] Fix super attack boost prompt textures showing incorrect sprites during supers (`HudPrompt`: cooked `hud_res3.sctex` + `hud_icons.sctex` from `FontIcon_GetRes()`)
 - [ ] Render missing Ki VFX on cinematic / rush-combo supers (`EftEmit` / technique Ki effects)
-- [ ] Implement short-range vanish / teleport disappearance effect on fighters (e.g. Z-Counter vanish)
+- [x] Implement short-range vanish / teleport disappearance effect on fighters (honoring native BT3 `BTL_OBJ_FLAG_VISIBLE` and `BTL_OBJ_FLAG_COLOR_C` fade alpha in `draw_fighter_live`)
 - [ ] **Bugfix:** Investigate and fix crash reported after leaving a menu screen open for a long time *(75 s idle in `DuelMenu` passed without crash after `C3D_FrameSync` + 256-slot/5 MiB cache fixes; keep open to re-verify on other screens/hardware)*
 - [ ] *(Low priority)* Skip unused PS2 `HudRes_UploadTex` / `Dma_BeginDirect` under `#ifdef __3DS__` in `third_party/bt3/src/battle/hud_c_c.c` when `Sc_HudQuadHook` handles the quad
 
