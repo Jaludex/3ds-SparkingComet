@@ -192,7 +192,7 @@ $(BT3_ARM_OWN_O): $(BUILD_3DS)/bt3/%.o: %.c
 
 $(BT3_ARM_VEN_O): $(BUILD_3DS)/bt3/%.o: %.c
 	@mkdir -p $(dir $@)
-	$(ARM_CC) -std=c11 -O2 -g $(3DS_ARCH) -D__3DS__ -DSPARKING_ILP32 -DSC_VU0_FAST_IEEE -ffp-contract=off $(VU0_COMMON_INC) -w -ffunction-sections -fdata-sections -c $< -o $@
+	$(ARM_CC) -std=c11 -O2 -g $(3DS_ARCH) -D__3DS__ -DSPARKING_ILP32 -DSC_VU0_FAST_IEEE -DREF_VU0_NATIVE_FLOAT=1 -ffp-contract=off $(VU0_COMMON_INC) -w -ffunction-sections -fdata-sections -c $< -o $@
 
 $(BT3_ARM_CORE_O): $(BUILD_3DS)/bt3/%.o: %.c
 	@mkdir -p $(dir $@)

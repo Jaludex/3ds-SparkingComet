@@ -1254,7 +1254,8 @@ static int32_t live_frame_hook(void) {
         C3D_TexEnvSrc(env, C3D_Both, GPU_TEXTURE0, GPU_PRIMARY_COLOR, 0);
         C3D_TexEnvFunc(env, C3D_Both, GPU_MODULATE);
         u64 vfx_t0 = svcGetSystemTick();
-        vfx_tris = sc_vfx_draw_ot(&g_bt3_hud_ortho, g_sh_stage.u_mvp);
+        vfx_tris = sc_vfx_draw(&mvp_world, &view_world, g_sh_stage.u_mvp);
+        vfx_tris += sc_vfx_draw_ot(&g_bt3_hud_ortho, g_sh_stage.u_mvp);
         g_live_vfx_us = (u32)(((svcGetSystemTick() - vfx_t0) * 1000u) / (u64)CPU_TICKS_PER_MSEC);
         tris += vfx_tris;
     }

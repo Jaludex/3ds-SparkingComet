@@ -358,130 +358,8 @@ uint32_t sc_vfx_draw(const C3D_Mtx *mvp_world, const C3D_Mtx *view_world, int u_
     float up[3]      = { view_world->r[1].x, view_world->r[1].y, view_world->r[1].z };
     float cam_fwd[3] = { -view_world->r[2].x, -view_world->r[2].y, -view_world->r[2].z };
 
-    /* 1. Active Ki blasts & technique beams/spheres from gEftHitList. */
-    if (gEftHitList != NULL) {
-        const uint8_t *hl = (const uint8_t *)gEftHitList;
-        int32_t count = *(const int32_t *)(hl + 0x6400);
-        if (count < 0) count = 0;
-        if (count > 64) count = 64;
-
-        for (int32_t i = 0; i < count; ++i) {
-            const uint8_t *rec = hl + (size_t)i * 0x190u;
-            int32_t obj_id = *(const int32_t *)(rec + 0x000);
-            int32_t type   = *(const int32_t *)(rec + 0x00C);
-            const float *pos_ps2  = (const float *)(rec + 0x020);
-            const float *prev_ps2 = (const float *)(rec + 0x030);
-            float p[3]    = { pos_ps2[0], -pos_ps2[1], -pos_ps2[2] };
-            float prev[3] = { prev_ps2[0], -prev_ps2[1], -prev_ps2[2] };
-
-            uint8_t cr = (obj_id == 0) ? 255u : 255u;
-            uint8_t cg = (obj_id == 0) ? 225u : 150u;
-            uint8_t cb = (obj_id == 0) ? 95u  : 75u;
-
-            if (type == 0) {
-                /* Ki blast: vivid outer glow + white-hot core + elongated motion trail */
-                push_billboard(p[0], p[1], p[2], 6.5f, 6.5f, right, up, cr, cg, cb, 255u);
-                push_billboard(p[0], p[1], p[2], 3.2f, 3.2f, right, up, 255u, 255u, 255u, 255u);
-                float dx = p[0] - prev[0], dy = p[1] - prev[1], dz = p[2] - prev[2];
-                float d2 = dx * dx + dy * dy + dz * dz;
-                if (d2 > 0.04f) {
-                    float tail[3] = { p[0] - dx * 2.2f, p[1] - dy * 2.2f, p[2] - dz * 2.2f };
-                    push_beam_segment(tail, p, 3.2f, cam_fwd, cr, cg, cb, 220u);
-                    push_beam_segment(prev, p, 1.5f, cam_fwd, 255u, 255u, 255u, 240u);
-                }
-            } else if (type == 1) {
-                int32_t shape_type = *(const int32_t *)(rec + 0x070);
-                const uint8_t *sa = *(const uint8_t *const *)(rec + 0x07C);
-                const uint8_t *sb = *(const uint8_t *const *)(rec + 0x080);
-                if (sa != NULL && sb != NULL && (shape_type == 0 || shape_type == 1)) {
-                    if (shape_type == 1) {
-                        /* Exact decomp layout (eft_j.c:785 ColCapsule_Set(a, &w->muzzle, &w->head, r)):
-                         * sa+0x00 = beam muzzle, sa+0x10 = beam head, sa+0x20 = radius. */
-                        const float *m_ps2 = (const float *)(sa + 0x00u);
-                        const float *h_ps2 = (const float *)(sa + 0x10u);
-                        float rad = *(const float *)(sa + 0x20u);
-                        if (rad < 2.2f) rad = 2.2f;
-                        if (rad > 22.0f) rad = 22.0f;
-                        float muzzle[3] = { m_ps2[0], -m_ps2[1], -m_ps2[2] };
-                        float head[3]   = { h_ps2[0], -h_ps2[1], -h_ps2[2] };
-
-                        float dx = head[0] - muzzle[0];
-                        float dy = head[1] - muzzle[1];
-                        float dz = head[2] - muzzle[2];
-                        float len = sqrtf(dx * dx + dy * dy + dz * dz);
-
-                        uint8_t br = (obj_id == 0) ? 60u  : 255u;
-                        uint8_t bg = (obj_id == 0) ? 185u : 155u;
-                        uint8_t bb = (obj_id == 0) ? 255u : 55u;
-
-                        if (len > 3.0f) {
-                            /* Layered energy beam: animated BT3 flame sheath + luminous core + surge rings */
-                            float pulse = 0.90f + 0.12f * sinf((float)g_vfx_anim_frame * 0.7f);
-                            float scroll = fmodf((float)g_vfx_anim_frame * 0.14f, 1.0f);
-                            vfx_use_tex(aura_flame0);
-                            push_beam_segment_uv(muzzle, head, rad * 2.20f * pulse, cam_fwd,
-                                                 0.0f, scroll, 1.0f, scroll + 1.0f, br, bg, bb, 155u);
-                            vfx_use_tex(aura_flame1);
-                            push_beam_segment_uv(muzzle, head, rad * 1.45f * pulse, cam_fwd,
-                                                 1.0f, 1.0f - scroll, 0.0f, 2.0f - scroll, 165u, 232u, 255u, 195u);
-                            vfx_use_tex(&g_vfx_tex);
-                            push_beam_segment(muzzle, head, rad * 0.65f, cam_fwd, 255u, 255u, 255u, 235u);
-
-                            /* Energy surge nodes spaced along the beam shaft */
-                            int rings = (int)(len / 24.0f);
-                            if (rings > 10) rings = 10;
-                            vfx_use_tex(aura_spark);
-                            for (int k = 1; k < rings; ++k) {
-                                float t = (float)k / (float)rings;
-                                float rx = muzzle[0] + dx * t;
-                                float ry = muzzle[1] + dy * t;
-                                float rz = muzzle[2] + dz * t;
-                                push_billboard(rx, ry, rz, rad * 1.85f * pulse, rad * 1.85f * pulse, right, up, br, bg, bb, 165u);
-                            }
-
-                            /* Muzzle charge flare + beam head impact flare */
-                            vfx_use_tex(&g_vfx_tex);
-                            push_billboard(muzzle[0], muzzle[1], muzzle[2], rad * 2.2f * pulse, rad * 2.2f * pulse, right, up, br, bg, bb, 225u);
-                            push_billboard(muzzle[0], muzzle[1], muzzle[2], rad * 1.0f, rad * 1.0f, right, up, 255u, 255u, 255u, 245u);
-                            push_billboard(head[0], head[1], head[2], rad * 2.8f * pulse, rad * 2.8f * pulse, right, up, br, bg, bb, 240u);
-                            push_billboard(head[0], head[1], head[2], rad * 1.3f, rad * 1.3f, right, up, 255u, 255u, 255u, 255u);
-                        } else {
-                            push_billboard(head[0], head[1], head[2], rad * 1.8f, rad * 1.8f, right, up, br, bg, bb, 240u);
-                            push_billboard(head[0], head[1], head[2], rad * 0.8f, rad * 0.8f, right, up, 255u, 255u, 255u, 255u);
-                        }
-                    } else {
-                        /* shape_type == 0: Sphere Super (Spirit Bomb / Energy Ball) or melee impact */
-                        const float *h_ps2 = (const float *)(sa + 0x00u);
-                        const float *t_ps2 = (const float *)(sb + 0x00u);
-                        float rad = *(const float *)(sa + 0x10u);
-                        if (rad < 1.8f) rad = 1.8f;
-                        if (rad > 22.0f) rad = 22.0f;
-                        float h[3] = { h_ps2[0], -h_ps2[1], -h_ps2[2] };
-                        float t[3] = { t_ps2[0], -t_ps2[1], -t_ps2[2] };
-                        float dx = h[0] - t[0], dy = h[1] - t[1], dz = h[2] - t[2];
-                        if (dx * dx + dy * dy + dz * dz > 1.0f) {
-                            push_beam_segment(t, h, rad * 1.25f, cam_fwd, cr, cg, cb, 210u);
-                        }
-                        push_billboard(h[0], h[1], h[2], rad * 1.7f, rad * 1.7f, right, up, cr, cg, cb, 240u);
-                        push_billboard(h[0], h[1], h[2], rad * 0.8f, rad * 0.8f, right, up, 255u, 255u, 255u, 255u);
-                    }
-                } else {
-                    /* Other technique shapes (shockwaves, area blasts, rushes): render scaled energy burst. */
-                    float scale = *(const float *)(rec + 0x074);
-                    float rad = (scale > 0.2f ? scale : 1.0f) * 6.0f;
-                    if (rad > 26.0f) rad = 26.0f;
-                    push_billboard(p[0], p[1], p[2], rad * 1.5f, rad * 1.5f, right, up, cr, cg, cb, 225u);
-                    push_billboard(p[0], p[1], p[2], rad * 0.65f, rad * 0.65f, right, up, 255u, 255u, 255u, 245u);
-                }
-            } else {
-                /* Explosion / shockwave hit record */
-                push_billboard(p[0], p[1], p[2], 8.5f, 8.5f, right, up, 255u, 185u, 75u, 235u);
-                push_billboard(p[0], p[1], p[2], 4.0f, 4.0f, right, up, 255u, 255u, 255u, 255u);
-            }
-        }
-    }
-
-    /* 2a. Active Ki-charging aura (EftCharge_IsActive: fires immediately on L2 even at <50% Ki). */
+    /* 1. Active Ki-charging aura (EftCharge_IsActive) + passive/high-Ki gEftAuraPool.
+     *    Drawn in 3D with PICA200 depth testing (~0.08 ms vs ~5.4 ms for L3[1] gEftAuraMgrClass). */
     for (int32_t side = 0; side < 2; ++side) {
         int32_t oid = BattleSide_GetObjId(side);
         if (oid < 0 || !EftCharge_IsActive(oid)) {
@@ -612,126 +490,6 @@ uint32_t sc_vfx_draw(const C3D_Mtx *mvp_world, const C3D_Mtx *view_world, int u_
                 g_vfx_stats.sparks_drawn++;
             }
             spark = *(const uint8_t *const *)(spark + 0xA0);
-        }
-    }
-
-    /* 3. Speed lines & dash streaks from gEftSpdLine (subtle translucent lines). */
-    vfx_use_tex(&g_vfx_tex);
-    if (gEftSpdLine != NULL) {
-        const uint8_t *sl = (const uint8_t *)gEftSpdLine;
-        /* trails[30] at +0x0000, stride 0x50 */
-        for (uint32_t i = 0u; i < 30u; ++i) {
-            const uint8_t *t = sl + i * 0x50u;
-            int32_t flags = *(const int32_t *)(t + 0x40);
-            if (!(flags & 1)) {
-                continue;
-            }
-            const float *p0 = (const float *)(t + 0x00);
-            const float *p1 = (const float *)(t + 0x10);
-            float w = *(const float *)(t + 0x34);
-            float alpha = *(const float *)(t + 0x38);
-            uint8_t ca = clamp_u8_f(alpha * 0.85f);
-            if (ca > 6u) {
-                float a[3] = { p0[0], -p0[1], -p0[2] };
-                float b[3] = { p1[0], -p1[1], -p1[2] };
-                float rad = (w > 0.1f && w < 8.0f) ? (w * 0.40f) : 0.45f;
-                push_beam_segment(b, a, rad, cam_fwd, 210u, 235u, 255u, ca);
-            }
-        }
-        /* streaks[40] at +0x0960, stride 0x60 */
-        for (uint32_t i = 0u; i < 40u; ++i) {
-            const uint8_t *s = sl + 0x0960u + i * 0x60u;
-            int32_t flags = *(const int32_t *)(s + 0x44);
-            if (!(flags & 1)) {
-                continue;
-            }
-            const float *p0 = (const float *)(s + 0x00);
-            const float *p1 = (const float *)(s + 0x10);
-            float w = *(const float *)(s + 0x38);
-            float alpha = *(const float *)(s + 0x3C);
-            uint8_t ca = clamp_u8_f(alpha * 0.85f);
-            if (ca > 6u) {
-                float a[3] = { p0[0], -p0[1], -p0[2] };
-                float b[3] = { p1[0], -p1[1], -p1[2] };
-                float rad = (w > 0.1f && w < 6.0f) ? (w * 0.35f) : 0.45f;
-                push_beam_segment(b, a, rad, cam_fwd, 235u, 248u, 255u, ca);
-            }
-        }
-    }
-
-    /* 4. Fighter body lightning bolts from gEftBoltPool (SSJ2 / Cell / aura electricity). */
-    if (gEftBoltPool != NULL) {
-        const uint8_t *bp = (const uint8_t *)gEftBoltPool;
-        const uint8_t *const *tasks = *(const uint8_t *const *const *)(bp + 0x470);
-        if (tasks != NULL) {
-            for (uint32_t side = 0u; side < 2u; ++side) {
-                const uint8_t *task = tasks[side];
-                if (task == NULL) {
-                    continue;
-                }
-                const uint8_t *work = *(const uint8_t *const *)(task + 0x38);
-                if (work == NULL) {
-                    continue;
-                }
-                /* bolt[10] at +0x010, stride 0x90 */
-                for (uint32_t b = 0u; b < 10u; ++b) {
-                    const uint8_t *bolt = work + 0x010u + b * 0x90u;
-                    int32_t bflags = *(const int32_t *)(bolt + 0x0C);
-                    if (!(bflags & 1)) {
-                        continue;
-                    }
-                    const float *org = (const float *)(bolt + 0x30);
-                    const uint8_t *seg = *(const uint8_t *const *)(bolt + 0x00);
-                    uint32_t guard = 0u;
-                    while (seg != NULL && guard < 16u) {
-                        const uint8_t *nxt = *(const uint8_t *const *)(seg + 0x30);
-                        int32_t sflags = *(const int32_t *)(seg + 0x00);
-                        if (nxt != NULL && (sflags & 2)) {
-                            const float *sp0 = (const float *)(seg + 0x10);
-                            const float *sp1 = (const float *)(nxt + 0x10);
-                            float alpha = *(const float *)(seg + 0x2C);
-                            uint8_t ca = clamp_u8_f(alpha * 255.0f);
-                            if (ca > 8u) {
-                                uint8_t cr = clamp_u8_f(*(const float *)(seg + 0x20) * 255.0f);
-                                uint8_t cg = clamp_u8_f(*(const float *)(seg + 0x24) * 255.0f);
-                                uint8_t cb = clamp_u8_f(*(const float *)(seg + 0x28) * 255.0f);
-                                float p0[3] = { org[0] + sp0[0], -(org[1] + sp0[1]), -(org[2] + sp0[2]) };
-                                float p1[3] = { org[0] + sp1[0], -(org[1] + sp1[1]), -(org[2] + sp1[2]) };
-                                push_beam_segment(p0, p1, 1.3f, cam_fwd, cr, cg, cb, ca);
-                                push_beam_segment(p0, p1, 0.45f, cam_fwd, 255u, 255u, 255u, ca);
-                            }
-                        }
-                        seg = nxt;
-                        guard++;
-                    }
-                }
-            }
-        }
-    }
-
-    /* 5. Electric zap arcs from gEftZapMgr (35-node pool). */
-    if (gEftZapMgr != NULL) {
-        const uint8_t *znodes = (const uint8_t *)gEftZapMgr + 0x17D0u;
-        for (uint32_t i = 0u; i < 35u; ++i) {
-            const uint8_t *n = znodes + i * 0x30u;
-            int32_t flags = *(const int32_t *)(n + 0x20);
-            if (!(flags & 1)) {
-                continue;
-            }
-            const uint8_t *nxt = *(const uint8_t *const *)(n + 0x24);
-            if (nxt == NULL || !(*(const int32_t *)(nxt + 0x20) & 1)) {
-                continue;
-            }
-            const float *p0 = (const float *)(n + 0x00);
-            const float *p1 = (const float *)(nxt + 0x00);
-            float a[3] = { p0[0], -p0[1], -p0[2] };
-            float b[3] = { p1[0], -p1[1], -p1[2] };
-            float dx = b[0] - a[0], dy = b[1] - a[1], dz = b[2] - a[2];
-            float d2 = dx * dx + dy * dy + dz * dz;
-            if (d2 > 0.01f && d2 < 10000.0f) {
-                push_beam_segment(a, b, 1.6f, cam_fwd, 100u, 195u, 255u, 210u);
-                push_beam_segment(a, b, 0.55f, cam_fwd, 255u, 255u, 255u, 255u);
-            }
         }
     }
 
@@ -977,7 +735,45 @@ uint32_t sc_vfx_draw_ot(const C3D_Mtx *ortho, int u_mvp_loc) {
     u64 t0 = svcGetSystemTick();
     ((int32_t *)gBtlScene)[0x20 / 4] = 0; /* notFirstView = 0 */
     EftGfx_UpdateClipPlanes();
-    BtlTaskList_Draw(root);
+    /* Draw BtlScene layers 0..4, skipping L3[1] (gEftAuraMgrClass, ~5.4 ms software clipper)
+     * because fighter auras are rendered in 3D with depth testing by sc_vfx_draw (~0.08 ms). */
+    void **layers = (void **)((uint8_t *)gBtlScene + 0x08u);
+    for (uint32_t li = 0u; li < 5u; ++li) {
+        uint8_t *t = (uint8_t *)layers[li];
+        if (t == NULL) {
+            continue;
+        }
+        uint8_t bits = t[0];
+        void **cls = *(void ***)((uint8_t *)t + 0x28u);
+        if (cls != NULL && cls[5] != NULL && (bits & 2u)) {
+            ((void (*)(void *))cls[5])(t);
+        }
+        void *child = *(void **)((uint8_t *)t + 0x24u);
+        if (!(bits & 1u) && child != NULL) {
+            if (li == 3u) {
+                uint8_t *sub = *(uint8_t **)((uint8_t *)child + 0x04u); /* list->head */
+                uint32_t sidx = 0u;
+                while (sub != NULL) {
+                    uint8_t *snext = *(uint8_t **)((uint8_t *)sub + 0x30u);
+                    if (sidx != 1u) {
+                        uint8_t sbits = sub[0];
+                        void **scls = *(void ***)((uint8_t *)sub + 0x28u);
+                        if (scls != NULL && scls[5] != NULL && (sbits & 2u)) {
+                            ((void (*)(void *))scls[5])(sub);
+                        }
+                        void *schild = *(void **)((uint8_t *)sub + 0x24u);
+                        if (!(sbits & 1u) && schild != NULL) {
+                            BtlTaskList_Draw(schild);
+                        }
+                    }
+                    sub = snext;
+                    sidx++;
+                }
+            } else {
+                BtlTaskList_Draw(child);
+            }
+        }
+    }
     u64 t1 = svcGetSystemTick();
     g_vfx_stats.ot_btl_us = (uint32_t)(((t1 - t0) * 1000u) / 268112u);
 
