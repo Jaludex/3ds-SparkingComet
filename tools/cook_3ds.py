@@ -472,6 +472,7 @@ def cook_scst(model: vif_mesh.ParsedModel) -> bytes:
 
 # Curated v0.1.0 roster (matching src/sc_menu.c base fighters + in-battle transformations) and stages.
 CURATED_STAGES: tuple[int, ...] = (0, 1, 2, 4, 6, 7, 8)
+FULL_STAGES: tuple[int, ...] = tuple(range(35))
 CURATED_FIGHTERS: tuple[int, ...] = (
     0, 1, 2,           # Goku (Early), Goku (Mid), SSJ Goku (Mid)
     13,                # Kid Gohan
@@ -482,6 +483,7 @@ CURATED_FIGHTERS: tuple[int, ...] = (
     91, 92, 93, 94, 95, # Frieza 1st / 2nd / 3rd / Final / Full Power
     107, 108,          # Cell (Perfect), Super Perfect Cell
 )
+FULL_FIGHTERS: tuple[int, ...] = tuple(range(161))
 
 # Old 3DS VRAM safety budgets: top RGBA8+D24S8 + bottom RGBA8 ~= 1050 KiB; 6 MiB total (two 3 MiB banks).
 DEFAULT_STAGE_TEX_BUDGET_KB = 1536

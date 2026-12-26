@@ -619,10 +619,14 @@ def _cmd_cook_roster(args: argparse.Namespace) -> int:
 
     if args.stages:
         stages = [parse_id(tok) for tok in args.stages.split(",") if tok.strip()]
+    elif args.full_roster:
+        stages = list(cook_3ds.FULL_STAGES)
     else:
         stages = list(cook_3ds.CURATED_STAGES)
     if args.fighters:
         fighters = [parse_id(tok) for tok in args.fighters.split(",") if tok.strip()]
+    elif args.full_roster:
+        fighters = list(cook_3ds.FULL_FIGHTERS)
     else:
         fighters = list(cook_3ds.CURATED_FIGHTERS)
     if not stages and not fighters:
@@ -819,8 +823,16 @@ def cook_roster_audio(
 def _cmd_cook_all(args: argparse.Namespace) -> int:
     import cook_3ds
 
-    stages = [parse_id(tok) for tok in args.stages.split(",") if tok.strip()] if args.stages else list(cook_3ds.CURATED_STAGES)
-    fighters = [parse_id(tok) for tok in args.fighters.split(",") if tok.strip()] if args.fighters else list(cook_3ds.CURATED_FIGHTERS)
+    stages = (
+        [parse_id(tok) for tok in args.stages.split(",") if tok.strip()]
+        if args.stages
+        else list(cook_3ds.FULL_STAGES if args.full_roster else cook_3ds.CURATED_STAGES)
+    )
+    fighters = (
+        [parse_id(tok) for tok in args.fighters.split(",") if tok.strip()]
+        if args.fighters
+        else list(cook_3ds.FULL_FIGHTERS if args.full_roster else cook_3ds.CURATED_FIGHTERS)
+    )
     if not stages and not fighters:
         raise ValueError("Provide at least one stage or fighter ID")
 
@@ -950,6 +962,7 @@ def main(argv: list[str] | None = None) -> int:
     p_roster.add_argument("--out", type=pathlib.Path, required=True, help="Output directory (e.g. sdmc:/3ds/SparkingComet)")
     p_roster.add_argument("--stages", default="", help="Comma-separated stage IDs (default: curated 7 menu stages)")
     p_roster.add_argument("--fighters", default="", help="Comma-separated fighter IDs (default: curated 17 fighters+transforms)")
+    p_roster.add_argument("--full-roster", action="store_true", help="Cook all 35 BT3 stages (0..34) and all 161 fighters (0..160)")
     p_roster.add_argument("--stage-tex-budget-kb", type=int, default=1536, help="Max stage texture VRAM KiB (0=unlimited)")
     p_roster.add_argument("--fighter-tex-budget-kb", type=int, default=256, help="Max fighter texture VRAM KiB (0=unlimited)")
     p_roster.add_argument("--no-prune-unused", action="store_true", help="Keep textures unreferenced by active mesh chunks")
@@ -961,6 +974,7 @@ def main(argv: list[str] | None = None) -> int:
     p_all.add_argument("--out", type=pathlib.Path, required=True, help="Output directory (e.g. sdmc:/3ds/SparkingComet)")
     p_all.add_argument("--stages", default="", help="Comma-separated stage IDs (default: curated 7 menu stages)")
     p_all.add_argument("--fighters", default="", help="Comma-separated fighter IDs (default: curated 17 fighters+transforms)")
+    p_all.add_argument("--full-roster", action="store_true", help="Cook all 35 BT3 stages (0..34) and all 161 fighters (0..160)")
     p_all.add_argument("--stage-tex-budget-kb", type=int, default=1536, help="Max stage texture VRAM KiB (0=unlimited)")
     p_all.add_argument("--fighter-tex-budget-kb", type=int, default=256, help="Max fighter texture VRAM KiB (0=unlimited)")
     p_all.add_argument("--no-prune-unused", action="store_true", help="Keep textures unreferenced by active mesh chunks")
