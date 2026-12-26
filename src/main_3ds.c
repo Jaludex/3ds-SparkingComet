@@ -152,6 +152,7 @@ typedef struct ScBt3HudBatch {
 #define BT3_HUD_MAX_BATCHES 256u
 
 extern void *FontIcon_GetRes(void);
+extern int   g_sc_title_copyright_phase;
 
 static ScTexPack g_hud_res[4];
 static ScTexPack g_hud_icons;
@@ -1299,7 +1300,8 @@ static int live_pad_hook(int32_t socket, uint8_t data[18]) {
     sc_input_poll_3ds(&in3ds);
 
     /* When in-battle Pause Menu or Post-Battle Result Menu is open, use natural 3DS menu buttons
-     * (D-Pad/Circle Pad = cursor, A = Cross confirm, B = Triangle back, START = toggle pause). */
+     * (D-Pad/Circle Pad = cursor, A = Cross confirm, B = Triangle back, START = toggle pause)
+     * and show the BT3 menu-styled bottom touch buttons. */
     int32_t seq_now = (gBtlSeq != NULL) ? gBtlSeq->state : -1;
     if (BtlMenu_IsActive() || seq_now == 6) {
         memset(&ps2, 0, sizeof(ps2));
@@ -1309,6 +1311,14 @@ static int live_pad_hook(int32_t socket, uint8_t data[18]) {
         ps2.ry = SC_PS2_STICK_CENTER;
         uint32_t k = in3ds.keys_held;
         uint32_t held = 0u;
+        uint32_t btn_mask = 0u;
+        held |= sc_input_menu_touch_ps2_mask(SC_MENU_BOT_PAUSE,
+                                             in3ds.touch_active || (k & SC_3DS_KEY_TOUCH),
+                                             in3ds.touch_x, in3ds.touch_y, &btn_mask);
+        sc_input_draw_menu_bottom(SC_MENU_BOT_PAUSE, btn_mask, 0);
+        gfxFlushBuffers();
+        /* Force full combat-pad redraw once Pause closes. */
+        g_drawn_touch_mask = 0xFFFFFFFFu;
         if (k & SC_3DS_KEY_DUP)    held |= SC_PS2_UP;
         if (k & SC_3DS_KEY_DDOWN)  held |= SC_PS2_DOWN;
         if (k & SC_3DS_KEY_DLEFT)  held |= SC_PS2_LEFT;
@@ -1363,7 +1373,11 @@ static int live_pad_hook(int32_t socket, uint8_t data[18]) {
                         ((ready_mask & 0xFFu) << 8u) |
                         ((uint32_t)(max_power ? 1u : 0u) << 16u);
     if (draw_key != g_drawn_touch_mask) {
-        sc_input_draw_touch_grid_bottom_ex(&g_input_cfg, ps2.touch_zones_mask, ready_mask, max_power, 0);
+        int full = (g_drawn_touch_mask == 0xFFFFFFFFu) ? 1 : 0;
+        if (full) {
+            sc_input_draw_menu_bottom(SC_MENU_BOT_NONE, 0u, 0);
+        }
+        sc_input_draw_touch_grid_bottom_ex(&g_input_cfg, ps2.touch_zones_mask, ready_mask, max_power, full);
         gfxFlushBuffers();
         g_drawn_touch_mask = draw_key;
     }
@@ -1630,18 +1644,6 @@ static int32_t default_transform_target(int32_t chara_id) {
     case 94:  return 95;  /* Frieza Final -> Full Power */
     case 107: return 108; /* Cell Perfect -> Super Perfect */
     default:  return -1;
-    }
-}
-
-static void clear_bottom_screen_blank(void) {
-    for (int i = 0; i < 2; ++i) {
-        u16 bw = 0u, bh = 0u;
-        u8 *fb = gfxGetFramebuffer(GFX_BOTTOM, GFX_LEFT, &bw, &bh);
-        if (fb != NULL && bw > 0u && bh > 0u) {
-            memset(fb, 0, (size_t)bw * (size_t)bh * 3u);
-        }
-        gfxFlushBuffers();
-        gfxSwapBuffers();
     }
 }
 
@@ -1931,6 +1933,21 @@ static int menu_pad_hook(int32_t socket, uint8_t data[18]) {
     uint32_t k = in3ds.keys_held;
     uint32_t held = 0u;
 
+    /* Dual-screen BT3 menu bottom UI + touch shortcuts matching the active screen. */
+    int32_t cur_mode = sc_menu_bridge_get_mode();
+    ScMenuBottomScreen bot_scr = SC_MENU_BOT_DUEL;
+    if (cur_mode == 1) {
+        bot_scr = g_sc_title_copyright_phase ? SC_MENU_BOT_PORT_INFO : SC_MENU_BOT_TITLE;
+    } else if (cur_mode == 39) {
+        bot_scr = SC_MENU_BOT_CHARSEL;
+    }
+    uint32_t touch_btn = 0u;
+    held |= sc_input_menu_touch_ps2_mask(bot_scr,
+                                         in3ds.touch_active || (k & SC_3DS_KEY_TOUCH),
+                                         in3ds.touch_x, in3ds.touch_y, &touch_btn);
+    sc_input_draw_menu_bottom(bot_scr, touch_btn, 0);
+    gfxFlushBuffers();
+
     /* Natural Nintendo 3DS menu controls -> PS2 BT3 menu buttons:
      * D-Pad / Circle Pad = cursor, A = Cross (confirm), B = Triangle (back/cancel),
      * X = Square, Y = Circle, L/R = L1/R1 (page/row), START/SELECT = START/SELECT. */
@@ -1992,7 +2009,13 @@ static int loading_pad_hook(int32_t socket, uint8_t data[18]) {
     sc_input_poll_3ds(&in3ds);
     uint32_t k = in3ds.keys_held;
     uint32_t held = 0u;
-    /* Any face button mashes LOAD_BUTTON (Cross = 0x200) in the interactive loading mini-games. */
+    uint32_t touch_btn = 0u;
+    held |= sc_input_menu_touch_ps2_mask(SC_MENU_BOT_LOADING,
+                                         in3ds.touch_active || (k & SC_3DS_KEY_TOUCH),
+                                         in3ds.touch_x, in3ds.touch_y, &touch_btn);
+    sc_input_draw_menu_bottom(SC_MENU_BOT_LOADING, touch_btn, 0);
+    gfxFlushBuffers();
+    /* Any face button or touch tap mashes LOAD_BUTTON (Cross = 0x200) in the interactive loading mini-games. */
     if (k & (SC_3DS_KEY_A | SC_3DS_KEY_B | SC_3DS_KEY_X | SC_3DS_KEY_Y)) {
         held |= SC_PS2_CROSS;
     }
@@ -2021,7 +2044,8 @@ void Sc_LoadingBegin(void) {
         return;
     }
     g_loading_active = 1;
-    clear_bottom_screen_blank();
+    sc_input_draw_menu_bottom(SC_MENU_BOT_LOADING, 0u, 1);
+    gfxFlushBuffers();
     C3D_FrameRate(30.0f);
     sc_menu_gfx_set_fcram_cap(1024u * 1024u);
     sc_menu_gfx_set_active(1);
@@ -2041,6 +2065,7 @@ void Sc_LoadingEnd(void) {
     sc_menu_gfx_clear_cache();
     Dma_ResetBuffers();
     /* Reveal bottom combat pad right as the 3D battle begins. */
+    sc_input_draw_menu_bottom(SC_MENU_BOT_NONE, 0u, 0);
     g_drawn_touch_mask = 0xFFFFFFFFu;
     sc_input_draw_touch_grid_bottom(&g_input_cfg, 0u);
     gfxFlushBuffers();
@@ -2078,7 +2103,7 @@ static void run_bt3_game_loop(void) {
     uint32_t unlocked_fighters = 0u;
     uint32_t unlocked_stages = 0u;
     sc_menu_bridge_sync_unlocks(BASE_SD_DIR, &unlocked_fighters, &unlocked_stages);
-    sc_menu_bridge_set_boot_mode(38); /* Boot directly into authentic BT3 DuelMenu (mode 38). */
+    sc_menu_bridge_set_boot_mode(1); /* Boot from authentic BT3 Title Screen (mode 1 -> DuelMenu). */
 
     {
         FILE *tfp = fopen(BASE_SD_DIR "/live_telemetry.txt", "a");
@@ -2091,8 +2116,8 @@ static void run_bt3_game_loop(void) {
 
     g_menu_user_quit = 0;
     while (aptMainLoop() && !g_menu_user_quit) {
-        /* 1. Authentic BT3 Menu phase on top screen; bottom screen stays clean (no combat pad). */
-        clear_bottom_screen_blank();
+        /* 1. Authentic BT3 Menu phase on top screen + BT3 menu-styled touch UI on bottom screen. */
+        sc_input_draw_menu_bottom(SC_MENU_BOT_NONE, 0u, 0);
         unload_combat_assets_for_menu();
         C3D_FrameRate(60.0f);
 

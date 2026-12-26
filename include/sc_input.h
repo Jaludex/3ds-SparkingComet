@@ -150,6 +150,28 @@ void sc_input_draw_touch_grid_bottom_ex(const ScInputConfig *cfg,
                                         int max_power,
                                         int full_redraw);
 void sc_input_draw_touch_grid_bottom(const ScInputConfig *cfg, uint32_t active_zones_mask);
+
+/* Dual-screen bottom UI modes matching BT3 menu aesthetics (bright sky/energy + orange/white pills). */
+typedef enum ScMenuBottomScreen {
+    SC_MENU_BOT_NONE      = 0,
+    SC_MENU_BOT_PORT_INFO = 1,
+    SC_MENU_BOT_TITLE     = 2,
+    SC_MENU_BOT_DUEL      = 3,
+    SC_MENU_BOT_CHARSEL   = 4,
+    SC_MENU_BOT_LOADING   = 5,
+    SC_MENU_BOT_PAUSE     = 6
+} ScMenuBottomScreen;
+
+/* Hit-test touch (tx, ty) on a menu bottom screen; returns PS2 button mask (0 if none) and optional button bitmask. */
+uint32_t sc_input_menu_touch_ps2_mask(ScMenuBottomScreen screen,
+                                      int touch_active, uint16_t tx, uint16_t ty,
+                                      uint32_t *out_btn_mask);
+
+/* Draw the BT3 menu-styled bottom screen (0 extra VRAM; only redraws when screen or pressed button changes). */
+void sc_input_draw_menu_bottom(ScMenuBottomScreen screen, uint32_t pressed_btn_mask, int force_redraw);
+
+/* Synchronize bottom menu screen fade (r,g,b,a in 0..255) with top-screen BT3 ColorFade_Draw. */
+void sc_input_apply_menu_bottom_fade(uint8_t r, uint8_t g, uint8_t b, uint8_t a);
 #endif
 
 #endif /* SC_INPUT_H */

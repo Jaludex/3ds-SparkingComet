@@ -25,6 +25,7 @@ static ScMenuBattleSelection g_sel;
 
 int32_t Sc_MenuModeEnabled(int32_t mode) {
     switch (mode) {
+    case 1:  /* Title Screen (title.c) */
     case 38: /* DuelMenu (duel_menu.c) */
     case 39: /* CharSel  (char_select.c) */
     case 41: /* Duel_Mode41 (duel.c) */
@@ -32,6 +33,15 @@ int32_t Sc_MenuModeEnabled(int32_t mode) {
     default:
         return 0;
     }
+}
+
+int32_t sc_menu_bridge_get_mode(void) {
+    if (gProgress == NULL) {
+        return 0;
+    }
+    int32_t mode = 0;
+    memcpy(&mode, gProgress + SC_PROG_OFS_MODE, sizeof(mode));
+    return mode;
 }
 
 void sc_menu_bridge_set_boot_mode(int32_t mode) {
@@ -148,7 +158,6 @@ static void fallback_return_to_duel(void) {
 
 __attribute__((weak)) void FirstRun_Main(void) {}
 __attribute__((weak)) void Movie_PlayOpening(void) { fallback_return_to_duel(); }
-__attribute__((weak)) int32_t Title_Run(int32_t section) { (void)section; fallback_return_to_duel(); return 0; }
 __attribute__((weak)) int32_t MainMenu_Run(int32_t section) { (void)section; fallback_return_to_duel(); return 1; }
 __attribute__((weak)) int32_t Hist_Main(void) { fallback_return_to_duel(); return 0; }
 __attribute__((weak)) int32_t Ub_Main(void) { fallback_return_to_duel(); return 0; }
