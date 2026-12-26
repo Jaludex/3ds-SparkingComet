@@ -1288,6 +1288,8 @@ static void live_snd_ctrl_hook(ScSndCtrlOp op, int32_t arg0, int32_t arg1) {
     }
 }
 
+static int32_t default_transform_target(int32_t chara_id);
+
 static int live_pad_hook(int32_t socket, uint8_t data[18]) {
     if (socket != 0) {
         return 0;
@@ -1346,10 +1348,24 @@ static int live_pad_hook(int32_t socket, uint8_t data[18]) {
         ps2.held |= SC_PS2_R3;
     }
 
-    if (ps2.touch_zones_mask != g_drawn_touch_mask) {
-        sc_input_draw_touch_grid_bottom(&g_input_cfg, ps2.touch_zones_mask);
+    /* Compute reactive combat-pad readiness (Transform/Switch/MAX POWER) with dirty-rect redraws (0 lag). */
+    uint32_t ready_mask = (1u << SC_TOUCH_SWITCH) | (1u << SC_TOUCH_DESCEND) | (1u << SC_TOUCH_SEARCH);
+    int max_power = 0;
+    if (gBtlSeq != NULL && gBtlSeq->state == 3) {
+        int32_t blast0 = BtlSide_GetBlast(0);
+        int32_t stock0 = (blast0 > 0) ? (blast0 / 100000) : 0;
+        max_power = (BtlSide_IsPoweredUp(0) != 0);
+        if (stock0 >= 1 && default_transform_target(g_loaded_chara[0]) >= 0) {
+            ready_mask |= (1u << SC_TOUCH_TRANSFORM);
+        }
+    }
+    uint32_t draw_key = (ps2.touch_zones_mask & 0xFFu) |
+                        ((ready_mask & 0xFFu) << 8u) |
+                        ((uint32_t)(max_power ? 1u : 0u) << 16u);
+    if (draw_key != g_drawn_touch_mask) {
+        sc_input_draw_touch_grid_bottom_ex(&g_input_cfg, ps2.touch_zones_mask, ready_mask, max_power, 0);
         gfxFlushBuffers();
-        g_drawn_touch_mask = ps2.touch_zones_mask;
+        g_drawn_touch_mask = draw_key;
     }
 
     sc_input_to_ps2_report(&ps2, data);
