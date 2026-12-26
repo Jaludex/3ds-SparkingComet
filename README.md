@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="site/logo.png" alt="3ds-SparkingComet" width="520">
+</p>
+
 <h1 align="center">3ds-SparkingComet</h1>
 
 <p align="center"><i>A native Old Nintendo 3DS / 2DS port and demake of Dragon Ball Z: Budokai Tenkaichi 3.</i></p>

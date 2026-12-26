@@ -23,8 +23,44 @@ body {
 .hero {
   max-width: 820px;
   margin: 0 auto;
-  padding: 4.5rem 1.5rem 3rem;
+  padding: 3.2rem 1.5rem 2.5rem;
   text-align: center;
+}
+
+.hero-logo {
+  display: block;
+  max-width: 100%;
+  height: auto;
+  margin: 0 auto 1.4rem;
+  border-radius: 10px;
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.45);
+}
+
+.stats {
+  list-style: none;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: 0.85rem;
+  margin: 2rem 0 0;
+  padding: 0;
+}
+
+.stats li {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 0.75rem 0.9rem;
+}
+
+.stats strong {
+  display: block;
+  font-size: 1.05rem;
+  color: var(--accent);
+}
+
+.stats span {
+  font-size: 0.82rem;
+  color: var(--muted);
 }
 
 .eyebrow {

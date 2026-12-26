@@ -8,16 +8,24 @@
 </head>
 <body>
   <header class="hero">
-    <p class="eyebrow">Old Nintendo 3DS / 2DS · Native C11 + PICA200</p>
+    <img class="hero-logo" src="logo.png" alt="3ds-SparkingComet logo" width="520">
+    <p class="eyebrow">v0.1.0+ · Old Nintendo 3DS / 2DS · Native C11 + PICA200</p>
     <h1>3ds-SparkingComet</h1>
     <p class="lead">
       A native Old 3DS port and visual demake of the <em>Dragon Ball Z: Budokai Tenkaichi 3</em>
-      combat engine, designed for smooth 30 FPS battles against CPU and future local wireless play.
+      combat engine — playable 1v1 vs CPU at locked <strong>30.0 FPS</strong> with authentic BT3 HUD,
+      4-slot <code>ndsp</code> audio, VFX auras/beams, and O(1) transformations.
     </p>
     <div class="cta-row">
-      <a class="btn primary" href="https://github.com/Jaludex/3ds-SparkingComet">View on GitHub</a>
-      <a class="btn" href="https://github.com/Jaludex/3ds-SparkingComet/releases">Releases</a>
+      <a class="btn primary" href="https://github.com/Jaludex/3ds-SparkingComet/releases">Download v0.1.0 (.3dsx / .cia)</a>
+      <a class="btn" href="https://github.com/Jaludex/3ds-SparkingComet">View on GitHub</a>
     </div>
+    <ul class="stats">
+      <li><strong>30.0 FPS</strong><span>Locked native tick</span></li>
+      <li><strong>7 Stages · 17 Fighters</strong><span>Curated roster + transforms</span></li>
+      <li><strong>&lt; 20 MiB</strong><span>Old 3DS game heap</span></li>
+      <li><strong>0 B Spillover</strong><span>Budgeted PICA200 VRAM</span></li>
+    </ul>
   </header>
 
   <main class="container">
@@ -26,21 +34,22 @@
         <h2>Built for Old 3DS</h2>
         <p>
           Engineered around the original console's strict 64 MiB FCRAM and 6 MiB VRAM budgets,
-          targeting crisp 400×240 2D mono combat at the game's native 30 FPS tick rate.
+          rendering 400×240 2D mono combat with IEEE-754 VFPv2 VU0 fast paths (~8.0 ms sim).
         </p>
       </article>
       <article class="card">
-        <h2>Authentic Combat Engine</h2>
+        <h2>Authentic BT3 Engine &amp; HUD</h2>
         <p>
-          Powered by the matching C decompilation of the PlayStation 2 release paired with a
-          native PICA200/<code>citro3d</code> renderer and an offline PC asset cooker.
+          Powered directly by <code>BT3-Decompiled</code> / <code>Tenkaichi3Decomp</code> paired with
+          a native PICA200/<code>citro3d</code> renderer, stencil-masked BT3 HUD &amp; 64×64 portraits,
+          and <code>cook-all</code> one-shot offline asset cooking.
         </p>
       </article>
       <article class="card">
-        <h2>Hybrid Dual-Screen Controls</h2>
+        <h2>Dual-Screen Controls &amp; Menus</h2>
         <p>
-          Adapts the full 3D arena moveset to Old 3DS buttons with quick bottom-touchscreen
-          shortcuts for transformations, super modifiers, and secondary HUD readouts.
+          Adapts the full 3D arena moveset to Old 3DS buttons with a hierarchical bottom combat pad
+          for Specials/Transformations, graphical 3DS menus with live 3D preview, and touch pause.
         </p>
       </article>
     </section>
