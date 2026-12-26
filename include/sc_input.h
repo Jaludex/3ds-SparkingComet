@@ -64,16 +64,13 @@
 #define SC_CPAD_DEFAULT_MAX      156
 #define SC_PS2_STICK_CENTER      0x7Fu
 
+/* 4 tactile combat shortcuts on the 320x240 bottom screen (only commands missing physical Old 3DS buttons). */
 typedef enum ScTouchZoneId {
-    SC_TOUCH_TRANSFORM = 0, /* R3 (Transform / Fusion shortcut) */
-    SC_TOUCH_BLAST_1   = 1, /* L2 + Circle (Blast 1) */
-    SC_TOUCH_BLAST_2   = 2, /* L2 + Triangle (Blast 2 / Super) */
-    SC_TOUCH_ULTIMATE  = 3, /* L2 + Down + Triangle (Ultimate Blast) */
-    SC_TOUCH_ASCEND    = 4, /* R1 (Ascend) */
-    SC_TOUCH_DESCEND   = 5, /* R2 (Descend — missing shoulder button on Old 3DS) */
-    SC_TOUCH_GUARD     = 6, /* Circle (Guard / Quick block) */
-    SC_TOUCH_LOCKON    = 7, /* L1 (Lock-on / Search / Dragon Dash) */
-    SC_TOUCH_ZONE_COUNT = 8
+    SC_TOUCH_TRANSFORM = 0, /* R3 (Transform / Fusion) */
+    SC_TOUCH_SWITCH    = 1, /* L3 + R3 (Team / 5v5 Fighter Switch) */
+    SC_TOUCH_DESCEND   = 2, /* R2 (Descend — missing shoulder on Old 3DS) */
+    SC_TOUCH_SEARCH    = 3, /* L1 (Z-Search / Re-lock opponent) */
+    SC_TOUCH_ZONE_COUNT = 4
 } ScTouchZoneId;
 
 typedef struct ScTouchZone {
@@ -145,7 +142,13 @@ void sc_input_poll_3ds(ScInput3dsState *out);
 /*
  * Draw the bottom touchscreen shortcut grid directly into the depthless RGB8
  * bottom framebuffer (0 extra VRAM, no citro3d render target required).
+ * full_redraw=0 updates only changed cards (dirty-rect) to avoid frame drops on touch.
  */
+void sc_input_draw_touch_grid_bottom_ex(const ScInputConfig *cfg,
+                                        uint32_t active_zones_mask,
+                                        uint32_t ready_zones_mask,
+                                        int max_power,
+                                        int full_redraw);
 void sc_input_draw_touch_grid_bottom(const ScInputConfig *cfg, uint32_t active_zones_mask);
 #endif
 
