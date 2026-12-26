@@ -20,10 +20,12 @@
 #define OT_SLOT_COUNT   (OT_Z_SLOTS + 2u)
 #define OT_LAYER_COUNT  2u
 #define OT_ENTRY_COUNT  (OT_SLOT_COUNT * OT_LAYER_COUNT)
-#define OT_PRIM_BUF_SZ  0x73000u
-#define OT_MAX_TRIS     1024u
-#define OT_MAX_VERTS    (OT_MAX_TRIS * 3u)
-#define OT_MAX_BATCHES  128u
+#define OT_PRIM_BUF_SZ    0x73000u
+#define OT_SOFT_PKT_BYTES (32u * 1024u) /* ~230-260 packets max: caps heavy Ultimates at 30 FPS */
+#define OT_DRAW_BUDGET_TICKS (4500u * 268u) /* ~4.5 ms hard CPU budget for BtlTaskList_Draw */
+#define OT_MAX_TRIS       512u
+#define OT_MAX_VERTS      (OT_MAX_TRIS * 3u)
+#define OT_MAX_BATCHES    128u
 
 enum {
     OT_BLEND_ALPHA = 0,
@@ -72,6 +74,7 @@ extern uint32_t *gOtCur;
 extern void *gOtFirst;
 extern void *gOtZ;
 extern void *gOtLast;
+extern void *gScOtSoftLimit;
 extern void EftGfx_UpdateClipPlanes(void);
 extern void BtlTaskList_Draw(void *list);
 extern int32_t BattleSide_GetObjId(int32_t side);
@@ -625,9 +628,13 @@ static void ot_decode_packet(const ScOtPrim *pkt, uint32_t layer) {
             case 0x2u: { /* ST */
                 float s = u32_bits_to_f32((uint32_t)(val & 0xFFFFFFFFu));
                 float t = u32_bits_to_f32((uint32_t)(val >> 32));
-                if (cur_q > 1e-5f || cur_q < -1e-5f) {
-                    cur_u = s / cur_q;
-                    cur_v = t / cur_q;
+                if (cur_q == 1.0f) {
+                    cur_u = s;
+                    cur_v = t;
+                } else if (cur_q > 1e-5f || cur_q < -1e-5f) {
+                    float inv_q = 1.0f / cur_q;
+                    cur_u = s * inv_q;
+                    cur_v = t * inv_q;
                 } else {
                     cur_u = s;
                     cur_v = t;
@@ -726,19 +733,23 @@ uint32_t sc_vfx_draw_ot(const C3D_Mtx *ortho, int u_mvp_loc) {
         return 0u;
     }
 
-    /* Arm compact OT scratch (slots are already reset from init / previous frame). */
+    /* Arm compact OT scratch with soft packet budget to prevent 500+ pkt spikes. */
     gOtFirst = &g_ot_slots[0];
     gOtZ = &g_ot_slots[1];
     gOtLast = &g_ot_slots[OT_Z_SLOTS + 1u];
     gOtCur = (uint32_t *)g_ot_pkt_buf;
+    gScOtSoftLimit = (void *)(g_ot_pkt_buf + OT_SOFT_PKT_BYTES);
 
     u64 t0 = svcGetSystemTick();
     ((int32_t *)gBtlScene)[0x20 / 4] = 0; /* notFirstView = 0 */
     EftGfx_UpdateClipPlanes();
     /* Draw BtlScene layers 0..4, skipping L3[1] (gEftAuraMgrClass, ~5.4 ms software clipper)
-     * because fighter auras are rendered in 3D with depth testing by sc_vfx_draw (~0.08 ms). */
+     * and enforcing a 4.5 ms / 32 KiB soft budget so extreme Ultimates stay at 30 FPS. */
     void **layers = (void **)((uint8_t *)gBtlScene + 0x08u);
     for (uint32_t li = 0u; li < 5u; ++li) {
+        if ((void *)gOtCur >= gScOtSoftLimit || (svcGetSystemTick() - t0) >= OT_DRAW_BUDGET_TICKS) {
+            break;
+        }
         uint8_t *t = (uint8_t *)layers[li];
         if (t == NULL) {
             continue;
@@ -756,6 +767,9 @@ uint32_t sc_vfx_draw_ot(const C3D_Mtx *ortho, int u_mvp_loc) {
                 while (sub != NULL) {
                     uint8_t *snext = *(uint8_t **)((uint8_t *)sub + 0x30u);
                     if (sidx != 1u) {
+                        if ((void *)gOtCur >= gScOtSoftLimit || (svcGetSystemTick() - t0) >= OT_DRAW_BUDGET_TICKS) {
+                            break;
+                        }
                         uint8_t sbits = sub[0];
                         void **scls = *(void ***)((uint8_t *)sub + 0x28u);
                         if (scls != NULL && scls[5] != NULL && (sbits & 2u)) {
@@ -774,6 +788,7 @@ uint32_t sc_vfx_draw_ot(const C3D_Mtx *ortho, int u_mvp_loc) {
             }
         }
     }
+    gScOtSoftLimit = NULL;
     u64 t1 = svcGetSystemTick();
     g_vfx_stats.ot_btl_us = (uint32_t)(((t1 - t0) * 1000u) / 268112u);
 

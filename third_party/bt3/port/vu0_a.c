@@ -115,11 +115,19 @@ static uint32_t clampOut(float f, uint32_t signIfNan) {
 }
 
 uint32_t RefVu0_AddBits(uint32_t a, uint32_t b) {
+#if defined(__3DS__) && defined(SC_VU0_FAST_IEEE)
+    return f2u(u2f(a) + u2f(b));
+#else
     return clampOut(clampIn(a) + clampIn(b), a & SIGN);
+#endif
 }
 
 uint32_t RefVu0_MulBits(uint32_t a, uint32_t b) {
+#if defined(__3DS__) && defined(SC_VU0_FAST_IEEE)
+    return f2u(u2f(a) * u2f(b));
+#else
     return clampOut(clampIn(a) * clampIn(b), (a ^ b) & SIGN);
+#endif
 }
 
 uint32_t RefVu0_DivBits(uint32_t a, uint32_t b) {

@@ -631,6 +631,7 @@ void PortTbo_SpecDraw(void) {}
 int Port_AspectMilli(void) { return 1333; }
 int Port_PageAspectMilli(void) { return 1333; }
 static float g_port_wide_factor = 1.0f;
+void *gScOtSoftLimit = NULL;
 void sc_bt3_set_wide_factor(float factor) { g_port_wide_factor = (factor > 0.5f) ? factor : 1.0f; }
 float Port_WideFactor(void) { return g_port_wide_factor; }
 int Port_ClashLog(void) { return 0; }
