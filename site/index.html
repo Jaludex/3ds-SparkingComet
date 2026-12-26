@@ -3,60 +3,221 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>3ds-SparkingComet — Old 3DS Combat Engine Port</title>
+  <meta name="theme-color" content="#1565c0">
+  <title>Sparking Comet — Native Old 3DS Port of Budokai Tenkaichi 3</title>
+  <meta name="description" content="A native Old Nintendo 3DS / 2DS port of the Dragon Ball Z: Budokai Tenkaichi 3 combat engine in C11 and PICA200, running at locked 30 FPS.">
+  <link rel="icon" type="image/png" href="assets/favicon-32.png">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700&family=Russo+One&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="style.css">
 </head>
 <body>
-  <header class="hero">
-    <p class="eyebrow">Old Nintendo 3DS / 2DS · Native C11 + PICA200</p>
-    <h1>3ds-SparkingComet</h1>
-    <p class="lead">
-      A native Old 3DS port and visual demake of the <em>Dragon Ball Z: Budokai Tenkaichi 3</em>
-      combat engine, designed for smooth 30 FPS battles against CPU and future local wireless play.
-    </p>
-    <div class="cta-row">
-      <a class="btn primary" href="https://github.com/Jaludex/3ds-SparkingComet">View on GitHub</a>
-      <a class="btn" href="https://github.com/Jaludex/3ds-SparkingComet/releases">Releases</a>
-    </div>
+  <div class="hero-backdrop" aria-hidden="true"></div>
+
+  <header class="topbar">
+    <a class="brand" href="#">
+      <img class="brand-orb" src="assets/logo-orb.png" alt="Sparking Comet 3-Star Blue Orb" width="38" height="38">
+      <span class="brand-name">Sparking Comet</span>
+      <span class="badge">v0.2.0-dev</span>
+    </a>
+    <nav aria-label="Main navigation">
+      <a href="#features">Features</a>
+      <a href="#start">Get Started</a>
+      <a href="#faq">FAQ</a>
+      <a class="nav-cta" href="https://github.com/Jaludex/3ds-SparkingComet">GitHub ↗</a>
+    </nav>
   </header>
 
-  <main class="container">
-    <section class="grid">
-      <article class="card">
-        <h2>Built for Old 3DS</h2>
-        <p>
-          Engineered around the original console's strict 64 MiB FCRAM and 6 MiB VRAM budgets,
-          targeting crisp 400×240 2D mono combat at the game's native 30 FPS tick rate.
+  <section class="hero">
+    <div class="hero-emblem">
+      <img class="hero-orb" src="assets/logo-orb.png" alt="" width="112" height="112">
+      <h1>Sparking Comet</h1>
+    </div>
+
+    <p class="tagline">Budokai Tenkaichi 3, reborn natively for Nintendo 3DS.</p>
+
+    <p class="intro">
+      A native C11 + <code>citro3d</code> port of the PlayStation 2 combat engine, engineered from the
+      ground up for Old 3DS memory budgets with cel-shaded 3D battles at locked 30 FPS, dual-screen
+      controls, and an offline PC asset cooker.
+    </p>
+
+    <div class="actions">
+      <a class="button primary" href="https://github.com/Jaludex/3ds-SparkingComet/releases">Download Releases</a>
+      <a class="button secondary" href="https://github.com/Jaludex/3ds-SparkingComet">View on GitHub</a>
+    </div>
+
+    <p class="platforms">
+      <span>Old 3DS &amp; 2DS</span>·<span>New 3DS</span>·<span>Azahar</span>·<span>GNU AGPL v3.0</span>
+    </p>
+  </section>
+
+  <main class="page">
+    <section class="content" id="features">
+      <div class="section-label">WHAT'S INSIDE</div>
+      <div class="section-body">
+        <h2>Built for real Old 3DS hardware</h2>
+        <p class="section-lead">
+          No emulation layers. The original combat simulation runs directly on ARMv6K while PICA200
+          renders cel-shaded fighters, anime ink outlines, beams, and destructible arenas within 6 MiB VRAM.
         </p>
-      </article>
-      <article class="card">
-        <h2>Authentic Combat Engine</h2>
-        <p>
-          Powered by the matching C decompilation of the PlayStation 2 release paired with a
-          native PICA200/<code>citro3d</code> renderer and an offline PC asset cooker.
-        </p>
-      </article>
-      <article class="card">
-        <h2>Hybrid Dual-Screen Controls</h2>
-        <p>
-          Adapts the full 3D arena moveset to Old 3DS buttons with quick bottom-touchscreen
-          shortcuts for transformations, super modifiers, and secondary HUD readouts.
-        </p>
-      </article>
+
+        <div class="card-grid">
+          <article class="feature-card">
+            <span class="card-kicker">Performance</span>
+            <h3>Locked 30 FPS on Old 3DS</h3>
+            <p>
+              Tuned for 64 MiB FCRAM and 6 MiB VRAM with adaptive ETC1 texture budgets, O(1)
+              in-battle transformations, and async SD streaming.
+            </p>
+          </article>
+
+          <article class="feature-card">
+            <span class="card-kicker">Engine</span>
+            <h3>Authentic BT3 Combat</h3>
+            <p>
+              Powered by matching C decompilation from <em>BT3-Decompiled</em> and
+              <em>Tenkaichi3Decomp</em> — real physics, hitboxes, Ki blasts, beams, and facial expressions.
+            </p>
+          </article>
+
+          <article class="feature-card">
+            <span class="card-kicker">Controls</span>
+            <h3>Dual-Screen Combat Pad</h3>
+            <p>
+              Full moveset mapped to Old 3DS buttons with a tactile bottom-screen pad for
+              Transformations, 5v5 Switch, Descend, and Z-Search, plus custom 3DS button prompts.
+            </p>
+          </article>
+
+          <article class="feature-card">
+            <span class="card-kicker">Content</span>
+            <h3>Full Roster &amp; Audio Stream</h3>
+            <p>
+              Supports all 161 fighters, 188 alternate costumes, 35 stages, English ADX voices,
+              announcer lines, and stereo looping BT3 BGM via <code>ndsp</code>.
+            </p>
+          </article>
+
+          <article class="feature-card">
+            <span class="card-kicker">Setup</span>
+            <h3>Visual Offline Cooker</h3>
+            <p>
+              Guided desktop GUI (<code>cook_gui.py</code>) verifies your legal USA disc image and
+              packs models, textures, sim data, and audio straight to your SD card.
+            </p>
+          </article>
+
+          <article class="feature-card">
+            <span class="card-kicker">Multiplayer · WIP</span>
+            <h3>Local Wireless Lockstep</h3>
+            <p>
+              Deterministic 30 Hz <code>nwm:UDS</code> transport verified over 5,400-frame loopback
+              stress tests with zero desyncs — wiring into the menu lobby next.
+            </p>
+          </article>
+        </div>
+      </div>
     </section>
 
-    <section class="notice">
-      <h2>Bring Your Own Disc</h2>
-      <p>
-        <strong>3ds-SparkingComet</strong> contains no copyrighted game files. Preparing playable
-        data requires your own legally obtained USA PlayStation 2 disc image (<code>SLUS-21678</code>)
-        processed locally with the offline cooker.
-      </p>
+    <section class="content" id="start">
+      <div class="section-label">START PLAYING</div>
+      <div class="section-body">
+        <h2>Getting started in 3 steps</h2>
+        <ol class="setup-steps">
+          <li>
+            <span class="step-num">01</span>
+            <div>
+              <h3>Prepare your console or emulator</h3>
+              <p>
+                Works on any Nintendo 3DS / 2DS family console with Homebrew Launcher (<code>.3dsx</code>)
+                or FBI (<code>.cia</code>), as well as the <strong>Azahar</strong> emulator on desktop.
+              </p>
+            </div>
+          </li>
+          <li>
+            <span class="step-num">02</span>
+            <div>
+              <h3>Provide your own USA PS2 disc image</h3>
+              <p>
+                <strong>Sparking Comet</strong> ships zero copyrighted assets. You need your own
+                legally obtained USA PlayStation 2 ISO of <em>Dragon Ball Z: Budokai Tenkaichi 3</em>
+                (<code>SLUS-21678</code>).
+              </p>
+            </div>
+          </li>
+          <li>
+            <span class="step-num">03</span>
+            <div>
+              <h3>Cook assets to your SD card</h3>
+              <p>
+                Run <code>python3 tools/cook_gui.py</code> (or <code>tools/cooker.py cook-all</code>),
+                select your ISO and <code>sdmc:/3ds/SparkingComet</code>, choose Curated or Full
+                Roster, and launch the game.
+              </p>
+            </div>
+          </li>
+        </ol>
+
+        <div class="actions left">
+          <a class="button primary" href="https://github.com/Jaludex/3ds-SparkingComet#readme">Read Setup Guide</a>
+          <a class="button secondary" href="https://github.com/Jaludex/3ds-SparkingComet/releases">Check Releases</a>
+        </div>
+      </div>
+    </section>
+
+    <section class="content" id="faq">
+      <div class="section-label">QUESTIONS</div>
+      <div class="section-body">
+        <h2>Frequently asked questions</h2>
+
+        <details open>
+          <summary>Is Sparking Comet free and legal?</summary>
+          <p>
+            Yes. Sparking Comet is free, open-source homebrew software licensed under
+            <strong>GNU AGPL v3.0</strong>. No game assets, audio, or copyrighted files are
+            distributed — everything is extracted locally from your own legal copy of the game.
+          </p>
+        </details>
+
+        <details>
+          <summary>Which version of the PS2 disc is supported?</summary>
+          <p>
+            The offline cooker verifies and supports the unmodified USA PlayStation 2 release
+            (<code>SLUS-21678</code>) by SHA-1 hash before cooking.
+          </p>
+        </details>
+
+        <details>
+          <summary>Does it require a New 3DS?</summary>
+          <p>
+            No. Every VRAM, FCRAM, polygon, and audio budget is engineered specifically around the
+            original <strong>Old 3DS / Old 2DS</strong> hardware (64 MiB FCRAM, 6 MiB VRAM).
+          </p>
+        </details>
+
+        <details>
+          <summary>How much SD card space do I need?</summary>
+          <p>
+            The curated starter roster (7 stages, 17 fighters) uses around <strong>220 MiB</strong>,
+            while the full BT3 roster (35 stages, 161 fighters, 188 alternate costumes, full voice
+            and BGM packs) takes roughly <strong>2.0 GiB</strong>.
+          </p>
+        </details>
+      </div>
     </section>
   </main>
 
-  <footer>
-    <p>Licensed under GNU AGPL v3.0 · Independent preservation &amp; homebrew project</p>
+  <footer class="footer">
+    <div class="footer-brand">
+      <img src="assets/logo-orb.png" alt="" width="30" height="30">
+      <div>
+        <strong>3ds-SparkingComet</strong>
+        <p>By Jaludex &amp; Kiwiezzz · Based on BT3-Decompiled &amp; Tenkaichi3Decomp · GNU AGPL v3.0</p>
+      </div>
+    </div>
+    <a class="footer-link" href="https://github.com/Jaludex/3ds-SparkingComet">github.com/Jaludex/3ds-SparkingComet ↗</a>
   </footer>
 </body>
 </html>
