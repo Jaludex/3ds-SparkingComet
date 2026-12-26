@@ -261,6 +261,12 @@ void Res_RelocateOffsets(TexFile **out, u8 *base, TexFile *hdr) {
 /* Queues the upload of a texture's pixels to GS block `tbp`. */
 void Tex_UploadPixels(TexEntry *e, s32 tbp) {
     if (e->pixOfs != 0) {
+#ifdef __3DS__
+        {
+            extern void Sc_MenuTexUploadPixelsHook(const void *tex_entry, s32 tbp);
+            Sc_MenuTexUploadPixelsHook(e, tbp);
+        }
+#endif
         gTexBltPacket.bitbltbuf = ((s64)tbp << 32) | ((u64)e->pixBlt << 48);
         Dma_AddData(&gTexBltPacket, sizeof(TexBltPacket));
         Dma_AddRef(e->pix, e->pixSize);
@@ -270,6 +276,12 @@ void Tex_UploadPixels(TexEntry *e, s32 tbp) {
 /* Queues the upload of a texture's CLUT to GS block `cbp`. */
 void Tex_UploadClut(TexEntry *e, s32 cbp) {
     if (e->clutOfs != 0) {
+#ifdef __3DS__
+        {
+            extern void Sc_MenuTexUploadClutHook(const void *tex_entry, s32 cbp);
+            Sc_MenuTexUploadClutHook(e, cbp);
+        }
+#endif
         gTexBltPacket.bitbltbuf = ((s64)cbp << 32) | ((u64)e->clutBlt << 48);
         Dma_AddData(&gTexBltPacket, sizeof(TexBltPacket));
         Dma_AddRef(e->clut, e->clutSize);

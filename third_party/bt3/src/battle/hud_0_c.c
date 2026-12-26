@@ -79,6 +79,19 @@ s32 BtlText_IsOnScreen(s32 x0, s32 y0, s32 x1, s32 y1) {
  */
 void BtlText_PutSprite(u64 **pkt, s32 x0, s32 y0, s32 x1, s32 y1, s32 u0, s32 v0, s32 u1, s32 v1, u32 color,
                        s32 part) {
+#ifdef __3DS__
+    {
+        extern s32 Sc_MenuBtlSpriteHook(const void *pix_entry, const void *clut_entry,
+                                        s32 x0, s32 y0, s32 x1, s32 y1,
+                                        s32 u0, s32 v0, s32 u1, s32 v1, u32 rgba);
+        BtlMenuWork *w = BtlMenu_GetWork();
+        if (w != NULL && w->tex != NULL &&
+            Sc_MenuBtlSpriteHook(&w->tex->ent[part], &w->tex->ent[part],
+                                 x0, y0, x1, y1, u0, v0, u1, v1, color)) {
+            return;
+        }
+    }
+#endif
     x0 += 0x700;
     x1 += 0x700;
     y0 += 0x720;
@@ -119,6 +132,12 @@ u64 BtlText_GetTex0(s32 part) {
 
 /* Writes SCISSOR_1 for a clip rectangle (inclusive pixel bounds). */
 void BtlText_PutScissor(u64 **pkt, s32 x0, s32 y0, s32 x1, s32 y1) {
+#ifdef __3DS__
+    {
+        extern void Sc_MenuScissorHook(s32 x0, s32 y0, s32 x1, s32 y1);
+        Sc_MenuScissorHook(x0, y0, x1, y1);
+    }
+#endif
     (*pkt)[0] = 0x1000000000008001;
     (*pkt)[1] = 0xE;
     *pkt += 2;

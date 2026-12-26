@@ -1580,6 +1580,12 @@ void BattleSetup_SetRule(s32 screenMode, s32 mode, s32 bgm, s32 timeLimit, s32 a
 #endif
     rule->stage = stage;
     rule->curStage = stage;
+#ifdef __3DS__
+    {
+        extern void Sc_OnBattleSetupRule(s32, s32, s32, s32, s32, s32);
+        Sc_OnBattleSetupRule(screenMode, mode, rule->bgm, timeLimit, announcer, stage);
+    }
+#endif
 }
 
 /* Sets one side: who controls it, pad, team size, options, lead member and usable characters. */
@@ -1594,6 +1600,12 @@ void BattleSetup_SetSide(s32 sideNo, s32 control, s32 pad, s32 memberCount, s32 
     side->unk1FC = unk1FC;
     side->lead = lead;
     BattleSetup_InitCharaBits(&side->charaBits, bits);
+#ifdef __3DS__
+    {
+        extern void Sc_OnBattleSetupSide(s32, s32);
+        Sc_OnBattleSetupSide(sideNo, control);
+    }
+#endif
 }
 
 /* Sets one team member from 0-based item ids stored in 32-bit words. */
@@ -1608,12 +1620,24 @@ void BattleSetup_SetMemberByItemIds(s32 sideNo, s32 idx, s32 chara, s32 costume,
         items.id[i] = *(u16 *)&itemIds[i] + 1;
     }
     BtlMember_Init(m, chara, costume, variant, cpuLevel, health, &items);
+#ifdef __3DS__
+    {
+        extern void Sc_OnBattleSetupMember(s32, s32, s32, s32, s32);
+        Sc_OnBattleSetupMember(sideNo, idx, chara, costume, cpuLevel);
+    }
+#endif
 }
 
 /* Sets one team member (items: 1-based u16 ids or NULL). */
 void BattleSetup_SetMember(s32 sideNo, s32 idx, s32 chara, s32 costume, s32 variant, s32 cpuLevel, f32 health,
                            BattleItemSet *items) {
     BtlMember_Init(Member(sideNo, idx), chara, costume, variant, cpuLevel, health, items);
+#ifdef __3DS__
+    {
+        extern void Sc_OnBattleSetupMember(s32, s32, s32, s32, s32);
+        Sc_OnBattleSetupMember(sideNo, idx, chara, costume, cpuLevel);
+    }
+#endif
 }
 
 /* Sets entry idx of the opponent pool and the pool size. */

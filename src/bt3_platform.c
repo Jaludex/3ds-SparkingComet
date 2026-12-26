@@ -119,12 +119,24 @@ uint64_t sc_bt3_rng_digest(void) {
 /* ---- Frame hook for headless simulation & 3DS draw pacing ---- */
 
 static ScFrameHookFn g_frame_hook = NULL;
+static ScMenuFrameHookFn g_menu_frame_hook = NULL;
 static int32_t g_frame_limit = 0;
 static int g_skip_draw = 0;
 static int32_t g_frames_run = 0;
 
 void sc_bt3_set_frame_hook(ScFrameHookFn fn) {
     g_frame_hook = fn;
+}
+
+void sc_bt3_set_menu_frame_hook(ScMenuFrameHookFn fn) {
+    g_menu_frame_hook = fn;
+}
+
+int32_t Sc_MenuEndFrameHook(int32_t vsyncs) {
+    if (g_menu_frame_hook != NULL) {
+        return g_menu_frame_hook(vsyncs);
+    }
+    return 0;
 }
 
 void sc_bt3_set_frame_limit(int32_t max_frames, int skip_draw) {
@@ -345,7 +357,16 @@ int32_t ADXF_Stop(void *hn) {
     return 0;
 }
 
-/* ---- CRI ADXM / ADXT audio stream stubs (ndsp backend comes in Phase 3) ---- */
+/* ---- CRI ADXM / ADXT audio stream state machine (for menu voices & Adx_StopAll) ---- */
+
+typedef struct ScAdxtChan {
+    int32_t stat;   /* 0 = STOP, 3 = PLAYING, 5 = PLAYEND */
+    int32_t ticks;
+    int32_t vol;
+} ScAdxtChan;
+
+static ScAdxtChan g_adxt_chans[8];
+static uint32_t g_adxt_next = 0u;
 
 void ADXM_ExecMain(void) {}
 void ADXM_WaitVsync(void) {
@@ -354,16 +375,66 @@ void ADXM_WaitVsync(void) {
         g_vsync_handler(0);
     }
 }
-void ADXT_Stop(void *adxt) { (void)adxt; }
-int32_t ADXT_GetStat(void *adxt) { (void)adxt; return 0; }
+void ADXT_Stop(void *adxt) {
+    ScAdxtChan *c = (ScAdxtChan *)adxt;
+    if (c != NULL) {
+        c->stat = 0; /* ADXT_STAT_STOP */
+        c->ticks = 0;
+    }
+}
+int32_t ADXT_GetStat(void *adxt) {
+    ScAdxtChan *c = (ScAdxtChan *)adxt;
+    if (c == NULL) {
+        return 0;
+    }
+    if (c->stat == 3) {
+        if (c->ticks > 0) {
+            c->ticks--;
+        } else {
+            c->stat = 5; /* ADXT_STAT_PLAYEND so DuelMenu_UpdateStart advances naturally */
+        }
+    }
+    return c->stat;
+}
 void ADXT_Pause(void *adxt, int32_t sw) { (void)adxt; (void)sw; }
-void ADXT_SetOutVol(void *adxt, int32_t vol) { (void)adxt; (void)vol; }
-int32_t ADXT_GetOutVol(void *adxt) { (void)adxt; return 0; }
+void ADXT_SetOutVol(void *adxt, int32_t vol) {
+    ScAdxtChan *c = (ScAdxtChan *)adxt;
+    if (c != NULL) {
+        c->vol = vol;
+    }
+}
+int32_t ADXT_GetOutVol(void *adxt) {
+    ScAdxtChan *c = (ScAdxtChan *)adxt;
+    return c != NULL ? c->vol : 0;
+}
 void ADXT_SetOutPan(void *adxt, int32_t chan, int32_t pan) { (void)adxt; (void)chan; (void)pan; }
-void ADXT_StartAfs(void *adxt, int32_t patid, int32_t fid) { (void)adxt; (void)patid; (void)fid; }
-void ADXT_StartFname(void *adxt, char *fname) { (void)adxt; (void)fname; }
-void ADXT_Init(void) {}
-void *ADXT_Create(int32_t maxnch, void *work, int32_t worksize) { (void)maxnch; (void)work; (void)worksize; return NULL; }
+void ADXT_StartAfs(void *adxt, int32_t patid, int32_t fid) {
+    (void)patid; (void)fid;
+    ScAdxtChan *c = (ScAdxtChan *)adxt;
+    if (c != NULL) {
+        c->stat = 3;
+        c->ticks = 18;
+    }
+}
+void ADXT_StartFname(void *adxt, char *fname) {
+    (void)fname;
+    ScAdxtChan *c = (ScAdxtChan *)adxt;
+    if (c != NULL) {
+        c->stat = 3;
+        c->ticks = 18;
+    }
+}
+void ADXT_Init(void) {
+    memset(g_adxt_chans, 0, sizeof(g_adxt_chans));
+    g_adxt_next = 0u;
+}
+void *ADXT_Create(int32_t maxnch, void *work, int32_t worksize) {
+    (void)maxnch; (void)work; (void)worksize;
+    ScAdxtChan *c = &g_adxt_chans[g_adxt_next & 7u];
+    g_adxt_next++;
+    memset(c, 0, sizeof(*c));
+    return c;
+}
 void ADXT_SetReloadSct(void *adxt, int32_t nsct) { (void)adxt; (void)nsct; }
 void ADXT_SetSvrFreq(void *adxt, int32_t freq) { (void)adxt; (void)freq; }
 void ADXT_SetOutputMono(int32_t flag) { (void)flag; }
@@ -549,6 +620,7 @@ int Port_MenuFree(int on) { (void)on; return 0; }
 int Port_MenuPageFree(int on) { (void)on; return 0; }
 int Port_MenuParkedClip(const char *name, int top) { (void)name; (void)top; return 0; }
 int Port_MenuReelShift(void) { return 0; }
+int Port_MenuMessageX(void) { return 0; }
 int Port_MenuVsHalf(int on) { (void)on; return 0; }
 void PortA11y_FontText(int32_t kind, int32_t arg, int32_t flags) { (void)kind; (void)arg; (void)flags; }
 void PortQuit_Draw(void) {}
@@ -640,6 +712,66 @@ int32_t Sc_HudQuadHook(const void *res, int32_t tex_idx, int32_t tex_w, int32_t 
     }
     return 0;
 }
+
+/* ---- Weak default stubs for 3DS menu/loading hooks (overridden by sc_menu_* / main_3ds) ---- */
+
+__attribute__((weak)) void Sc_MenuTexUploadPixelsHook(const void *tex_entry, int32_t tbp) {
+    (void)tex_entry; (void)tbp;
+}
+__attribute__((weak)) void Sc_MenuTexUploadClutHook(const void *tex_entry, int32_t cbp) {
+    (void)tex_entry; (void)cbp;
+}
+__attribute__((weak)) void Sc_MenuScissorHook(int32_t x0, int32_t y0, int32_t x1, int32_t y1) {
+    (void)x0; (void)y0; (void)x1; (void)y1;
+}
+__attribute__((weak)) int32_t Sc_MenuFlashQuadHook(const void *flash_tex, const void *flash_quad) {
+    (void)flash_tex; (void)flash_quad;
+    return 0;
+}
+__attribute__((weak)) int32_t Sc_MenuSpritePictureHook(const void *sprite_res, int32_t x, int32_t y, int32_t alpha) {
+    (void)sprite_res; (void)x; (void)y; (void)alpha;
+    return 0;
+}
+__attribute__((weak)) int32_t Sc_MenuSpriteListHook(const void *sprite_res, int32_t x, int32_t y, const void *load_list) {
+    (void)sprite_res; (void)x; (void)y; (void)load_list;
+    return 0;
+}
+__attribute__((weak)) int32_t Sc_MenuBtlSpriteHook(const void *pix_entry, const void *clut_entry,
+                                                   int32_t x0, int32_t y0, int32_t x1, int32_t y1,
+                                                   int32_t u0, int32_t v0, int32_t u1, int32_t v1,
+                                                   uint32_t rgba) {
+    (void)pix_entry; (void)clut_entry;
+    (void)x0; (void)y0; (void)x1; (void)y1;
+    (void)u0; (void)v0; (void)u1; (void)v1;
+    (void)rgba;
+    return 0;
+}
+__attribute__((weak)) int32_t Sc_MenuFontSpriteHook(int32_t x0, int32_t y0, int32_t x1, int32_t y1,
+                                                    int32_t u0, int32_t v0, int32_t u1, int32_t v1,
+                                                    uint32_t rgba, uint64_t tex0) {
+    (void)x0; (void)y0; (void)x1; (void)y1;
+    (void)u0; (void)v0; (void)u1; (void)v1;
+    (void)rgba; (void)tex0;
+    return 0;
+}
+__attribute__((weak)) int32_t Sc_MenuColorFadeHook(int32_t r, int32_t g, int32_t b, int32_t a) {
+    (void)r; (void)g; (void)b; (void)a;
+    return 0;
+}
+__attribute__((weak)) void Sc_OnBattleSetupRule(int32_t screen_mode, int32_t mode, int32_t bgm,
+                                                int32_t time_limit, int32_t announcer, int32_t stage) {
+    (void)screen_mode; (void)mode; (void)bgm;
+    (void)time_limit; (void)announcer; (void)stage;
+}
+__attribute__((weak)) void Sc_OnBattleSetupSide(int32_t side_no, int32_t control) {
+    (void)side_no; (void)control;
+}
+__attribute__((weak)) void Sc_OnBattleSetupMember(int32_t side_no, int32_t idx, int32_t chara,
+                                                  int32_t costume, int32_t cpu_level) {
+    (void)side_no; (void)idx; (void)chara; (void)costume; (void)cpu_level;
+}
+__attribute__((weak)) void Sc_LoadingBegin(void) {}
+__attribute__((weak)) void Sc_LoadingEnd(void) {}
 
 /* ---- Unreferenced PS2 SDK / CRI middleware table-entry placeholders ---- */
 

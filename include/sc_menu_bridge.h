@@ -1,0 +1,61 @@
+#ifndef SPARKING_SC_MENU_BRIDGE_H
+#define SPARKING_SC_MENU_BRIDGE_H
+
+#include <stdint.h>
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+/*
+ * Bridge between BT3's decompiled menu overlay (libbt3menu.a) and the 3DS host shell.
+ *
+ * - Provides weak fallback stubs for menu modes not yet imported (MainMenu, TeamSel,
+ *   Dragon History, Tournament, Training, etc.) so future modes plug in automatically.
+ * - Populates gSaveData->{charaBits, stageBits, bgmBits} dynamically from cooked
+ *   assets on SDMC so CharSel's ChrGrid_Build / StgGrid_ApplyUnlocks natively enable
+ *   only implemented fighters/forms/stages and lock the rest without custom UI hacks.
+ * - Captures the exact BattleSetup choices written by CharSel_Run before Battle_Main.
+ */
+
+typedef struct ScMenuBattleSelection {
+    int32_t valid;
+    int32_t stage_id;
+    int32_t bgm_id;
+    int32_t time_limit;
+    int32_t announcer;
+    int32_t screen_mode;
+    int32_t mode;
+    int32_t side_ctrl[2];
+    int32_t chara[2];
+    int32_t costume[2];
+    int32_t cpu_level[2];
+} ScMenuBattleSelection;
+
+/* Returns 1 if a BT3 progress mode (1..70) is currently implemented and enabled. */
+int32_t Sc_MenuModeEnabled(int32_t mode);
+
+/* Configure gProgress so Progress_Main boots directly into the requested mode (38 = DuelMenu). */
+void sc_menu_bridge_set_boot_mode(int32_t mode);
+
+/* Scan base_sd_dir for cooked fighter_%03d.scmdl and stage_%02d.scstg and update gSaveData bits. */
+void sc_menu_bridge_sync_unlocks(const char *base_sd_dir,
+                                 uint32_t *out_fighters,
+                                 uint32_t *out_stages);
+
+/* Hooks called from BattleSetup_SetRule / SetSide / SetMember so 3DS knows which cooked assets to load. */
+void Sc_OnBattleSetupRule(int32_t screen_mode, int32_t mode, int32_t bgm,
+                          int32_t time_limit, int32_t announcer, int32_t stage);
+void Sc_OnBattleSetupSide(int32_t side_no, int32_t control);
+void Sc_OnBattleSetupMember(int32_t side_no, int32_t idx, int32_t chara,
+                            int32_t costume, int32_t cpu_level);
+
+/* Clear / read the captured selection after Progress_Main returns. */
+void sc_menu_bridge_clear_selection(void);
+void sc_menu_bridge_get_selection(ScMenuBattleSelection *out);
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif /* SPARKING_SC_MENU_BRIDGE_H */

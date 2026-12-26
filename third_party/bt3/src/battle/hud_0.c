@@ -520,10 +520,22 @@ s32 PauseMenu_Update(s32 pad, s32 which) {
             }
             break;
         case 0x17:
+#ifdef __3DS__
+            /* Save Replay Data not implemented yet: safe no-op with buzz SFX. */
+            Snd_PlaySe(1, 7);
+            BtlMenu_SetPicked(menu, 0x17, 0);
+#else
             set(BTL_RESULT_ABORT, 0x1000);
+#endif
             break;
         case 0x18:
+#ifdef __3DS__
+            /* View Replay Data not implemented yet: safe no-op with buzz SFX. */
+            Snd_PlaySe(1, 7);
+            BtlMenu_SetPicked(menu, 0x18, 0);
+#else
             set(BTL_RESULT_ABORT, 0x10000);
+#endif
             break;
         case 0x19:
             set(BTL_RESULT_ABORT, 0x10000);

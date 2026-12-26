@@ -708,22 +708,24 @@ def _cmd_cook_scdb(args: argparse.Namespace) -> int:
 
 
 def sim_roster_file_ids(stages: list[int] | tuple[int, ...], charas: list[int] | tuple[int, ...]) -> list[int]:
-    """Return the sorted global AFS file_id list needed for battle simulation across stages & fighters."""
+    """Return the sorted global AFS file_id list needed for battle & menu simulation across stages & fighters."""
     ids = {
-        2, 3, 4, 5, 6, 0x14A, 0x14B,
-        0x3C1, 0x3C2, 0x3C3,
-        0x1BF, 0x1C0,
+        2, 3, 4, 5, 6, 0x14A, 0x14B, 0x14C,
+        0x3C0, 0x3C1, 0x3C2, 0x3C3,
+        0x1BF, 0x1C0, 0x1C1,
+        0x39A,  # 0x2F9 + 0xA1 (Random portrait in CharSel)
     }
     for stage in stages:
-        ids.update((0x14E + stage, 0x171 + stage, 0x198 + stage))
+        ids.update((0x14E + stage, 0x171 + stage, 0x198 + stage, 0x39D + stage))
     chara_set = set(charas)
     if 1 in chara_set:
         chara_set.add(2)  # SSJ Goku (Mid) backup in case CPU transforms.
     for c in chara_set:
         ids.update((
             8 + c * 2, 8 + c * 2 + 1,
-            0x590 + c * 10, 0x591 + c * 10,
-            0x594 + c * 10, 0x595 + c * 10,
+            0x2F9 + c,  # CharSel large portrait bust
+            0x590 + c * 10, 0x591 + c * 10, 0x592 + c * 10, 0x593 + c * 10,
+            0x594 + c * 10, 0x595 + c * 10, 0x596 + c * 10, 0x597 + c * 10,
             0x598 + c * 10, 0x599 + c * 10,
             0xBDA + c, 0xC7B + c,
         ))
@@ -775,7 +777,11 @@ def cook_roster_audio(
     import cook_audio
 
     out_dir.mkdir(parents=True, exist_ok=True)
-    jobs: list[tuple[int, pathlib.Path]] = [(0x14A, out_dir / "sfx_common.scaud")]
+    jobs: list[tuple[int, pathlib.Path]] = [
+        (0x14A, out_dir / "sfx_common.scaud"),
+        (0x14B, out_dir / "sfx_sys.scaud"),
+        (0x14C, out_dir / "sfx_menu.scaud"),
+    ]
     for stage in stage_ids:
         jobs.append((0x14E + stage, out_dir / f"sfx_stage_{stage:02d}.scaud"))
     for cid in fighter_ids:
