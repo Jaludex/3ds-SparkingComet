@@ -409,13 +409,15 @@ static int gs_upload_packet_to_buf(uint8_t *mem, uint32_t mem_bytes,
 
 /* ---- Dynamic LRU texture cache (RGBA4444 PICA200 textures, freed before battle) ---- */
 
-#define SC_MGFX_CACHE_SLOTS 96u
+#define SC_MGFX_CACHE_SLOTS 256u
 #define SC_MGFX_VRAM_CAP    (3u * 1024u * 1024u) /* Keep VRAM usage well under 3.5 MiB */
 
 typedef struct ScMenuTexSlot {
     int            used;
     const void    *pix_ptr;
     const void    *clut_ptr;
+    uint64_t       tex0;
+    uint32_t       cbp_csa;
     uint64_t       content_hash;
     uint32_t       last_frame;
     uint16_t       orig_w;
@@ -427,11 +429,14 @@ typedef struct ScMenuTexSlot {
     C3D_Tex        tex;
 } ScMenuTexSlot;
 
-static ScMenuTexSlot g_tex_cache[SC_MGFX_CACHE_SLOTS];
-static uint32_t      g_cache_vram_bytes  = 0u;
-static uint32_t      g_cache_fcram_bytes = 0u;
-static uint32_t      g_cache_fcram_cap   = 3584u * 1024u; /* 3.5 MiB default in menus */
+static ScMenuTexSlot  g_tex_cache[SC_MGFX_CACHE_SLOTS];
+static ScMenuTexSlot *g_last_slot        = NULL;
+static uint32_t       g_cache_vram_bytes  = 0u;
+static uint32_t       g_cache_fcram_bytes = 0u;
+static uint32_t       g_cache_fcram_cap   = 5120u * 1024u; /* 5.0 MiB default in menus */
+static uint32_t       g_cache_high_water  = 0u;
 static uint32_t      g_frame_seq         = 1u;
+static int           g_gpu_synced_frame  = 0;
 
 /* Fast content fingerprint so overwritten portrait/stage buffers invalidate cache immediately. */
 static uint64_t hash_tex_content(const Bt3TexEntry *pix_e, const Bt3TexEntry *clut_e,
@@ -477,7 +482,13 @@ static void free_tex_slot(ScMenuTexSlot *slot) {
     if (!slot->used) {
         return;
     }
-    C3D_FrameSync();
+    if (g_last_slot == slot) {
+        g_last_slot = NULL;
+    }
+    if (!g_gpu_synced_frame) {
+        C3D_FrameSync();
+        g_gpu_synced_frame = 1;
+    }
     C3D_TexBind(0, NULL);
     C3D_TexDelete(&slot->tex);
     if (slot->in_vram) {
@@ -529,17 +540,42 @@ static ScMenuTexSlot *cache_get_or_decode(const Bt3TexEntry *pix_e,
     }
     uint32_t csa = use_csa_override ? (csa_override & 0x1Fu)
                                     : (uint32_t)((pix_e->tex0 >> 56) & 0x1Fu);
-    uint64_t hash = hash_tex_content(pix_e, clut_e, cbp_delta, csa);
+    uint32_t cbp_csa = (cbp_delta << 8) | csa;
 
+    /* O(1) same-frame fast path (e.g. consecutive font glyphs / repeated sprites). */
+    if (g_last_slot != NULL && g_last_slot->used &&
+        g_last_slot->last_frame == g_frame_seq &&
+        g_last_slot->pix_ptr == pix_e->pix &&
+        g_last_slot->clut_ptr == clut_e->clut &&
+        g_last_slot->tex0 == pix_e->tex0 &&
+        g_last_slot->cbp_csa == cbp_csa) {
+        return g_last_slot;
+    }
+
+    /* Fast pointer/key lookup: only hash pixel/CLUT bytes once per frame per slot. */
+    uint64_t hash = 0ull;
+    int have_hash = 0;
     ScMenuTexSlot *empty = NULL;
     ScMenuTexSlot *lru = &g_tex_cache[0];
-    for (uint32_t i = 0u; i < SC_MGFX_CACHE_SLOTS; ++i) {
+    uint32_t scan_end = g_cache_high_water < SC_MGFX_CACHE_SLOTS ? g_cache_high_water : SC_MGFX_CACHE_SLOTS;
+    for (uint32_t i = 0u; i < scan_end; ++i) {
         ScMenuTexSlot *s = &g_tex_cache[i];
         if (s->used) {
             if (s->pix_ptr == pix_e->pix && s->clut_ptr == clut_e->clut &&
-                s->content_hash == hash) {
-                s->last_frame = g_frame_seq;
-                return s;
+                s->tex0 == pix_e->tex0 && s->cbp_csa == cbp_csa) {
+                if (s->last_frame == g_frame_seq) {
+                    g_last_slot = s;
+                    return s;
+                }
+                if (!have_hash) {
+                    hash = hash_tex_content(pix_e, clut_e, cbp_delta, csa);
+                    have_hash = 1;
+                }
+                if (s->content_hash == hash) {
+                    s->last_frame = g_frame_seq;
+                    g_last_slot = s;
+                    return s;
+                }
             }
             if (s->last_frame < lru->last_frame) {
                 lru = s;
@@ -548,8 +584,15 @@ static ScMenuTexSlot *cache_get_or_decode(const Bt3TexEntry *pix_e,
             empty = s;
         }
     }
+    if (empty == NULL && g_cache_high_water < SC_MGFX_CACHE_SLOTS) {
+        empty = &g_tex_cache[g_cache_high_water];
+    }
+    if (!have_hash) {
+        hash = hash_tex_content(pix_e, clut_e, cbp_delta, csa);
+    }
 
     init_lut_tables();
+    /* Cache miss: decode GS pixels + CLUT into RGBA4444 texture. */
     if (!ensure_decode_buffers()) {
         return NULL;
     }
@@ -567,14 +610,21 @@ static ScMenuTexSlot *cache_get_or_decode(const Bt3TexEntry *pix_e,
     /* Decode into scratch relative GS VRAM (bp=0 for pixels, bp=0 for CLUT). */
     uint32_t pix_dbw  = pix_e->pix_blt & 0x3Fu;
     uint32_t pix_dpsm = (pix_e->pix_blt >> 8) & 0x3Fu;
-    memset(g_gs_pix_buf, 0, GS_PIX_BUF_BYTES);
+    uint32_t bits = gs_psm_bits(psm);
+    uint32_t clear_sz = (((tbw > 0u ? tbw : 1u) * 64u * orig_h * bits) >> 3);
+    if ((uint32_t)pix_e->pix_size > clear_sz) {
+        clear_sz = (uint32_t)pix_e->pix_size;
+    }
+    clear_sz = (clear_sz + 8191u) & ~8191u;
+    if (clear_sz < 8192u) clear_sz = 8192u;
+    if (clear_sz > GS_PIX_BUF_BYTES) clear_sz = GS_PIX_BUF_BYTES;
+    memset(g_gs_pix_buf, 0, clear_sz);
     if (!gs_upload_packet_to_buf(g_gs_pix_buf, GS_PIX_BUF_BYTES,
                                  pix_e->pix, (uint32_t)pix_e->pix_size,
                                  0u, pix_dbw, pix_dpsm)) {
         return NULL;
     }
 
-    uint32_t bits = gs_psm_bits(psm);
     uint16_t pal[256];
     if (bits == 8u || bits == 4u) {
         memset(pal, 0, sizeof(pal));
@@ -703,6 +753,8 @@ static ScMenuTexSlot *cache_get_or_decode(const Bt3TexEntry *pix_e,
     slot->used = 1;
     slot->pix_ptr = pix_e->pix;
     slot->clut_ptr = clut_e->clut;
+    slot->tex0 = pix_e->tex0;
+    slot->cbp_csa = cbp_csa;
     slot->content_hash = hash;
     slot->last_frame = g_frame_seq;
     slot->orig_w = (uint16_t)orig_w;
@@ -711,7 +763,14 @@ static ScMenuTexSlot *cache_get_or_decode(const Bt3TexEntry *pix_e,
     slot->tex_h = dst_h;
     slot->bytes = tex_bytes;
     slot->in_vram = 0u;
+    {
+        uint32_t idx = (uint32_t)(slot - g_tex_cache);
+        if (idx + 1u > g_cache_high_water) {
+            g_cache_high_water = idx + 1u;
+        }
+    }
     g_cache_fcram_bytes += tex_bytes;
+    g_last_slot = slot;
     return slot;
 }
 
@@ -851,11 +910,15 @@ int sc_menu_gfx_init(shaderProgram_s *stage_prog, int u_mvp_loc, int u_tint_loc)
 }
 
 void sc_menu_gfx_clear_cache(void) {
+    C3D_FrameSync();
+    g_gpu_synced_frame = 1;
     for (uint32_t i = 0u; i < SC_MGFX_CACHE_SLOTS; ++i) {
         free_tex_slot(&g_tex_cache[i]);
     }
     g_cache_vram_bytes = 0u;
     g_cache_fcram_bytes = 0u;
+    g_cache_high_water = 0u;
+    g_last_slot = NULL;
     free_decode_buffers();
 }
 
@@ -895,6 +958,8 @@ void sc_menu_gfx_begin_frame(void) {
     g_cur_sc[1] = 0;
     g_cur_sc[2] = 512;
     g_cur_sc[3] = 448;
+    g_gpu_synced_frame = 0;
+    g_last_slot = NULL;
     g_frame_seq++;
 }
 

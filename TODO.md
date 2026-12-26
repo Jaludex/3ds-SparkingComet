@@ -49,6 +49,12 @@ Milestones follow a strict **kill-gate** discipline: each phase must pass its ob
 - [ ] Stress-test 10 consecutive matches + transformations + `.cia` install (FBI) on **physical Old 3DS** (`< 64 KiB` memory drift between match #1 and #10, 10 min continuous `ndsp` audio, `< 52 MiB` FCRAM)
 - [ ] Build a visual GUI for the offline cooker (end-user ROM picker, output/SDMC selector, and guided cooking flow)
 - [ ] Replace procedural 32×32 glow and hand-coded Ki-charge aura in `src/sc_vfx.c` with authentic BT3 `EftAura` textures (`eft_n.c`/`eft_m.c`) and `EftCharge`/`EftEmit` character effect packs (`eft_r.c`)
+- [x] Fix CharSel/menu cursor & navigation SFX mismatch (routed `mask 0x01` → `sfx_sys` `0x14B`, `mask 0x02` → `sfx_menu` `0x14C`, matching `BT3-Decompiled`)
+- [ ] Fix super attack boost prompt textures showing incorrect sprites during supers (`HudPrompt`)
+- [ ] Render missing Ki VFX on cinematic / rush-combo supers (`EftEmit` / technique Ki effects)
+- [ ] Implement short-range vanish / teleport disappearance effect on fighters (e.g. Z-Counter vanish)
+- [ ] **Bugfix:** Investigate and fix crash reported after leaving a menu screen open for a long time
+- [ ] *(Low priority)* Skip unused PS2 `HudRes_UploadTex` / `Dma_BeginDirect` under `#ifdef __3DS__` in `third_party/bt3/src/battle/hud_c_c.c` when `Sc_HudQuadHook` handles the quad
 
 ## Phase 5 — Local Wireless Multiplayer (`nwm:UDS` 30 Hz Lockstep)
 - [x] Implement ad-hoc `nwm:UDS` host/client lobby and seed/setup handshake (`src/sc_uds.c`, PR `#5` merged; pending integration with `Battle_Loop()`)

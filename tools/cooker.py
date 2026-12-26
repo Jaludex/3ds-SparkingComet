@@ -719,7 +719,8 @@ def sim_roster_file_ids(stages: list[int] | tuple[int, ...], charas: list[int] |
         2, 3, 4, 5, 6, 0x14A, 0x14B, 0x14C,
         0x3C0, 0x3C1, 0x3C2, 0x3C3,
         0x1BF, 0x1C0, 0x1C1,
-        0x39A,  # 0x2F9 + 0xA1 (Random portrait in CharSel)
+        0x39A, 0x39B, 0x39C,  # 0x2F9 + 0xA1..0xA3 (Random / Locked / Special CharSel portraits)
+        *range(0x39D, 0x3C1),  # All Map Select stage previews (including day/evening/night variants & Random)
     }
     for stage in stages:
         ids.update((0x14E + stage, 0x171 + stage, 0x198 + stage, 0x39D + stage))

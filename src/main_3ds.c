@@ -1025,13 +1025,16 @@ static void live_snd_hook(int32_t mask, uint32_t id, uint32_t volume, uint32_t p
     if (!g_audio_ok) {
         return;
     }
-    /* Route by exact BT3 bank slot mask (battle_load.c:514-517):
-     * 0x02 = System/Pause Menu SE, 0x04 = Battle Common SE, 0x08 = Stage SE,
-     * 0x10 = P1 Voice/SE, 0x20 = P2 Voice/SE. */
+    /* Route by exact BT3 bank slot mask (snd.c:51, common.c:41, progress.c:109, battle_load.c:514):
+     * 0x01 = System/UI SE (0x14B), 0x02 = Menu SE (0x14C), 0x04 = Battle Common SE (0x14A),
+     * 0x08 = Stage SE, 0x10 = P1 Voice/SE, 0x20 = P2 Voice/SE. */
     const ScAudioBank *bank = NULL;
     uint32_t bank_mask = 0u;
-    if ((mask & 0x02) && g_sfx_sys.loaded) {
+    if ((mask & 0x01) && g_sfx_sys.loaded) {
         bank = &g_sfx_sys;
+        bank_mask = 0x01u;
+    } else if ((mask & 0x02) && g_sfx_menu.loaded) {
+        bank = &g_sfx_menu;
         bank_mask = 0x02u;
     } else if (mask & 0x04) {
         bank = &g_sfx_common;
@@ -1620,15 +1623,17 @@ static void menu_snd_hook(int32_t mask, uint32_t id, uint32_t volume, uint32_t p
     if (!g_audio_ok) {
         return;
     }
+    /* Exact BT3 menu bank masks (common.c:41 Snd_LoadBank(1, 0x14B), progress.c:109 Snd_LoadBankFile(2, 0x14C)):
+     * 0x01 = System UI SE (sfx_sys.scaud), 0x02 = Menu/CharSel SE (sfx_menu.scaud), 0x04 = Battle Common SE. */
     const ScAudioBank *bank = NULL;
     uint32_t bank_mask = 0u;
-    if ((mask & 0x02) && g_sfx_sys.loaded) {
+    if ((mask & 0x01) && g_sfx_sys.loaded) {
         bank = &g_sfx_sys;
-        bank_mask = 0x02u;
-    } else if ((mask & 0x04) && g_sfx_menu.loaded) {
+        bank_mask = 0x01u;
+    } else if ((mask & 0x02) && g_sfx_menu.loaded) {
         bank = &g_sfx_menu;
-        bank_mask = 0x04u;
-    } else if (g_sfx_common.loaded) {
+        bank_mask = 0x02u;
+    } else if ((mask & 0x04) && g_sfx_common.loaded) {
         bank = &g_sfx_common;
         bank_mask = 0x04u;
     }
@@ -1829,7 +1834,7 @@ static void run_bt3_game_loop(void) {
         sc_menu_bridge_clear_selection();
 
         g_menu_frames = 0u;
-        sc_menu_gfx_set_fcram_cap(3584u * 1024u);
+        sc_menu_gfx_set_fcram_cap(5120u * 1024u);
         sc_menu_gfx_set_active(1);
         sc_menu_gfx_begin_frame();
 
