@@ -10,7 +10,10 @@ TOOLS_DIR = pathlib.Path(__file__).resolve().parent.parent / "tools"
 if str(TOOLS_DIR) not in sys.path:
     sys.path.insert(0, str(TOOLS_DIR))
 
-import cook_gui  # noqa: E402
+try:
+    import cook_gui  # noqa: E402
+except ModuleNotFoundError as exc:
+    raise unittest.SkipTest(f"tkinter unavailable in headless environment: {exc}") from exc
 
 
 class CookGuiTests(unittest.TestCase):

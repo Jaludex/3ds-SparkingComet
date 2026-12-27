@@ -44,7 +44,7 @@ Milestones follow a strict **kill-gate** discipline: each phase must pass its ob
 - [x] Upgrade combat HUD to match authentic BT3 layout and styling (extracting/cooking original HUD textures from the USA ISO where Old 3DS VRAM budgets allow)
 - [x] Polish authentic BT3 HUD details (fine-tune portrait alignment/aspect and frame color)
 - [x] Redesign bottom touchscreen combat interface (layout, visual hierarchy, touch feedback)
-- [ ] Polish menus and UI presentation (title, fighter/stage select, pause, post-match) from demo style to full game feel, plus custom `meta/icon.png` + `meta/banner.png` + port splash logo + README logo and `site/` update for `v0.1.0+`
+- [x] Polish menus and UI presentation (title, fighter/stage select, pause, post-match) from demo style to full game feel, plus custom `meta/icon.png` + `meta/banner.png` + port splash logo + README logo and `site/` update for `v0.1.0+`
 - [x] Complete the menus and adapt them to the 3DS dual-screen layout (boot from a title screen, then flow through DuelMenu / CharSel / stage select / pause / results using both screens)
 - [x] Create and import original button/prompt assets (menus currently show the PS2 button icons)
 - [x] Test importing the missing character voice banks (verify cook + in-game playback for every curated fighter and transformation)
@@ -62,6 +62,11 @@ Milestones follow a strict **kill-gate** discipline: each phase must pass its ob
 - [x] Implement short-range vanish / teleport disappearance effect on fighters (honoring native BT3 `BTL_OBJ_FLAG_VISIBLE` and `BTL_OBJ_FLAG_COLOR_C` fade alpha in `draw_fighter_live`)
 - [ ] **Bugfix:** Investigate and fix crash reported after leaving a menu screen open for a long time *(75 s idle in `DuelMenu` passed without crash after `C3D_FrameSync` + 256-slot/5 MiB cache fixes; keep open to re-verify on other screens/hardware)*
 - [x] *(Low priority)* Skip unused PS2 `HudRes_UploadTex` / `Dma_BeginDirect` under `#ifdef __3DS__` in `third_party/bt3/src/battle/hud_c_c.c` when `Sc_HudQuadHook` handles the quad
+- [x] Fix destructible stage props overlap (`stage_08` Hyperbolic Time Chamber, etc.), add `TeamSel_Run` 5v5 Team Battle, mid-battle stage/costume hotswap, and persistent `DuelMenu` rules (`save.bin`)
+- [ ] **Bugfix (VFX):** Ki attacks / projectiles not rendering for certain characters (observed with *Janemba* and *Hirudegarn*)
+- [ ] **Bugfix (VFX):** Certain stage/water OT effects still overlap and draw on top of everything (observed with *Mount Paozu* waterfalls/water)
+- [ ] **Bugfix (Fusion):** 2nd character is missing during fusion cutscene, and heavy stutter/lag occurs when loading the fused character (observed with *Vegito*)
+- [ ] **Perf:** Investigate and smooth out intermittent frame-time hitches/stutters despite 30 FPS average
 
 ## Phase 5 — Local Wireless Multiplayer (`nwm:UDS` 30 Hz Lockstep)
 - [x] Implement ad-hoc `nwm:UDS` host/client lobby and seed/setup handshake (`src/sc_uds.c`, PR `#5` merged; pending integration with `Battle_Loop()`)

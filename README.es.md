@@ -26,7 +26,7 @@
 > [!IMPORTANT]
 > Este proyecto **no** está afiliado ni respaldado por Bandai Namco Entertainment, Spike Chunsoft, Bird Studio / Shueisha ni Toei Animation.
 
-Esta versión (`v0.1.0`) es una **alfa jugable 1v1 contra CPU** a **30 FPS bloqueados** (`400×240` 2D mono) dentro del presupuesto de memoria de Old 3DS (`< 20 MiB` de heap de juego).
+Esta versión (`v0.1.0+`) apunta a **30 FPS bloqueados** (`400×240` 2D mono) dentro del presupuesto de memoria de Old 3DS (`< 20 MiB` de heap de juego), con soporte para **1v1 y 5v5 Team Battle**, destrucción de props y cambio de planeta en combate, reglas persistentes (`save.bin`), roster completo (**161 luchadores + 35 escenarios**, voces y BGM) y un **cooker visual de escritorio (`tools/cook_gui.py`)** con generación de `.cia` y banner 3D de 10 capas (`tools/cook_cia.py`).
 
 ## Qué necesitas
 
