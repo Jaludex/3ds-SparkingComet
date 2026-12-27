@@ -826,7 +826,8 @@ static void adx_start_slot_worker(uint32_t slot_idx, uint8_t pack_idx, uint32_t 
     s->eof = 1u;
 
     if (pack_idx >= g_adx_pack_count || g_adx_packs[pack_idx].fp == NULL ||
-        size < 24u || fseek(g_adx_packs[pack_idx].fp, (long)ofs, SEEK_SET) != 0) {
+        size < 24u || size > UINT32_MAX - ofs ||
+        fseek(g_adx_packs[pack_idx].fp, (long)ofs, SEEK_SET) != 0) {
         s->playing = 0u;
         return;
     }
@@ -1008,6 +1009,21 @@ static int adx_load_pack_file(const char *scvpk_path) {
         free(sbuf);
         return 0;
     }
+    long file_len = -1;
+    if (fseek(fp, 0L, SEEK_END) == 0) {
+        file_len = ftell(fp);
+    }
+    if (file_len > 0) {
+        uint64_t fsz = (uint64_t)file_len;
+        for (uint32_t i = 0u; i < count; ++i) {
+            if ((uint64_t)idx[i].offset > fsz || (uint64_t)idx[i].size > fsz - (uint64_t)idx[i].offset) {
+                free(idx);
+                fclose(fp);
+                free(sbuf);
+                return 0;
+            }
+        }
+    }
     ScAdxPack *pk = &g_adx_packs[g_adx_pack_count++];
     pk->fp = fp;
     pk->stdio_buf = sbuf;
@@ -1150,6 +1166,7 @@ void sc_adx_set_vol(uint32_t slot, int32_t vol_cb) {
     g_adx_slots[slot].vol_cb = vol_cb;
     g_adx_slots[slot].mix_dirty = 1u;
     LightLock_Unlock(&g_adx_lock);
+    LightEvent_Signal(&g_adx_ev);
 }
 
 void sc_adx_set_pan(uint32_t slot, int32_t pan) {
@@ -1160,13 +1177,14 @@ void sc_adx_set_pan(uint32_t slot, int32_t pan) {
     g_adx_slots[slot].pan = pan;
     g_adx_slots[slot].mix_dirty = 1u;
     LightLock_Unlock(&g_adx_lock);
+    LightEvent_Signal(&g_adx_ev);
 }
 
 int sc_adx_is_playing(uint32_t slot) {
     if (!g_adx_inited || slot >= SC_ADX_MAX_SLOTS) {
         return 0;
     }
-    return g_adx_slots[slot].playing ? 1 : 0;
+    return __atomic_load_n(&g_adx_slots[slot].playing, __ATOMIC_RELAXED) ? 1 : 0;
 }
 
 #else /* Host stubs */
