@@ -79,7 +79,7 @@ jobs:
         run: |
           set -euo pipefail
           apt-get update
-          apt-get install -y --no-install-recommends python3 python3-venv python3-tk curl unzip tar ca-certificates
+          apt-get install -y --no-install-recommends python3 python3-venv python3-tk libpython3.11 curl unzip tar ca-certificates
           mkdir -p /tmp/cooker-tools
           curl -fsSL "https://github.com/3DSGuy/Project_CTR/releases/download/makerom-v0.19.0/makerom-v0.19.0-ubuntu_x86_64.zip" -o /tmp/cooker-tools/makerom.zip
           echo "287b809dec064e0ad597e3d272c49ecb7eed41693d5ee6fef9d8a8aa24c2497e  /tmp/cooker-tools/makerom.zip" | sha256sum -c -
@@ -136,7 +136,7 @@ jobs:
       - name: Install tex3ds via MSYS2 + devkitPro pacman
         uses: msys2/setup-msys2@v2
         with:
-          msystem: MINGW64
+          msystem: UCRT64
           update: false
           install: gnupg
       - name: Fetch tex3ds.exe (devkitPro repo)
@@ -145,11 +145,13 @@ jobs:
           set -euo pipefail
           pacman-key --recv BC26F752D25B92CE272E0F44F7FD5492264BB9D0 --keyserver keyserver.ubuntu.com
           pacman-key --lsign BC26F752D25B92CE272E0F44F7FD5492264BB9D0
-          printf '\n[dkp-windows]\nServer = https://pkg.devkitpro.org/windows\n' >> /etc/pacman.conf
+          printf '\n[dkp-windows]\nServer = https://pkg.devkitpro.org/packages/windows/$arch/\n' >> /etc/pacman.conf
           pacman -Sy --noconfirm tex3ds
           mkdir -p "${GITHUB_WORKSPACE}/win-tools"
-          cp /opt/devkitpro/tools/bin/tex3ds.exe "${GITHUB_WORKSPACE}/win-tools/"
-          echo "${GITHUB_WORKSPACE}/win-tools" >> "${GITHUB_PATH}"
+          TEX3DS_BIN="$(find /opt/devkitpro /ucrt64 /usr -name tex3ds.exe -type f 2>/dev/null | head -n1)"
+          test -n "${TEX3DS_BIN}"
+          cp "${TEX3DS_BIN}" "${GITHUB_WORKSPACE}/win-tools/tex3ds.exe"
+          echo "$(cygpath -w "${GITHUB_WORKSPACE}/win-tools")" >> "${GITHUB_PATH}"
 
       - name: Fetch makerom.exe & bannertool.exe
         shell: pwsh
