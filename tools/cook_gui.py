@@ -10,8 +10,12 @@ import re
 import subprocess
 import sys
 import threading
-import tkinter as tk
-from tkinter import filedialog, messagebox, ttk
+try:
+    import tkinter as tk
+    from tkinter import filedialog, messagebox, ttk
+except ModuleNotFoundError:  # Headless CI / Linux environments without python3-tk
+    tk = None  # type: ignore[assignment]
+    filedialog = messagebox = ttk = None  # type: ignore[assignment]
 
 TOOLS_DIR = pathlib.Path(__file__).resolve().parent
 if str(TOOLS_DIR) not in sys.path:
@@ -382,6 +386,9 @@ class CookerApp:
 
 
 def main() -> int:
+    if tk is None:
+        print("Error: tkinter is required to run cook_gui.py (install python3-tk).", file=sys.stderr)
+        return 1
     root = tk.Tk()
     CookerApp(root)
     root.mainloop()

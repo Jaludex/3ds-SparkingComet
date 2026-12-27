@@ -229,8 +229,50 @@ static void test_desync_detection(void) {
     sc_udp_loopback_close(&udp_b);
 }
 
+static void test_lobby_packets_and_state_hash(void) {
+    ScNetHandshake hs_in = {
+        .magic = SC_NET_HANDSHAKE_MAGIC,
+        .rng_seed = 0xDEADBEEFu,
+        .stage_id = 4u,
+        .chara = { 1u, 29u },
+        .frame_delay = 3u,
+        .protocol_ver = SC_NET_PROTOCOL_VER,
+    };
+    uint8_t wire_hs[16];
+    sc_net_pack_handshake(&hs_in, wire_hs);
+    ScNetHandshake hs_out;
+    memset(&hs_out, 0, sizeof(hs_out));
+    assert(sc_net_unpack_handshake(wire_hs, sizeof(wire_hs), &hs_out) == 1);
+    assert(hs_out.magic == hs_in.magic);
+    assert(hs_out.rng_seed == hs_in.rng_seed);
+    assert(hs_out.stage_id == hs_in.stage_id);
+    assert(hs_out.chara[0] == 1u && hs_out.chara[1] == 29u);
+    assert(hs_out.frame_delay == 3u && hs_out.protocol_ver == SC_NET_PROTOCOL_VER);
+    wire_hs[0] ^= 0xFFu;
+    assert(sc_net_unpack_handshake(wire_hs, sizeof(wire_hs), &hs_out) == 0);
+
+    ScNetClientReady rd_in = {
+        .magic = SC_NET_READY_MAGIC,
+        .chara_p2 = 91u,
+        .ready = 1u,
+        .protocol_ver = SC_NET_PROTOCOL_VER,
+    };
+    uint8_t wire_rd[8];
+    sc_net_pack_ready(&rd_in, wire_rd);
+    ScNetClientReady rd_out;
+    memset(&rd_out, 0, sizeof(rd_out));
+    assert(sc_net_unpack_ready(wire_rd, sizeof(wire_rd), &rd_out) == 1);
+    assert(rd_out.chara_p2 == 91u && rd_out.ready == 1u);
+
+    uint32_t h1 = sc_net_hash_state(100u, 40000, 38500, 50000, 42000, 120, -340, -120, 340);
+    uint32_t h2 = sc_net_hash_state(100u, 40000, 38500, 50000, 42000, 120, -340, -120, 340);
+    uint32_t h3 = sc_net_hash_state(100u, 40000, 38499, 50000, 42000, 120, -340, -120, 340);
+    assert(h1 != 0u && h1 == h2 && h1 != h3);
+}
+
 int main(void) {
     test_packet_wire_roundtrip();
+    test_lobby_packets_and_state_hash();
     test_udp_loopback_5400_frames_with_loss_and_latency();
     test_desync_detection();
     printf("test_uds_loopback: PASS (5400 frames, 12%% loss + jitter, 0 desyncs)\n");

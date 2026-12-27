@@ -54,6 +54,102 @@ int sc_net_unpack_input(const uint8_t *buf, size_t len, ScNetInputPacket *out_pk
     return 1;
 }
 
+void sc_net_pack_handshake(const ScNetHandshake *hs, uint8_t out_buf[16]) {
+    if (hs == NULL || out_buf == NULL) {
+        return;
+    }
+    out_buf[0]  = (uint8_t)(hs->magic & 0xFFu);
+    out_buf[1]  = (uint8_t)((hs->magic >> 8u) & 0xFFu);
+    out_buf[2]  = (uint8_t)((hs->magic >> 16u) & 0xFFu);
+    out_buf[3]  = (uint8_t)((hs->magic >> 24u) & 0xFFu);
+    out_buf[4]  = (uint8_t)(hs->rng_seed & 0xFFu);
+    out_buf[5]  = (uint8_t)((hs->rng_seed >> 8u) & 0xFFu);
+    out_buf[6]  = (uint8_t)((hs->rng_seed >> 16u) & 0xFFu);
+    out_buf[7]  = (uint8_t)((hs->rng_seed >> 24u) & 0xFFu);
+    out_buf[8]  = (uint8_t)(hs->stage_id & 0xFFu);
+    out_buf[9]  = (uint8_t)((hs->stage_id >> 8u) & 0xFFu);
+    out_buf[10] = (uint8_t)(hs->chara[0] & 0xFFu);
+    out_buf[11] = (uint8_t)((hs->chara[0] >> 8u) & 0xFFu);
+    out_buf[12] = (uint8_t)(hs->chara[1] & 0xFFu);
+    out_buf[13] = (uint8_t)((hs->chara[1] >> 8u) & 0xFFu);
+    out_buf[14] = hs->frame_delay;
+    out_buf[15] = hs->protocol_ver;
+}
+
+int sc_net_unpack_handshake(const uint8_t *buf, size_t len, ScNetHandshake *out_hs) {
+    if (buf == NULL || out_hs == NULL || len != 16u) {
+        return 0;
+    }
+    uint32_t magic = (uint32_t)buf[0] | ((uint32_t)buf[1] << 8u) |
+                     ((uint32_t)buf[2] << 16u) | ((uint32_t)buf[3] << 24u);
+    if (magic != SC_NET_HANDSHAKE_MAGIC) {
+        return 0;
+    }
+    out_hs->magic = magic;
+    out_hs->rng_seed = (uint32_t)buf[4] | ((uint32_t)buf[5] << 8u) |
+                       ((uint32_t)buf[6] << 16u) | ((uint32_t)buf[7] << 24u);
+    out_hs->stage_id = (uint16_t)((uint16_t)buf[8] | ((uint16_t)buf[9] << 8u));
+    out_hs->chara[0] = (uint16_t)((uint16_t)buf[10] | ((uint16_t)buf[11] << 8u));
+    out_hs->chara[1] = (uint16_t)((uint16_t)buf[12] | ((uint16_t)buf[13] << 8u));
+    out_hs->frame_delay = buf[14];
+    out_hs->protocol_ver = buf[15];
+    return 1;
+}
+
+void sc_net_pack_ready(const ScNetClientReady *rd, uint8_t out_buf[8]) {
+    if (rd == NULL || out_buf == NULL) {
+        return;
+    }
+    out_buf[0] = (uint8_t)(rd->magic & 0xFFu);
+    out_buf[1] = (uint8_t)((rd->magic >> 8u) & 0xFFu);
+    out_buf[2] = (uint8_t)((rd->magic >> 16u) & 0xFFu);
+    out_buf[3] = (uint8_t)((rd->magic >> 24u) & 0xFFu);
+    out_buf[4] = (uint8_t)(rd->chara_p2 & 0xFFu);
+    out_buf[5] = (uint8_t)((rd->chara_p2 >> 8u) & 0xFFu);
+    out_buf[6] = rd->ready;
+    out_buf[7] = rd->protocol_ver;
+}
+
+int sc_net_unpack_ready(const uint8_t *buf, size_t len, ScNetClientReady *out_rd) {
+    if (buf == NULL || out_rd == NULL || len != 8u) {
+        return 0;
+    }
+    uint32_t magic = (uint32_t)buf[0] | ((uint32_t)buf[1] << 8u) |
+                     ((uint32_t)buf[2] << 16u) | ((uint32_t)buf[3] << 24u);
+    if (magic != SC_NET_READY_MAGIC) {
+        return 0;
+    }
+    out_rd->magic = magic;
+    out_rd->chara_p2 = (uint16_t)((uint16_t)buf[4] | ((uint16_t)buf[5] << 8u));
+    out_rd->ready = buf[6];
+    out_rd->protocol_ver = buf[7];
+    return 1;
+}
+
+static uint32_t fnv1a_u32(uint32_t h, uint32_t v) {
+    for (int i = 0; i < 4; ++i) {
+        h ^= (v & 0xFFu);
+        h *= 16777619u;
+        v >>= 8u;
+    }
+    return h;
+}
+
+uint32_t sc_net_hash_state(uint32_t frame, int32_t hp0, int32_t hp1, int32_t ki0, int32_t ki1,
+                           int32_t x0, int32_t z0, int32_t x1, int32_t z1) {
+    uint32_t h = 2166136261u;
+    h = fnv1a_u32(h, frame);
+    h = fnv1a_u32(h, (uint32_t)hp0);
+    h = fnv1a_u32(h, (uint32_t)hp1);
+    h = fnv1a_u32(h, (uint32_t)ki0);
+    h = fnv1a_u32(h, (uint32_t)ki1);
+    h = fnv1a_u32(h, (uint32_t)x0);
+    h = fnv1a_u32(h, (uint32_t)z0);
+    h = fnv1a_u32(h, (uint32_t)x1);
+    h = fnv1a_u32(h, (uint32_t)z1);
+    return (h == 0u) ? 1u : h;
+}
+
 // ---- Lockstep state machine (8-entry ring, 2..4 frame delay) ----
 
 static void verify_remote_hash(ScLockstepPeer *peer, uint32_t frame_seq, uint32_t remote_hash) {
@@ -288,6 +384,103 @@ static int uds_recv_cb(void *vctx, void *buf, size_t max_len, size_t *out_len) {
     ctx->peer_node_id = src_node;
     *out_len = actual;
     return 1;
+}
+
+int sc_uds_scan_rooms(ScUdsRoomInfo *out_rooms, uint32_t max_rooms, uint32_t *out_count) {
+    if (out_count != NULL) {
+        *out_count = 0u;
+    }
+    if (out_rooms == NULL || max_rooms == 0u) {
+        return 0;
+    }
+    if (R_FAILED(udsInit(SC_UDS_SHAREDMEM_SIZE, NULL))) {
+        return 0;
+    }
+    const size_t scan_buf_sz = 0x4000u;
+    void *scan_buf = malloc(scan_buf_sz);
+    if (scan_buf == NULL) {
+        udsExit();
+        return 0;
+    }
+    udsNetworkScanInfo *networks = NULL;
+    size_t total = 0u;
+    Result rc = udsScanBeacons(scan_buf, scan_buf_sz, &networks, &total,
+                               SC_NET_WLANCOMM_ID, 0u, NULL, false);
+    uint32_t count = 0u;
+    if (R_SUCCEEDED(rc) && networks != NULL) {
+        for (size_t i = 0u; i < total && count < max_rooms; ++i) {
+            memset(&out_rooms[count], 0, sizeof(out_rooms[count]));
+            out_rooms[count].network = networks[i].network;
+            out_rooms[count].cur_players = networks[i].network.total_nodes;
+            out_rooms[count].max_players = networks[i].network.max_nodes;
+            /* Convert UTF-16LE host username to printable ASCII. */
+            char name_buf[24];
+            size_t ni = 0u;
+            for (size_t c = 0u; c < 10u && ni + 1u < sizeof(name_buf); ++c) {
+                uint16_t ch = networks[i].nodes[0].username[c];
+                if (ch == 0u) {
+                    break;
+                }
+                name_buf[ni++] = (ch >= 32u && ch < 127u) ? (char)ch : '?';
+            }
+            name_buf[ni] = '\0';
+            if (ni == 0u) {
+                memcpy(name_buf, "3DS HOST", 9u);
+            }
+            memcpy(out_rooms[count].host_name, name_buf, sizeof(out_rooms[count].host_name));
+            count++;
+        }
+    }
+    free(networks);
+    free(scan_buf);
+    udsExit();
+    if (out_count != NULL) {
+        *out_count = count;
+    }
+    return 1;
+}
+
+int sc_uds_connect_room(ScUdsContext *ctx, const udsNetworkStruct *network,
+                        const char *username, const char *passphrase) {
+    if (ctx == NULL || network == NULL || passphrase == NULL) {
+        return 0;
+    }
+    memset(ctx, 0, sizeof(*ctx));
+    if (R_FAILED(udsInit(SC_UDS_SHAREDMEM_SIZE, username))) {
+        return 0;
+    }
+    ctx->initialized = 1u;
+    ctx->is_host = 0u;
+    ctx->network = *network;
+    Result rc = udsConnectNetwork(&ctx->network, passphrase, strlen(passphrase) + 1u,
+                                  &ctx->bind_ctx, UDS_BROADCAST_NETWORKNODEID,
+                                  UDSCONTYPE_Client, SC_NET_DATA_CHANNEL, SC_UDS_RECV_BUF_SIZE);
+    if (R_FAILED(rc)) {
+        sc_uds_fini(ctx);
+        return 0;
+    }
+    ctx->connected = 1u;
+    return 1;
+}
+
+int sc_uds_host_peer_count(ScUdsContext *ctx) {
+    if (ctx == NULL || !ctx->connected) {
+        return 0;
+    }
+    udsConnectionStatus st;
+    memset(&st, 0, sizeof(st));
+    if (R_FAILED(udsGetConnectionStatus(&st))) {
+        return 1;
+    }
+    return (int)st.total_nodes;
+}
+
+int sc_uds_send_raw(ScUdsContext *ctx, const void *buf, size_t len) {
+    return uds_send_cb(ctx, buf, len);
+}
+
+int sc_uds_recv_raw(ScUdsContext *ctx, void *buf, size_t max_len, size_t *out_len) {
+    return uds_recv_cb(ctx, buf, max_len, out_len);
 }
 
 int sc_uds_init_host(ScUdsContext *ctx, const char *username, const char *passphrase) {

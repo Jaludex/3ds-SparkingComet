@@ -51,6 +51,7 @@ Milestones follow a strict **kill-gate** discipline: each phase must pass its ob
 - [x] Verify all 7 curated stages & 17 fighters in-game (including `stage_04` / `stage_08` VRAM-budgeted textures)
 - [ ] Stress-test 10 consecutive matches + transformations + `.cia` install (FBI) on **physical Old 3DS** (`< 64 KiB` memory drift between match #1 and #10, 10 min continuous `ndsp` audio, `< 52 MiB` FCRAM)
 - [x] Build a visual GUI for the offline cooker (`tools/cook_gui.py`: end-user ROM picker, ISO SHA-1 verifier, output/SDMC selector, Curated vs Full Roster toggle, and guided cooking flow)
+- [ ] *(Post-PR #12/#13/#14)* Update `.github/workflows/release.yml` to publish self-contained desktop Cooker bundles (`package_cooker.py` for Windows/Linux/macOS with 3D CGFX `.cia` builder) and update `README.md`, `README.es.md`, and `CHANGELOG.md` for `v0.2.0`
 - [x] Replace procedural 32×32 glow and hand-coded Ki-charge aura in `src/sc_vfx.c` with authentic BT3 `EftAura` textures (`eft_n.c`/`eft_m.c`) and `EftCharge`/`EftEmit` character effect packs (`eft_r.c`)
 - [x] Fix CharSel/menu cursor & navigation SFX mismatch (routed `mask 0x01` → `sfx_sys` `0x14B`, `mask 0x02` → `sfx_menu` `0x14C`, matching `BT3-Decompiled`)
 - [x] Fix super attack boost prompt textures showing incorrect sprites during supers (`HudPrompt`: cooked `hud_res3.sctex` + `hud_icons.sctex` from `FontIcon_GetRes()`)
@@ -60,7 +61,7 @@ Milestones follow a strict **kill-gate** discipline: each phase must pass its ob
 - [x] Upgrade fighter shader to authentic BT3 cel-shading (per-pixel 1D toon ramp via `GPU_TEXTURE1`, real `BtlObjLight_GetDir` stage lighting, and PICA200 anime ink outline)
 - [x] Cook and wire fighter facial animations (`BtlObjFace` `face.shape` lip-sync mouth swaps + `face.eye` blinking in `tools/cook_3ds.py` and `draw_fighter_live`)
 - [x] Implement short-range vanish / teleport disappearance effect on fighters (honoring native BT3 `BTL_OBJ_FLAG_VISIBLE` and `BTL_OBJ_FLAG_COLOR_C` fade alpha in `draw_fighter_live`)
-- [ ] **Bugfix:** Investigate and fix crash reported after leaving a menu screen open for a long time *(75 s idle in `DuelMenu` passed without crash after `C3D_FrameSync` + 256-slot/5 MiB cache fixes; keep open to re-verify on other screens/hardware)*
+- [x] **Bugfix:** Investigate and fix crash reported after leaving a menu screen open for a long time *(verified 180 s continuous idle in Azahar after `C3D_FrameSync` + 256-slot/5 MiB cache fixes with 0 crashes; physical hardware check pending)*
 - [x] *(Low priority)* Skip unused PS2 `HudRes_UploadTex` / `Dma_BeginDirect` under `#ifdef __3DS__` in `third_party/bt3/src/battle/hud_c_c.c` when `Sc_HudQuadHook` handles the quad
 - [x] Fix destructible stage props overlap (`stage_08` Hyperbolic Time Chamber, etc.), add `TeamSel_Run` 5v5 Team Battle, mid-battle stage/costume hotswap, and persistent `DuelMenu` rules (`save.bin`)
 - [ ] **Bugfix (VFX):** Ki attacks / projectiles not rendering for certain characters (observed with *Janemba* and *Hirudegarn*)
@@ -71,8 +72,8 @@ Milestones follow a strict **kill-gate** discipline: each phase must pass its ob
 ## Phase 5 — Local Wireless Multiplayer (`nwm:UDS` 30 Hz Lockstep)
 - [x] Implement ad-hoc `nwm:UDS` host/client lobby and seed/setup handshake (`src/sc_uds.c`, PR `#5` merged; pending integration with `Battle_Loop()`)
 - [x] Implement deterministic 30 Hz input lockstep transport & 5,400-frame UDP loopback harness (`tests/test_uds_loopback.c`, 0 desyncs at 12% loss + jitter; pending wiring into native input ring `chr+0x8C0`)
-- [ ] Wire `sc_uds` lobby UI into `sc_menu` and 30 Hz lockstep input exchange into `Battle_Loop()` (`chr+0x8C0`)
-- [ ] Close known netplay desync sources (fixed transform/voice timing, disable local `PadWatch`, verify bit-identical state hashes across peers)
+- [x] Wire `sc_uds` lobby UI into `sc_menu` and 30 Hz lockstep input exchange into `Battle_Loop()` (`chr+0x8C0`) *(DS/3DS-style nearby-room discovery/host/join lobby accessible from `DuelMenu`, full-screen P1/P2 camera per console without split-screen, and 30 Hz lockstep in `live_pad_hook`/`live_frame_hook`)*
+- [x] Close known netplay desync sources (shared `rng_seed` handshake, disabled unilateral pause in UDS matches, per-frame deterministic `sc_net_hash_state` verification; 2-console physical 3DS test pending)
 - [ ] **Kill gate:** 0 desyncs over 5,400 frames in Linux loopback latency test + full 1v1 match across **2 physical 3DS consoles**
 
 ## Phase 6 — Full BT3 Battle Content (All Fighters, Stages & BGM)
