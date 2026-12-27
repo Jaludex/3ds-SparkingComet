@@ -26,7 +26,7 @@
 > [!IMPORTANT]
 > This project is **not** affiliated with or endorsed by Bandai Namco Entertainment, Spike Chunsoft, Bird Studio / Shueisha, or Toei Animation.
 
-This release (`v0.1.0`) is a **playable 1v1 vs CPU alpha** targeting a **locked 30 FPS** (`400×240` 2D mono) within Old 3DS memory budgets (`< 20 MiB` game heap).
+This release (`v0.1.0+`) targets a **locked 30 FPS** (`400×240` 2D mono) within Old 3DS memory budgets (`< 20 MiB` game heap), supporting **1v1 & 5v5 Team Battle**, destructible stage props/planet swaps, persistent `DuelMenu` rules (`save.bin`), full roster cooking (**161 fighters + 35 stages**, voices & BGM), and a **visual desktop cooker (`tools/cook_gui.py`)** with 10-layer 3D HOME Menu `.cia` banner generation (`tools/cook_cia.py`).
 
 ## What You Need
 
