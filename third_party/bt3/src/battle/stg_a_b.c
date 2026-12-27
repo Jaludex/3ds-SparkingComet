@@ -976,3 +976,12 @@ STG_LIST_GETTER(BtlStage_GetList68, count68, list68)
 STG_LIST_GETTER(BtlStage_GetList58, count58, list58)
 STG_LIST_GETTER(BtlStage_GetLightColors, count78, list78)
 STG_LIST_GETTER(BtlStage_GetList80, count80, list80)
+
+#ifdef PORT
+s32 Sc_StgObjIsBroken(u32 obj_idx) {
+    if (gBtlStage == NULL || gBtlStage->objs == NULL || obj_idx >= gBtlStage->objCount) {
+        return 0;
+    }
+    return (gBtlStage->objs[obj_idx].state & STG_OBJ_BROKEN) != 0 ? 1 : 0;
+}
+#endif

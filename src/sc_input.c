@@ -182,11 +182,10 @@ void sc_input_map_3ds_to_ps2(const ScInput3dsState *in,
     if (k & SC_3DS_KEY_B)      held |= SC_PS2_CROSS;
 
     // D-Pad (Old 3DS hybrid shortcuts; Circle Pad handles movement):
-    // Up -> L1 (Lock-On / Dragon Dash), Down -> R2 (Descend), Left/Right -> R3 (Transform).
+    // Up -> L1 (Lock-On / Dragon Dash), Down -> R2 (Descend).
+    // Left/Right -> Right Stick Up/Down (Prev/Next teammate in 5v5 Team Battle).
     if (k & SC_3DS_KEY_DUP)    held |= SC_PS2_L1;
     if (k & SC_3DS_KEY_DDOWN)  held |= SC_PS2_R2;
-    if (k & SC_3DS_KEY_DLEFT)  held |= SC_PS2_R3;
-    if (k & SC_3DS_KEY_DRIGHT) held |= SC_PS2_R3;
     if (k & SC_3DS_KEY_START)  held |= SC_PS2_START;
     if (k & SC_3DS_KEY_SELECT) held |= SC_PS2_SELECT;
 
@@ -213,6 +212,13 @@ void sc_input_map_3ds_to_ps2(const ScInput3dsState *in,
     normalize_stick(in->cstick_x, in->cstick_y,
                     cfg->cstick_deadzone, cfg->cstick_max,
                     &out->right_x, &out->right_y);
+    if (out->right_y == 0.0f) {
+        if (k & SC_3DS_KEY_DLEFT) {
+            out->right_y = -1.0f; /* PS2 R-Stick Up -> Prev 5v5 teammate */
+        } else if (k & SC_3DS_KEY_DRIGHT) {
+            out->right_y = 1.0f;  /* PS2 R-Stick Down -> Next 5v5 teammate */
+        }
+    }
 
     out->lx = stick_float_to_u8(out->left_x);
     out->ly = stick_float_to_u8(out->left_y);

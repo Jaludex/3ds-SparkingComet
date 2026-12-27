@@ -108,9 +108,17 @@ static void test_physical_and_touch_combinations(void) {
     assert((out.held & SC_PS2_R1) != 0u);
     assert((out.held & SC_PS2_L1) != 0u);
     assert((out.held & SC_PS2_R2) != 0u);
-    assert((out.held & SC_PS2_R3) != 0u);
+    assert((out.held & SC_PS2_RSTICK_UP) != 0u);
+    assert(out.ry == 0u);
     assert((out.held & SC_PS2_START) != 0u);
     assert(out.touch_zones_mask == 0u);
+
+    // D-Pad Right -> R-Stick Down (Next 5v5 teammate).
+    memset(&in, 0, sizeof(in));
+    in.keys_held = SC_3DS_KEY_DRIGHT;
+    sc_input_map_3ds_to_ps2(&in, &cfg, &out);
+    assert((out.held & SC_PS2_RSTICK_DOWN) != 0u);
+    assert(out.ry == 255u);
 
     // Touch Switch zone (5v5 tag L3+R3) + physical B (Cross) simultaneously.
     memset(&in, 0, sizeof(in));
