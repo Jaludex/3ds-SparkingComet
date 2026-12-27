@@ -130,6 +130,8 @@ typedef struct ScFighterVertex {
     uint8_t weight_a;
 } ScFighterVertex;
 
+#define SC_STG_FLAG_DESTRUCT_TAGS (1u << 0) /* ScHeader.flags: ScStageMesh.flags carries obj_idx tags */
+
 typedef struct ScStageHeader {
     uint32_t group_count;
     uint32_t mesh_count;
