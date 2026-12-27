@@ -225,6 +225,8 @@ jobs:
           curl -fsSL "https://github.com/carstene1ns/3ds-bannertool/releases/download/1.2.3/bannertool-1.2.3.tar.gz" -o /tmp/cooker-tools/bannertool.tar.gz
           echo "3ae61ff21c7762e75ba37a57f248cc0d6a9d4bff92207c57f7420a86dfbd08e6  /tmp/cooker-tools/bannertool.tar.gz" | shasum -a 256 -c -
           tar -xzf /tmp/cooker-tools/bannertool.tar.gz -C /tmp/cooker-tools
+          # AppleClang 21 rejects VLA initializers; padLength is always 1..4.
+          sed -i '' 's/u8 pad\[padLength\] = {0};/u8 pad[4] = {0};/' /tmp/cooker-tools/bannertool-1.2.3/source/3ds/lz11.cpp
           cmake -S /tmp/cooker-tools/bannertool-1.2.3 -B /tmp/cooker-tools/bt-build -DCMAKE_BUILD_TYPE=Release
           cmake --build /tmp/cooker-tools/bt-build --parallel
           sudo install -m 0755 /tmp/cooker-tools/bt-build/bannertool /usr/local/bin/bannertool
