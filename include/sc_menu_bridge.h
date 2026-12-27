@@ -44,6 +44,10 @@ void sc_menu_bridge_sync_unlocks(const char *base_sd_dir,
                                  uint32_t *out_fighters,
                                  uint32_t *out_stages);
 
+/* Load / persist DuelMenu rule preferences (gSaveData + 0x0C34) to <base_sd_dir>/save.bin. */
+int sc_menu_bridge_load_save(const char *base_sd_dir);
+int sc_menu_bridge_save_prefs(const char *base_sd_dir);
+
 /* Hooks called from BattleSetup_SetRule / SetSide / SetMember so 3DS knows which cooked assets to load. */
 void Sc_OnBattleSetupRule(int32_t screen_mode, int32_t mode, int32_t bgm,
                           int32_t time_limit, int32_t announcer, int32_t stage);

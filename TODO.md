@@ -50,7 +50,7 @@ Milestones follow a strict **kill-gate** discipline: each phase must pass its ob
 - [x] Test importing the missing character voice banks (verify cook + in-game playback for every curated fighter and transformation)
 - [x] Verify all 7 curated stages & 17 fighters in-game (including `stage_04` / `stage_08` VRAM-budgeted textures)
 - [ ] Stress-test 10 consecutive matches + transformations + `.cia` install (FBI) on **physical Old 3DS** (`< 64 KiB` memory drift between match #1 and #10, 10 min continuous `ndsp` audio, `< 52 MiB` FCRAM)
-- [ ] Build a visual GUI for the offline cooker (end-user ROM picker, output/SDMC selector, and guided cooking flow)
+- [x] Build a visual GUI for the offline cooker (`tools/cook_gui.py`: end-user ROM picker, ISO SHA-1 verifier, output/SDMC selector, Curated vs Full Roster toggle, and guided cooking flow)
 - [ ] *(Post-PR #12/#13/#14)* Update `.github/workflows/release.yml` to publish self-contained desktop Cooker bundles (`package_cooker.py` for Windows/Linux/macOS with 3D CGFX `.cia` builder) and update `README.md`, `README.es.md`, and `CHANGELOG.md` for `v0.2.0`
 - [x] Replace procedural 32×32 glow and hand-coded Ki-charge aura in `src/sc_vfx.c` with authentic BT3 `EftAura` textures (`eft_n.c`/`eft_m.c`) and `EftCharge`/`EftEmit` character effect packs (`eft_r.c`)
 - [x] Fix CharSel/menu cursor & navigation SFX mismatch (routed `mask 0x01` → `sfx_sys` `0x14B`, `mask 0x02` → `sfx_menu` `0x14C`, matching `BT3-Decompiled`)
@@ -62,7 +62,7 @@ Milestones follow a strict **kill-gate** discipline: each phase must pass its ob
 - [x] Cook and wire fighter facial animations (`BtlObjFace` `face.shape` lip-sync mouth swaps + `face.eye` blinking in `tools/cook_3ds.py` and `draw_fighter_live`)
 - [x] Implement short-range vanish / teleport disappearance effect on fighters (honoring native BT3 `BTL_OBJ_FLAG_VISIBLE` and `BTL_OBJ_FLAG_COLOR_C` fade alpha in `draw_fighter_live`)
 - [x] **Bugfix:** Investigate and fix crash reported after leaving a menu screen open for a long time *(verified 180 s continuous idle in Azahar after `C3D_FrameSync` + 256-slot/5 MiB cache fixes with 0 crashes; physical hardware check pending)*
-- [ ] *(Low priority)* Skip unused PS2 `HudRes_UploadTex` / `Dma_BeginDirect` under `#ifdef __3DS__` in `third_party/bt3/src/battle/hud_c_c.c` when `Sc_HudQuadHook` handles the quad
+- [x] *(Low priority)* Skip unused PS2 `HudRes_UploadTex` / `Dma_BeginDirect` under `#ifdef __3DS__` in `third_party/bt3/src/battle/hud_c_c.c` when `Sc_HudQuadHook` handles the quad
 
 ## Phase 5 — Local Wireless Multiplayer (`nwm:UDS` 30 Hz Lockstep)
 - [x] Implement ad-hoc `nwm:UDS` host/client lobby and seed/setup handshake (`src/sc_uds.c`, PR `#5` merged; pending integration with `Battle_Loop()`)
@@ -72,7 +72,7 @@ Milestones follow a strict **kill-gate** discipline: each phase must pass its ob
 - [ ] **Kill gate:** 0 desyncs over 5,400 frames in Linux loopback latency test + full 1v1 match across **2 physical 3DS consoles**
 
 ## Phase 6 — Full BT3 Battle Content (All Fighters, Stages & BGM)
-- [ ] Scale the offline cooker and catalogs (`sc_menu` + `cook-all`) from the curated slice to the **full BT3 (`SLUS-21678`) battle roster** (all playable fighters and in-battle transformations) within Old 3DS VRAM/FCRAM budgets
-- [ ] Cook and validate **all BT3 battle stages** (including time-of-day variants and destructive/VRAM-budgeted textures)
+- [x] Scale the offline cooker and catalogs (`sc_menu` + `cook-all`) from the curated slice to the **full BT3 (`SLUS-21678`) battle roster** (all playable fighters and in-battle transformations) within Old 3DS VRAM/FCRAM budgets
+- [x] Cook and validate **all BT3 battle stages** (including time-of-day variants and destructive/VRAM-budgeted textures)
 - [x] Cook and stream **full BT3 battle BGM** (`PCM16` double-buffered `ndsp` streaming) with per-stage/selectable music tracks
-- [ ] **Kill gate:** Full-roster cooker completes cleanly from a legal USA ISO, any fighter/stage/BGM combination boots and plays at locked 30 FPS on Old 3DS within `< 5.5 MiB` VRAM and `< 52 MiB` FCRAM
+- [ ] **Kill gate:** Full-roster cooker completes cleanly from a legal USA ISO, any fighter/stage/BGM combination boots and plays at locked 30 FPS on Old 3DS within `< 5.5 MiB` VRAM and `< 52 MiB` FCRAM *(verified in Azahar across all 35 stages, 161 fighters + 188 costumes, 199 audio banks, 16,233 ADX voices, and 84 BGM tracks; worst-case VRAM `2.91 MiB / 5.50 MiB`, heaviest 8 matchups at `28.12–29.27 FPS`, `sim=3.77–8.35 ms`, `lin_free=3.77–4.47 MiB`; physical Old 3DS pass pending)*

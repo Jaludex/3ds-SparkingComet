@@ -702,6 +702,25 @@ class RosterScalingCookerTests(unittest.TestCase):
                 res = subprocess.run([str(C_VALIDATOR), "--scad", str(p)], check=False, capture_output=True, text=True)
                 self.assertEqual(res.returncode, 0, res.stderr)
 
+    def test_stage_destructible_flags_preserved_in_scst(self) -> None:
+        import cook_3ds
+
+        verts = [
+            vif_mesh.MeshVertex(0.0, 0.0, 0.0),
+            vif_mesh.MeshVertex(1.0, 0.0, 0.0),
+            vif_mesh.MeshVertex(0.0, 1.0, 0.0),
+        ]
+        # Static (variant=0), obj 0 intact ((0+1)<<1 | 0 = 2), obj 0 broken ((0+1)<<1 | 1 = 3).
+        chunks = [
+            vif_mesh.MeshChunk("grp2_t00", tex_index=0, bone_id=2, vertices=verts, indices=[0, 1, 2], variant=0),
+            vif_mesh.MeshChunk("grp2_t00_d0002", tex_index=0, bone_id=2, vertices=verts, indices=[0, 1, 2], variant=2),
+            vif_mesh.MeshChunk("grp2_t00_d0003", tex_index=0, bone_id=2, vertices=verts, indices=[0, 1, 2], variant=3),
+        ]
+        blob = cook_3ds.cook_scst(vif_mesh.ParsedModel(kind="stage", chunks=chunks))
+        mesh_base = cooker.SC_HEADER_STRUCT.size + cook_3ds.SC_STAGE_HEADER.size
+        flags = [struct.unpack_from("<H", blob, mesh_base + i * cook_3ds.SC_STAGE_MESH.size + 6)[0] for i in range(3)]
+        self.assertEqual(sorted(flags), [0, 2, 3])
+
 
 if __name__ == "__main__":
     unittest.main()

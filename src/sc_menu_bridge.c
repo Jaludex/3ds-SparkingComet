@@ -13,10 +13,23 @@ extern uint8_t *gSaveData;
 #define SC_PROG_OFS_MODE  0x018u
 #define SC_MPROG_FIRST_RUN 0x40
 
-/* gSaveData offsets from third_party/bt3/include/sys/save.h */
+/* gSaveData offsets from third_party/bt3/include/sys/save.h & duel_menu.c */
 #define SC_SAVE_OFS_CHARABITS 0x0C10u /* u64[3], bits 0..160 */
 #define SC_SAVE_OFS_STAGEBITS 0x0C28u /* u64,    bits 0..34  */
 #define SC_SAVE_OFS_BGMBITS   0x0C30u /* u32,    bits 0..19  */
+#define SC_SAVE_OFS_DUELRULES 0x0C34u /* s32[6], DuelMenu rules */
+
+#define SC_SAVE_MAGIC   0x56534353u /* 'SCSV' */
+#define SC_SAVE_VERSION 1u
+
+typedef struct ScSaveFile {
+    uint32_t magic;
+    uint32_t version;
+    int32_t duel_rules[6];
+} ScSaveFile;
+
+static int g_saved_rules_valid = 0;
+static int32_t g_saved_rules[6];
 
 #define SC_MAX_CHARA_ID 161u
 #define SC_MAX_STAGE_ID 35u
@@ -28,6 +41,7 @@ int32_t Sc_MenuModeEnabled(int32_t mode) {
     case 1:  /* Title Screen (title.c) */
     case 38: /* DuelMenu (duel_menu.c) */
     case 39: /* CharSel  (char_select.c) */
+    case 40: /* TeamSel  (team_select.c) */
     case 41: /* Duel_Mode41 (duel.c) */
         return 1;
     default:
@@ -108,6 +122,57 @@ void sc_menu_bridge_sync_unlocks(const char *base_sd_dir,
     }
 }
 
+int sc_menu_bridge_load_save(const char *base_sd_dir) {
+    if (gSaveData == NULL || base_sd_dir == NULL) {
+        return 0;
+    }
+    char path[384];
+    snprintf(path, sizeof(path), "%s/save.bin", base_sd_dir);
+    FILE *fp = fopen(path, "rb");
+    if (fp == NULL) {
+        return 0;
+    }
+    ScSaveFile sf;
+    size_t got = fread(&sf, 1u, sizeof(sf), fp);
+    fclose(fp);
+    if (got != sizeof(sf) || sf.magic != SC_SAVE_MAGIC || sf.version != SC_SAVE_VERSION) {
+        return 0;
+    }
+    memcpy(gSaveData + SC_SAVE_OFS_DUELRULES, sf.duel_rules, sizeof(sf.duel_rules));
+    memcpy(g_saved_rules, sf.duel_rules, sizeof(g_saved_rules));
+    g_saved_rules_valid = 1;
+    return 1;
+}
+
+int sc_menu_bridge_save_prefs(const char *base_sd_dir) {
+    if (gSaveData == NULL || base_sd_dir == NULL) {
+        return 0;
+    }
+    int32_t cur_rules[6];
+    memcpy(cur_rules, gSaveData + SC_SAVE_OFS_DUELRULES, sizeof(cur_rules));
+    if (g_saved_rules_valid && memcmp(cur_rules, g_saved_rules, sizeof(cur_rules)) == 0) {
+        return 1;
+    }
+    char path[384];
+    snprintf(path, sizeof(path), "%s/save.bin", base_sd_dir);
+    FILE *fp = fopen(path, "wb");
+    if (fp == NULL) {
+        return 0;
+    }
+    ScSaveFile sf;
+    sf.magic = SC_SAVE_MAGIC;
+    sf.version = SC_SAVE_VERSION;
+    memcpy(sf.duel_rules, cur_rules, sizeof(sf.duel_rules));
+    size_t wrote = fwrite(&sf, 1u, sizeof(sf), fp);
+    fclose(fp);
+    if (wrote == sizeof(sf)) {
+        memcpy(g_saved_rules, cur_rules, sizeof(g_saved_rules));
+        g_saved_rules_valid = 1;
+        return 1;
+    }
+    return 0;
+}
+
 void sc_menu_bridge_clear_selection(void) {
     memset(&g_sel, 0, sizeof(g_sel));
     g_sel.stage_id = 8;
@@ -162,7 +227,6 @@ __attribute__((weak)) int32_t MainMenu_Run(int32_t section) { (void)section; fal
 __attribute__((weak)) int32_t Hist_Main(void) { fallback_return_to_duel(); return 0; }
 __attribute__((weak)) int32_t Ub_Main(void) { fallback_return_to_duel(); return 0; }
 __attribute__((weak)) int32_t Tour_Main(void) { fallback_return_to_duel(); return 0; }
-__attribute__((weak)) int32_t TeamSel_Run(int32_t section) { (void)section; return 0; }
 __attribute__((weak)) int32_t TrainMode_Main(void) { fallback_return_to_duel(); return 0; }
 __attribute__((weak)) void EvoMode_Main(void) { fallback_return_to_duel(); }
 __attribute__((weak)) int32_t Dc_Main(void) { fallback_return_to_duel(); return 0; }

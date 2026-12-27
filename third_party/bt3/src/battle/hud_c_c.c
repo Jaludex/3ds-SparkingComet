@@ -275,6 +275,10 @@ void HudSprite_DrawAlphaClear(HudCSprite *spr) {
 
 /* The same with alpha 0xFF. */
 void HudSprite_DrawAlphaSet(HudCSprite *spr) {
+#ifdef __3DS__
+    (void)spr;
+    return;
+#else
     f32 v[4][4];
     u64 *p;
 
@@ -327,11 +331,15 @@ void HudSprite_DrawAlphaSet(HudCSprite *spr) {
     p[1] = HUDC_XYZ_CONV(v[3]);
     p += 2;
     Dma_EndDirect(p);
+#endif
 }
 
 /* Fills the frame with colour 0, alpha 0 in 16 strips of 32 x 448 (blended sprites, depth writes on), then sets
    the neutral colour and turns depth writes off. Hud_Draw calls it in front of each side's gauges. */
 void HudGfx_ClearAlpha(void) {
+#ifdef __3DS__
+    return;
+#else
     u64 *p = Dma_BeginDirect();
     s32 i;
     s32 n;
@@ -370,6 +378,7 @@ void HudGfx_ClearAlpha(void) {
     p[1] = GS_ZBUF_1;
     p += 2;
     Dma_EndDirect(p);
+#endif
 }
 
 #define HUDC_FRAME_WORD() (!(gGfx.frame & 1) ? 0x80070 : 0x80000)
@@ -378,6 +387,9 @@ void HudGfx_ClearAlpha(void) {
    with writes off, the full-screen offset and scissor, source alpha blending, tests that always pass, bilinear
    filtering, no FBA, repeating textures, colour clamp and PRMODECONT. Called at the top of Hud_Draw. */
 void HudGfx_SetEnv(void) {
+#ifdef __3DS__
+    return;
+#else
     u32 pkt[88] = {
         0x10000015, 0, 0x10000000, 0x50000015,
         0x00008014, 0x10000000, GIF_REG_AD, 0,
@@ -404,6 +416,7 @@ void HudGfx_SetEnv(void) {
     };
 
     Dma_AddData(pkt, sizeof(pkt));
+#endif
 }
 
 /* Draws a sprite as a four-vertex triangle strip under the current VU0 matrix. A textured sprite uploads its
@@ -422,13 +435,17 @@ void HudSprite_DrawAt(HudCSprite *spr, HudCRes *res, u8 ctx2, s32 tbp, s32 cbp) 
     }
     memset(v, 0, sizeof(v));
     if (spr->tex >= 0) {
+#ifndef __3DS__
         HudRes_UploadTex(res, spr->tex, spr->texSub, tbp, cbp);
+#endif
         t = &res->tex[spr->tex];
         pal = &res->tex[spr->tex + spr->texSub];
     }
+#ifndef __3DS__
     p = Dma_BeginDirect();
     tag = p;
     p += 2;
+#endif
     v[0][0] = spr->x0;
     v[0][1] = spr->y0;
     v[0][3] = 1.0f;
@@ -480,6 +497,14 @@ void HudSprite_DrawAt(HudCSprite *spr, HudCRes *res, u8 ctx2, s32 tbp, s32 cbp) 
             return;
         }
     }
+#endif
+#ifdef __3DS__
+    if (spr->tex >= 0) {
+        HudRes_UploadTex(res, spr->tex, spr->texSub, tbp, cbp);
+    }
+    p = Dma_BeginDirect();
+    tag = p;
+    p += 2;
 #endif
     if (spr->tex >= 0) {
         s32 block = t->imageBlock + tbp;
@@ -538,13 +563,17 @@ void HudSprite_DrawGradient(HudCSprite *spr, HudCRes *res, u8 ctx2, s32 colorL, 
     }
     memset(v, 0, sizeof(v));
     if (spr->tex >= 0) {
+#ifndef __3DS__
         HudRes_UploadTex(res, spr->tex, spr->texSub, HUDC_GRADIENT_TBP, HUDC_GRADIENT_CBP);
+#endif
         t = &res->tex[spr->tex];
         pal = &res->tex[spr->tex + spr->texSub];
     }
+#ifndef __3DS__
     p = Dma_BeginDirect();
     tag = p;
     p += 2;
+#endif
     v[0][0] = spr->x0;
     v[0][1] = spr->y0;
     v[0][3] = 1.0f;
@@ -595,6 +624,14 @@ void HudSprite_DrawGradient(HudCSprite *spr, HudCRes *res, u8 ctx2, s32 colorL, 
             return;
         }
     }
+#endif
+#ifdef __3DS__
+    if (spr->tex >= 0) {
+        HudRes_UploadTex(res, spr->tex, spr->texSub, HUDC_GRADIENT_TBP, HUDC_GRADIENT_CBP);
+    }
+    p = Dma_BeginDirect();
+    tag = p;
+    p += 2;
 #endif
     if (spr->tex >= 0) {
         s32 block = t->imageBlock + HUDC_GRADIENT_TBP;
