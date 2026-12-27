@@ -5,6 +5,7 @@ from __future__ import annotations
 import pathlib
 import sys
 import unittest
+from unittest import mock
 
 TOOLS_DIR = pathlib.Path(__file__).resolve().parent.parent / "tools"
 if str(TOOLS_DIR) not in sys.path:
@@ -45,6 +46,20 @@ class CookGuiTests(unittest.TestCase):
 
         p2, _ = cook_gui.estimate_progress("  bgm.scvpk: 84 ADX tracks", full_roster=True)
         self.assertEqual(p2, 99.0)
+
+    def test_frozen_cook_command_and_dispatch(self) -> None:
+        iso = pathlib.Path("/tmp/bt3.iso")
+        out = pathlib.Path("/tmp/sdmc")
+        with mock.patch.object(sys, "frozen", True, create=True):
+            cmd = cook_gui.build_cook_command(iso, out, full_roster=False, force=False)
+        self.assertEqual(cmd[:3], [sys.executable, "--run-cooker", "cook-all"])
+        self.assertFalse(any(arg.endswith("cooker.py") for arg in cmd))
+
+        with mock.patch.object(sys, "argv", ["SparkingComet-Cooker", "--run-cooker", "verify-iso", "x.iso"]), \
+             mock.patch.object(cook_gui.cooker, "main", return_value=0) as mock_main:
+            rc = cook_gui.main()
+        self.assertEqual(rc, 0)
+        mock_main.assert_called_once_with(["verify-iso", "x.iso"])
 
 
 if __name__ == "__main__":

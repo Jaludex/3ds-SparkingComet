@@ -60,16 +60,19 @@ def build_cook_command(
     full_roster: bool = False,
     force: bool = False,
 ) -> list[str]:
-    """Build the `tools/cooker.py cook-all` argv list for the selected options."""
-    cmd = [
-        sys.executable,
-        "-u",
-        str(TOOLS_DIR / "cooker.py"),
-        "cook-all",
-        str(iso_path),
-        "--out",
-        str(out_dir),
-    ]
+    """Build the `cook-all` argv list (dispatches `--run-cooker` when frozen by PyInstaller)."""
+    if getattr(sys, "frozen", False):
+        cmd = [sys.executable, "--run-cooker", "cook-all", str(iso_path), "--out", str(out_dir)]
+    else:
+        cmd = [
+            sys.executable,
+            "-u",
+            str(TOOLS_DIR / "cooker.py"),
+            "cook-all",
+            str(iso_path),
+            "--out",
+            str(out_dir),
+        ]
     if full_roster:
         # Pass explicit ID ranges so this works whether or not --full-roster is present.
         cmd.extend(["--stages", ",".join(str(i) for i in range(FULL_STAGE_COUNT))])
@@ -392,6 +395,13 @@ class CookerApp:
 
 
 def main() -> int:
+    if len(sys.argv) >= 2 and sys.argv[1] == "--run-cooker":
+        # Frozen PyInstaller bundles invoke themselves with --run-cooker instead of spawning a second GUI.
+        if sys.stdout is not None and hasattr(sys.stdout, "reconfigure"):
+            sys.stdout.reconfigure(line_buffering=True)
+        if sys.stderr is not None and hasattr(sys.stderr, "reconfigure"):
+            sys.stderr.reconfigure(line_buffering=True)
+        return cooker.main(sys.argv[2:])
     if tk is None:
         print("Error: tkinter is required to run cook_gui.py (install python3-tk).", file=sys.stderr)
         return 1

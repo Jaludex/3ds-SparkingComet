@@ -137,6 +137,13 @@ def build_bundle(
     if pycgfx_src.is_dir():
         shutil.copytree(pycgfx_src, pycgfx_dst)
 
+    btn_src = REPO_ROOT / "assets/buttons_3ds"
+    btn_dst = bundle_root / "assets/buttons_3ds"
+    if btn_dst.exists():
+        shutil.rmtree(btn_dst)
+    if btn_src.is_dir():
+        shutil.copytree(btn_src, btn_dst)
+
     sys_name = platform.system().lower()
     arch = platform.machine().lower()
     if arch == "amd64":
