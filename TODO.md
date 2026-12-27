@@ -1,6 +1,6 @@
 # Roadmap & TODO — 3ds-SparkingComet
 
-> **Current milestone:** **`v0.2.0` ready** (`2026-12-27`, `.3dsx` + 3-OS self-contained desktop Cooker bundles generating personalized 3D-banner `.cia`). All verification so far runs in **Azahar**; physical Old 3DS / 2DS kill gates remain open below.
+> **Current milestone:** **`v0.2.1` ready** (`2026-12-27`, hotfix for frozen desktop Cooker GUI dispatch & resource paths; `.3dsx` + 3-OS self-contained desktop Cooker bundles generating personalized 3D-banner `.cia`). All verification so far runs in **Azahar**; physical Old 3DS / 2DS kill gates remain open below.
 
 Milestones follow a strict **kill-gate** discipline: each phase must pass its objective verification criteria (including real Old 3DS hardware checks once rendering begins) before starting the next.
 

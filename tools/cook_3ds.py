@@ -719,7 +719,9 @@ def cook_hud_sheets(
 
             i_ofs, i_sz = boot_spans[7]
             icon_texs = gs_tex.decode_tex_file(boot_pak[i_ofs : i_ofs + i_sz], include_palette_variants=True)
-            btn_dir = pathlib.Path(__file__).resolve().parent.parent / "assets" / "buttons_3ds"
+            import cook_cia
+
+            btn_dir = cook_cia.runtime_base_dir() / "assets" / "buttons_3ds"
             replaced = 0
             if btn_dir.is_dir():
                 for idx, tex in enumerate(icon_texs):
