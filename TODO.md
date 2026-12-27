@@ -68,6 +68,7 @@ Milestones follow a strict **kill-gate** discipline: each phase must pass its ob
 - [x] **Bugfix (VFX):** Certain stage/water OT effects still overlap and draw on top of everything (observed with *Mount Paozu* waterfalls/water)
 - [x] **Bugfix (Fusion):** 2nd character is missing during fusion cutscene, and heavy stutter/lag occurs when loading the fused character (observed with *Vegito*)
 - [x] **Perf:** Investigate and smooth out intermittent frame-time hitches/stutters despite 30 FPS average
+- [ ] **Bugfix (Stage Destruction):** When destroying certain stage props (e.g. rocks), their hitbox disables but the intact visual mesh remains visible
 
 ## Phase 5 — Local Wireless Multiplayer (`nwm:UDS` 30 Hz Lockstep)
 - [x] Implement ad-hoc `nwm:UDS` host/client lobby and seed/setup handshake (`src/sc_uds.c`, PR `#5` merged; pending integration with `Battle_Loop()`)

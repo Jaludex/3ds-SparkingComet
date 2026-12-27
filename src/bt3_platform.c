@@ -994,6 +994,10 @@ int32_t Sc_HudQuadHook(const void *res, int32_t tex_idx, int32_t tex_w, int32_t 
 
 /* ---- Weak default stubs for 3DS menu/loading hooks (overridden by sc_menu_* / main_3ds) ---- */
 
+__attribute__((weak)) void Sc_OnPartnerAttach(int32_t obj_id, int32_t chara_id, int32_t costume) {
+    (void)obj_id; (void)chara_id; (void)costume;
+}
+
 __attribute__((weak)) void Sc_MenuTexUploadPixelsHook(const void *tex_entry, int32_t tbp) {
     (void)tex_entry; (void)tbp;
 }

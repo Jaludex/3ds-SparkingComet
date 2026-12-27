@@ -393,7 +393,8 @@ static void build_fighter_pose_idle(const ScFighterAsset *f, float anim_t, C3D_M
 
 // ---- Drawing passes ----
 
-static u32 draw_stage_pass(const C3D_Mtx *mvp_sky, const C3D_Mtx *mvp_world, const C3D_Mtx *view_world) {
+static u32 draw_stage_pass(const C3D_Mtx *mvp_sky, const C3D_Mtx *mvp_world,
+                           const C3D_Mtx *view_world, int blend_only) {
     u32 tris = 0u;
     C3D_BindProgram(&g_sh_stage.prog);
     C3D_SetAttrInfo(&g_attr_stage);
@@ -410,6 +411,9 @@ static u32 draw_stage_pass(const C3D_Mtx *mvp_sky, const C3D_Mtx *mvp_world, con
     for (uint32_t i = 0; i < g_stage.mesh_count; ++i) {
         const ScStageMesh *m = &g_stage.meshes[i];
         if (m->index_count < 3u) {
+            continue;
+        }
+        if (blend_only ? (m->layer != SC_LAYER_BLEND) : (m->layer == SC_LAYER_BLEND)) {
             continue;
         }
         if (m->flags != 0u) {
@@ -1751,12 +1755,15 @@ static int32_t live_frame_hook(void) {
         Mtx_Multiply(&mvp_sky, &proj_sky, &view_sky);
         Mtx_Multiply(&mvp_world, &proj_world, &view_world);
 
-        tris += draw_stage_pass(&mvp_sky, &mvp_world, &view_world);
+        tris += draw_stage_pass(&mvp_sky, &mvp_world, &view_world, 0);
         tris += draw_fighter_live(&g_fighters[0], oid0, &mvp_world);
         tris += draw_fighter_live(&g_fighters[1], oid1, &mvp_world);
         if (g_partner_oid >= 0 && g_partner_chara >= 0) {
             tris += draw_fighter_live(&g_partner_fighter, g_partner_oid, &mvp_world);
         }
+        /* Translucent stage pass (water/waterfalls/haze) draws after fighters so it depth-tests
+         * cleanly against fighters, and before VFX so attacks are never washed out by stage blend. */
+        tris += draw_stage_pass(&mvp_sky, &mvp_world, &view_world, 1);
 
         C3D_BindProgram(&g_sh_stage.prog);
         C3D_SetAttrInfo(&g_attr_stage);
@@ -2927,7 +2934,7 @@ static void run_showcase_loop(void) {
             Mtx_Multiply(&mvp_sky, &g_proj_sky, &view_sky);
             Mtx_Multiply(&mvp_world, &g_proj_world, &view_world);
 
-            u32 tris = draw_stage_pass(&mvp_sky, &mvp_world, &view_world);
+            u32 tris = draw_stage_pass(&mvp_sky, &mvp_world, &view_world, 0);
 
             C3D_Mtx m0, m1, mvp0, mvp1;
             Mtx_Identity(&m0);
@@ -2941,6 +2948,7 @@ static void run_showcase_loop(void) {
             Mtx_RotateY(&m1, C3D_AngleFromDegrees(-90.0f), true);
             Mtx_Multiply(&mvp1, &mvp_world, &m1);
             tris += draw_fighter_idle(&g_fighters[1], &mvp1, anim_t + 1.5f);
+            tris += draw_stage_pass(&mvp_sky, &mvp_world, &view_world, 1);
             last_tris = tris;
         }
 

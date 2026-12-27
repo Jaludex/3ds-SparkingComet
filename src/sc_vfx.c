@@ -6,6 +6,7 @@
 
 #include "pica_assets.h"
 #include "sc_formats.h"
+#include "sc_menu_gfx.h"
 
 #define VFX_MAX_QUADS   512u
 #define VFX_MAX_VERTS   (VFX_MAX_QUADS * 6u)
@@ -71,6 +72,7 @@ extern void *gEftZapMgr;
 extern void *gEftBoltPool;
 extern void *gBtlScene;
 extern void *gBtlCamView;
+extern void *gEftVram;
 extern uint32_t *gOtCur;
 extern void *gOtFirst;
 extern void *gOtZ;
@@ -382,12 +384,17 @@ uint32_t sc_vfx_draw(const C3D_Mtx *mvp_world, const C3D_Mtx *view_world, int u_
         float t = (float)g_vfx_anim_frame;
         float pulse = 0.88f + 0.14f * sinf(t * 0.55f);
 
-        /* Core rising envelope around fighter body using authentic BT3 flame texture */
+        /* Core rising envelope slightly behind fighter center along camera forward so aura frames
+         * the silhouette without cutting across the fighter's torso. */
         vfx_use_tex(aura_flame0);
-        float body_bot[3] = { cx, cy + h * 0.05f, cz };
-        float body_top[3] = { cx, cy + h * 1.42f * pulse, cz };
-        push_beam_segment_uv(body_bot, body_top, h * 0.48f * pulse, cam_fwd, 0.0f, 0.0f, 1.0f, 1.0f, ar, ag, ab, 105u);
-        push_beam_segment_uv(body_bot, body_top, h * 0.24f * pulse, cam_fwd, 1.0f, 0.0f, 0.0f, 1.0f, 255u, 255u, 255u, 65u);
+        float back_ofs = h * 0.25f;
+        float ax = cx + cam_fwd[0] * back_ofs;
+        float ay = cy + cam_fwd[1] * back_ofs;
+        float az = cz + cam_fwd[2] * back_ofs;
+        float body_bot[3] = { ax, ay + h * 0.05f, az };
+        float body_top[3] = { ax, ay + h * 1.42f * pulse, az };
+        push_beam_segment_uv(body_bot, body_top, h * 0.46f * pulse, cam_fwd, 0.0f, 0.0f, 1.0f, 1.0f, ar, ag, ab, 85u);
+        push_beam_segment_uv(body_bot, body_top, h * 0.22f * pulse, cam_fwd, 1.0f, 0.0f, 0.0f, 1.0f, 255u, 255u, 255u, 50u);
 
         /* 6 animated rising flame tongues swirling around the fighter */
         for (int k = 0; k < 6; ++k) {
@@ -435,22 +442,22 @@ uint32_t sc_vfx_draw(const C3D_Mtx *mvp_world, const C3D_Mtx *view_world, int u_
             if (!isfinite(px) || !isfinite(py) || !isfinite(pz)) {
                 continue;
             }
-            float rad = (htype == 0) ? 3.2f : 6.5f;
+            float rad = (htype == 0) ? 2.4f : 4.2f;
             if (sb != NULL) {
                 float r_raw = (stype == 0) ? *(const float *)(sb + 0x10u) : *(const float *)(sb + 0x20u);
                 if (isfinite(r_raw) && r_raw > 0.5f && r_raw < 80.0f) {
-                    rad = r_raw * 0.85f;
+                    rad = r_raw * 0.55f;
                 }
             }
-            if (rad < 2.2f) rad = 2.2f;
-            if (rad > 20.0f) rad = 20.0f;
+            if (rad < 1.8f) rad = 1.8f;
+            if (rad > 9.0f) rad = 9.0f;
 
             uint8_t kr = 255u, kg = 220u, kb = 120u;
             read_bt3_aura_rgb(BtlCharApi_GetAuraType(oid), &kr, &kg, &kb);
 
-            /* Outer colored glow + bright white core */
-            push_billboard(px, py, pz, rad * 1.35f, rad * 1.35f, right, up, kr, kg, kb, 195u);
-            push_billboard(px, py, pz, rad * 0.65f, rad * 0.65f, right, up, 255u, 255u, 255u, 220u);
+            /* Subtle compact core + glow (covers DMA-direct blasts without enveloping fighters) */
+            push_billboard(px, py, pz, rad, rad, right, up, kr, kg, kb, 120u);
+            push_billboard(px, py, pz, rad * 0.45f, rad * 0.45f, right, up, 255u, 255u, 255u, 150u);
 
             /* Trail / beam segment (origin -> pos for beams, or prevPos -> pos for fast blasts) */
             float tx = prev_p[0], ty = -prev_p[1], tz = -prev_p[2];
@@ -469,8 +476,8 @@ uint32_t sc_vfx_draw(const C3D_Mtx *mvp_world, const C3D_Mtx *view_world, int u_
                 if (d2 > 4.0f && d2 < 250000.0f) {
                     float a_pt[3] = { tx, ty, tz };
                     float b_pt[3] = { px, py, pz };
-                    push_beam_segment(a_pt, b_pt, rad * 0.85f, cam_fwd, kr, kg, kb, 175u);
-                    push_beam_segment(a_pt, b_pt, rad * 0.40f, cam_fwd, 255u, 255u, 255u, 200u);
+                    push_beam_segment(a_pt, b_pt, rad * 0.65f, cam_fwd, kr, kg, kb, 115u);
+                    push_beam_segment(a_pt, b_pt, rad * 0.30f, cam_fwd, 255u, 255u, 255u, 140u);
                 }
             }
         }
@@ -609,8 +616,9 @@ static inline void ps2_rgba_to_3ds(uint32_t r, uint32_t g, uint32_t b, uint32_t 
         g += (g >> 1);
         b += (b >> 1);
     }
-    /* PS2 GS alpha is 0..128 (0x80 == 1.0). Keep additive slightly softer to avoid blowout. */
-    a = (layer == 1u) ? ((a * 5u) >> 2) : (a << 1);
+    /* PS2 GS alpha is 0..128 (0x80 == 1.0). Keep additive combat VFX (layer 1) at full 2x
+     * brightness; keep alpha-blended dust/smoke (layer 0) at 1.25x so clouds stay translucent. */
+    a = (layer == 1u) ? (a << 1) : ((a * 5u) >> 2);
     *or_ = (r > 255u) ? 255u : (uint8_t)r;
     *og  = (g > 255u) ? 255u : (uint8_t)g;
     *ob  = (b > 255u) ? 255u : (uint8_t)b;
@@ -649,13 +657,15 @@ static void ot_push_tri(const ScStageVertex *a, const ScStageVertex *b, const Sc
 static float g_ot_z_scale = 0.0f;
 static float g_ot_z_bias = 0.0f;
 static float g_ot_z_front = 0.0f;
+static float g_ot_z_far = 0.0f;
 static float g_ot_z_min = -0.9995f;
 static float g_ot_z_max = 0.9995f;
 
 static void ot_init_depth_mapping(const C3D_Mtx *ortho) {
-    /* Map PS2 GS 24-bit Z (zOfs + zScale / z_cam) -> PICA200 proj_world (N=1.5, F=12000) NDC
-     * -> ortho clip-space pz so OT particles depth-test against 3D fighters/stage. */
-    float z_ofs = -49.7347f;
+    /* Map PS2 GS 24-bit Z (zOfs + zScale / dist) -> PICA200 Mtx_PerspTilt(N=1.5, F=12000) NDC
+     * (z_ndc = n/(f-n) - f*n/((f-n)*dist), where -1.0 = near and 0.0 = far) -> ortho pz so OT
+     * effects depth-test accurately against 3D stage geometry and fighters. */
+    float z_ofs = -48.79f;
     float z_scale = 3263114.75f;
     if (gBtlCamView != NULL) {
         const uint8_t *vb = (const uint8_t *)gBtlCamView;
@@ -672,8 +682,8 @@ static void ot_init_depth_mapping(const C3D_Mtx *ortho) {
     const float n3 = 1.5f;
     const float f3 = 12000.0f;
     const float d3 = f3 - n3;
-    const float a = (f3 * n3) / (d3 * z_scale);
-    const float b = -(f3 / d3) - a * z_ofs;
+    const float a = -(f3 * n3) / (d3 * z_scale);
+    const float b = (n3 / d3) - a * z_ofs;
 
     float m22 = ortho->r[2].z;
     float m23 = ortho->r[2].w;
@@ -683,11 +693,60 @@ static void ot_init_depth_mapping(const C3D_Mtx *ortho) {
     float inv_m22 = 1.0f / m22;
     g_ot_z_scale = a * inv_m22;
     g_ot_z_bias = (b - m23) * inv_m22;
-    g_ot_z_front = (-0.0005f - m23) * inv_m22;
+    g_ot_z_front = (-0.9995f - m23) * inv_m22;
+    g_ot_z_far = (-0.0005f - m23) * inv_m22;
     float z0 = (-0.9995f - m23) * inv_m22;
     float z1 = (-0.0005f - m23) * inv_m22;
     g_ot_z_min = (z0 < z1) ? z0 : z1;
     g_ot_z_max = (z0 > z1) ? z0 : z1;
+}
+
+/* Resolve a BT3 OT packet's GS TEX0_1/TEX0_2 against gEftVram into a real cached PICA200 texture. */
+static C3D_Tex *vfx_resolve_ot_tex(uint64_t tex0) {
+    if (gEftVram == NULL || tex0 == 0ull) {
+        return NULL;
+    }
+    const uint8_t *vram = (const uint8_t *)gEftVram;
+    uint32_t count = *(const uint32_t *)(vram + 0x800u);
+    if (count == 0u) {
+        return NULL;
+    }
+    if (count > 128u) {
+        count = 128u;
+    }
+    int32_t tbp = (int32_t)(tex0 & 0x3FFFu);
+    int32_t cbp = (int32_t)((tex0 >> 37) & 0x3FFFu);
+    uint32_t csa = (uint32_t)((tex0 >> 56) & 0x1Fu);
+
+    const void *pix_img = NULL;
+    const void *clut_img = NULL;
+    for (uint32_t i = 0u; i < count; ++i) {
+        const uint8_t *ent = vram + (size_t)i * 0x10u;
+        const uint8_t *eft_tex = *(const uint8_t *const *)(ent + 0x00u);
+        int32_t img_blk = *(const int32_t *)(ent + 0x04u);
+        int32_t clut_blk = *(const int32_t *)(ent + 0x08u);
+        int32_t flags = *(const int32_t *)(ent + 0x0Cu);
+        if (eft_tex == NULL) {
+            continue;
+        }
+        const void *img = *(const void *const *)(eft_tex + 0x08u);
+        if (img == NULL) {
+            continue;
+        }
+        if ((flags & 1) && img_blk == tbp) {
+            pix_img = img;
+        }
+        if ((flags & 2) && clut_blk == cbp) {
+            clut_img = img;
+        }
+        if (pix_img != NULL && (clut_img != NULL || cbp == 0)) {
+            break;
+        }
+    }
+    if (pix_img == NULL) {
+        return NULL;
+    }
+    return sc_menu_gfx_get_vfx_tex(pix_img, clut_img != NULL ? clut_img : pix_img, csa, 1);
 }
 
 static void ot_decode_packet(const ScOtPrim *pkt, uint32_t layer, uint32_t slot) {
@@ -711,6 +770,7 @@ static void ot_decode_packet(const ScOtPrim *pkt, uint32_t layer, uint32_t slot)
     }
 
     uint32_t prim = (gif_tag & (1ull << 46)) ? (uint32_t)((gif_tag >> 47) & 0x7FFu) : 0u;
+    uint64_t cur_tex0 = 0ull;
     uint8_t cur_r = 255u, cur_g = 255u, cur_b = 255u, cur_a = 255u;
     float cur_q = 1.0f;
     float cur_u = 0.0f, cur_v = 0.0f;
@@ -725,6 +785,10 @@ static void ot_decode_packet(const ScOtPrim *pkt, uint32_t layer, uint32_t slot)
             switch (reg_id) {
             case 0x0u: /* PRIM */
                 prim = (uint32_t)(val & 0x7FFu);
+                break;
+            case 0x6u: /* TEX0_1 */
+            case 0x7u: /* TEX0_2 */
+                cur_tex0 = val;
                 break;
             case 0x1u: /* RGBAQ */
                 ps2_rgba_to_3ds((uint32_t)(val & 0xFFu),
@@ -759,11 +823,19 @@ static void ot_decode_packet(const ScOtPrim *pkt, uint32_t layer, uint32_t slot)
                     float px = (float)(ix - 0x7000) * 0.0625f;
                     float py = (float)(iy - 0x7200) * 0.0625f;
                     float pz;
-                    if (slot == 0u || slot >= OT_SLOT_COUNT - 1u) {
+                    if (slot >= OT_SLOT_COUNT - 1u) {
                         pz = g_ot_z_front;
+                    } else if (slot == 0u) {
+                        if (iz > 0u && iz < 0xFFFF00u) {
+                            pz = (float)iz * g_ot_z_scale + g_ot_z_bias;
+                            if (pz < g_ot_z_min) pz = g_ot_z_min;
+                            if (pz > g_ot_z_max) pz = g_ot_z_max;
+                        } else {
+                            pz = g_ot_z_far;
+                        }
                     } else {
-                        /* If BT3 left iz=0 (e.g. EftSteam/EftWater stage waterfalls) or front=1 (0xFFFFFF),
-                         * recover real 3D depth from the OT slot index so stage effects depth-test properly. */
+                        /* If BT3 left iz=0 (EftSteam/EftWater) or front=1 with a real depth slot,
+                         * recover 3D depth from the OT slot index so effects depth-test accurately. */
                         uint32_t eff_iz = (iz == 0u || iz >= 0xFFFF00u) ? (((slot - 1u) << 8) + 128u) : iz;
                         pz = (float)eff_iz * g_ot_z_scale + g_ot_z_bias;
                         if (pz < g_ot_z_min) pz = g_ot_z_min;
@@ -786,10 +858,14 @@ static void ot_decode_packet(const ScOtPrim *pkt, uint32_t layer, uint32_t slot)
     uint32_t ctx = (prim >> 9) & 1u;
     uint8_t blend = (layer == 1u) ? OT_BLEND_ADD : (ctx ? OT_BLEND_SUB : OT_BLEND_ALPHA);
 
-    /* Normalize sub-atlas UVs on 4-vertex billboard strips so radial glow stays centered. */
+    /* Resolve authentic BT3 effect texture from TEX0_1/gEftVram; only fall back to glow if absent.
+     * Note: sc_menu_gfx already pre-flips Y during PICA200 Morton swizzle, so V needs no flip. */
     C3D_Tex *tex = NULL;
     if (tme) {
-        if (ptype == 4u && vcnt == 4u) {
+        tex = vfx_resolve_ot_tex(cur_tex0);
+        if (tex != NULL) {
+            /* Use PS2 ST/Q directly with sc_menu_gfx's pre-flipped PICA200 texture layout. */
+        } else if (ptype == 4u && vcnt == 4u) {
             float umin = verts[0].u, umax = verts[0].u;
             float vmin = verts[0].v, vmax = verts[0].v;
             for (uint32_t k = 1u; k < 4u; ++k) {
