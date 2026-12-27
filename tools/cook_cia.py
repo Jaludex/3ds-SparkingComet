@@ -494,12 +494,15 @@ def build_user_cia(
         bnr_path = tmp_dir / "3ds-SparkingComet.bnr"
 
         proc_env = cooker.clean_subprocess_env()
+        proc_kw = cooker.subprocess_hidden_kwargs()
         try:
             cgfx_path = build_bt3_3d_banner_cgfx(iso_path, tmp_dir / "banner_bt3.cgfx", extracted_dir=extracted_dir, force=force)
             subprocess.run(
                 [bannertool, "makebanner", "-ci", str(cgfx_path), "-a", str(banner_wav), "-o", str(bnr_path)],
                 check=True,
+                stdin=subprocess.DEVNULL,
                 env=proc_env,
+                **proc_kw,
             )
         except Exception as exc:
             print(f"Warning: 3D CGFX banner failed ({exc}); falling back to 2D banner PNG")
@@ -507,7 +510,9 @@ def build_user_cia(
             subprocess.run(
                 [bannertool, "makebanner", "-i", str(banner_png), "-a", str(banner_wav), "-o", str(bnr_path)],
                 check=True,
+                stdin=subprocess.DEVNULL,
                 env=proc_env,
+                **proc_kw,
             )
         subprocess.run(
             [
@@ -523,6 +528,8 @@ def build_user_cia(
                 "-target", "t",
             ],
             check=True,
+            stdin=subprocess.DEVNULL,
             env=proc_env,
+            **proc_kw,
         )
     return out_cia
