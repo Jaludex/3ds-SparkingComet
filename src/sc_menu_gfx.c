@@ -980,6 +980,21 @@ void sc_menu_gfx_set_fcram_cap(uint32_t max_bytes) {
     g_cache_fcram_cap = (max_bytes >= (256u * 1024u)) ? max_bytes : (256u * 1024u);
 }
 
+C3D_Tex *sc_menu_gfx_get_vfx_tex(const void *pix_entry, const void *clut_entry,
+                                 uint32_t csa_override, int use_csa_override) {
+    if (!g_mgfx_inited || pix_entry == NULL) {
+        return NULL;
+    }
+    ScMenuTexSlot *slot = cache_get_or_decode((const Bt3TexEntry *)pix_entry,
+                                              (const Bt3TexEntry *)clut_entry,
+                                              0u, csa_override, use_csa_override);
+    if (slot == NULL) {
+        return NULL;
+    }
+    C3D_TexSetWrap(&slot->tex, GPU_REPEAT, GPU_REPEAT);
+    return &slot->tex;
+}
+
 void sc_menu_gfx_begin_frame(void) {
     g_mgfx_vcount = 0u;
     g_mgfx_nbatches = 0u;
