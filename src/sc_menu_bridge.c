@@ -1,4 +1,5 @@
 #include "sc_menu_bridge.h"
+#include "sc_formats.h"
 
 #include <stdio.h>
 #include <string.h>
@@ -20,13 +21,20 @@ extern uint8_t *gSaveData;
 #define SC_SAVE_OFS_DUELRULES 0x0C34u /* s32[6], DuelMenu rules */
 
 #define SC_SAVE_MAGIC   0x56534353u /* 'SCSV' */
-#define SC_SAVE_VERSION 1u
+#define SC_SAVE_VERSION 2u
 
 typedef struct ScSaveFile {
     uint32_t magic;
     uint32_t version;
     int32_t duel_rules[6];
+    uint32_t crc32;
 } ScSaveFile;
+
+typedef struct ScSaveFileV1 {
+    uint32_t magic;
+    uint32_t version;
+    int32_t duel_rules[6];
+} ScSaveFileV1;
 
 static int g_saved_rules_valid = 0;
 static int32_t g_saved_rules[6];
@@ -135,7 +143,14 @@ int sc_menu_bridge_load_save(const char *base_sd_dir) {
     ScSaveFile sf;
     size_t got = fread(&sf, 1u, sizeof(sf), fp);
     fclose(fp);
-    if (got != sizeof(sf) || sf.magic != SC_SAVE_MAGIC || sf.version != SC_SAVE_VERSION) {
+    if (got == sizeof(sf) && sf.magic == SC_SAVE_MAGIC && sf.version == SC_SAVE_VERSION) {
+        uint32_t expect = sc_crc32((const uint8_t *)sf.duel_rules, sizeof(sf.duel_rules));
+        if (sf.crc32 != expect) {
+            return 0;
+        }
+    } else if (got == sizeof(ScSaveFileV1) && sf.magic == SC_SAVE_MAGIC && sf.version == 1u) {
+        /* Accept legacy v1 save once; next save upgrades it atomically to v2 with CRC32. */
+    } else {
         return 0;
     }
     memcpy(gSaveData + SC_SAVE_OFS_DUELRULES, sf.duel_rules, sizeof(sf.duel_rules));
@@ -154,8 +169,14 @@ int sc_menu_bridge_save_prefs(const char *base_sd_dir) {
         return 1;
     }
     char path[384];
-    snprintf(path, sizeof(path), "%s/save.bin", base_sd_dir);
-    FILE *fp = fopen(path, "wb");
+    char tmp_path[392];
+    int n_path = snprintf(path, sizeof(path), "%s/save.bin", base_sd_dir);
+    int n_tmp = snprintf(tmp_path, sizeof(tmp_path), "%s/save.bin.tmp", base_sd_dir);
+    if (n_path <= 0 || (size_t)n_path >= sizeof(path) ||
+        n_tmp <= 0 || (size_t)n_tmp >= sizeof(tmp_path)) {
+        return 0;
+    }
+    FILE *fp = fopen(tmp_path, "wb");
     if (fp == NULL) {
         return 0;
     }
@@ -163,14 +184,22 @@ int sc_menu_bridge_save_prefs(const char *base_sd_dir) {
     sf.magic = SC_SAVE_MAGIC;
     sf.version = SC_SAVE_VERSION;
     memcpy(sf.duel_rules, cur_rules, sizeof(sf.duel_rules));
+    sf.crc32 = sc_crc32((const uint8_t *)sf.duel_rules, sizeof(sf.duel_rules));
     size_t wrote = fwrite(&sf, 1u, sizeof(sf), fp);
-    fclose(fp);
-    if (wrote == sizeof(sf)) {
-        memcpy(g_saved_rules, cur_rules, sizeof(g_saved_rules));
-        g_saved_rules_valid = 1;
-        return 1;
+    int flush_rc = fflush(fp);
+    int close_rc = fclose(fp);
+    if (wrote != sizeof(sf) || flush_rc != 0 || close_rc != 0) {
+        (void)remove(tmp_path);
+        return 0;
     }
-    return 0;
+    (void)remove(path); /* libctru/FAT rename fails on some SD drivers if target already exists. */
+    if (rename(tmp_path, path) != 0) {
+        (void)remove(tmp_path);
+        return 0;
+    }
+    memcpy(g_saved_rules, cur_rules, sizeof(g_saved_rules));
+    g_saved_rules_valid = 1;
+    return 1;
 }
 
 void sc_menu_bridge_clear_selection(void) {

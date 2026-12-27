@@ -43,6 +43,9 @@ uint32_t Port_GetHeapSize(void) {
 }
 
 void *Port_GameMalloc(uint32_t size) {
+    if (size == 0u || size > UINT32_MAX - 31u) {
+        return NULL;
+    }
     size_t aligned = ((size_t)size + 31u) & ~(size_t)31u;
     if (g_heap_buf != NULL) {
         free(g_heap_buf);
