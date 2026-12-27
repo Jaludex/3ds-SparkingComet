@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import os
 import pathlib
 import struct
 import sys
@@ -30,6 +31,18 @@ SC_KIND_BPE = 2
 SC_HEADER_STRUCT = struct.Struct("<4sHHII")  # 16 bytes, natural 4-byte alignment
 SC_PACK_HEADER_STRUCT = struct.Struct("<4I")  # 16 bytes: entry_count + reserved[3]
 SC_PACK_ENTRY_STRUCT = struct.Struct("<IIIHH")  # 16 bytes: file_id, offset, size, kind, flags
+
+
+def clean_subprocess_env() -> dict[str, str]:
+    """Return os.environ without PyInstaller's bundled library path overrides."""
+    env = os.environ.copy()
+    if getattr(sys, "frozen", False):
+        lp_orig = env.get("LD_LIBRARY_PATH_ORIG")
+        if lp_orig is not None:
+            env["LD_LIBRARY_PATH"] = lp_orig
+        else:
+            env.pop("LD_LIBRARY_PATH", None)
+    return env
 
 
 def parse_id(text: str) -> int:
