@@ -1,6 +1,6 @@
 #!/bin/bash
-cd /home/Jaludex/Proyectos/3DS/3ds-SparkingComet
-SD=~/.var/app/org.azahar_emu.Azahar/data/azahar-emu/sdmc/3ds/SparkingComet
+cd "$(dirname "$0")/.." || exit 1
+SD="${SD:-$HOME/.var/app/org.azahar_emu.Azahar/data/azahar-emu/sdmc/3ds/SparkingComet}"
 touch $SD/capture_frames.flag
 for cfg in "none" "8000 15" "3000 30" "1000 60"; do
   if [ "$cfg" = none ]; then rm -f $SD/slow_sd.txt; else echo "$cfg" > $SD/slow_sd.txt; fi

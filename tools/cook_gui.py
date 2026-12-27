@@ -380,8 +380,14 @@ class CookerApp:
         self.root.after(80, self._poll_queue)
 
     def _on_close(self) -> None:
-        if self._proc is not None and self._proc.poll() is None:
-            self._proc.terminate()
+        proc = self._proc
+        if proc is not None and proc.poll() is None:
+            proc.terminate()
+            try:
+                proc.wait(timeout=3.0)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+                proc.wait(timeout=2.0)
         self.root.destroy()
 
 

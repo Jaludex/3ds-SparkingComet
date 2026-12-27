@@ -371,8 +371,8 @@ def compose_bt3_banner_png(
             c_front = clouds[2].resize((BANNER_W, 56), Image.Resampling.LANCZOS)
             canvas.alpha_composite(c_back, (0, 56))
             canvas.alpha_composite(c_front, (0, 74))
-    except Exception:
-        pass
+    except (ValueError, OSError, KeyError, IndexError) as exc:
+        print(f"Warning: skipping banner cloud layer: {exc}")
 
     # 3. 6 layered fighters (res[1]: 0=Vegeta, 1=Gohan, 2=Goku side, 3=Goku front, 4=Piccolo, 5=Trunks)
     try:
@@ -395,8 +395,8 @@ def compose_bt3_banner_png(
             tw = max(1, int(im.width * (th / max(1, im.height))))
             im = im.resize((tw, th), Image.Resampling.LANCZOS)
             canvas.alpha_composite(im, (cx - tw // 2, by - th))
-    except Exception:
-        pass
+    except (ValueError, OSError, KeyError, IndexError) as exc:
+        print(f"Warning: skipping banner fighter layer: {exc}")
 
     # 4. Official BT3 logo (res[4] t0) centered in foreground with subtle drop shadow
     try:
@@ -419,8 +419,8 @@ def compose_bt3_banner_png(
             shadow = shadow.filter(ImageFilter.GaussianBlur(2))
             canvas.alpha_composite(shadow, (lx + 2, ly + 2))
             canvas.alpha_composite(logo, (lx, ly))
-    except Exception:
-        pass
+    except (ValueError, OSError, KeyError, IndexError) as exc:
+        print(f"Warning: skipping banner logo layer: {exc}")
 
     out_png.parent.mkdir(parents=True, exist_ok=True)
     canvas.save(out_png)
@@ -454,7 +454,8 @@ def extract_bt3_banner_wav(
             wf.setframerate(rate)
             wf.writeframes(pcm16)
         return True
-    except Exception:
+    except (ValueError, OSError, KeyError, IndexError) as exc:
+        print(f"Warning: failed to extract BT3 banner audio: {exc}")
         return False
 
 
