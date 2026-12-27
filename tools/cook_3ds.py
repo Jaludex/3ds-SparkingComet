@@ -658,7 +658,8 @@ def cook_roster(
                     c_tex_sz = sum(sz for _, _, _, sz in c_tmeta)
                     if c_tex_sz > stats["worst_fighter_tex_bytes"]:
                         stats["worst_fighter_tex_bytes"] = c_tex_sz
-                except Exception:
+                except (ValueError, OSError, struct.error, IndexError) as exc:
+                    print(f"Warning: skipping fighter_{cid:03d}_c{costume}: {exc}")
                     continue
 
     worst_match_vram_kb = (

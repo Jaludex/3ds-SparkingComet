@@ -33,11 +33,13 @@ jobs:
           apt-get install -y --no-install-recommends build-essential cmake curl tar ca-certificates
           mkdir -p /tmp/cia-tools
           curl -fsSL "https://github.com/jakcron/Project_CTR/archive/refs/tags/makerom-v0.19.0.tar.gz" -o /tmp/cia-tools/makerom.tar.gz
+          echo "446bd23919b7e9fa10540a784202d388a0b93ef4d7165f3990481edd2aa2f946  /tmp/cia-tools/makerom.tar.gz" | sha256sum -c -
           tar -xzf /tmp/cia-tools/makerom.tar.gz -C /tmp/cia-tools
           make -C /tmp/cia-tools/Project_CTR-makerom-v0.19.0/makerom deps -j"$(nproc)"
           make -C /tmp/cia-tools/Project_CTR-makerom-v0.19.0/makerom -j"$(nproc)"
           install -m 0755 /tmp/cia-tools/Project_CTR-makerom-v0.19.0/makerom/bin/makerom /usr/local/bin/makerom
           curl -fsSL "https://github.com/carstene1ns/3ds-bannertool/releases/download/1.2.3/bannertool-1.2.3.tar.gz" -o /tmp/cia-tools/bannertool.tar.gz
+          echo "3ae61ff21c7762e75ba37a57f248cc0d6a9d4bff92207c57f7420a86dfbd08e6  /tmp/cia-tools/bannertool.tar.gz" | sha256sum -c -
           tar -xzf /tmp/cia-tools/bannertool.tar.gz -C /tmp/cia-tools
           cmake -S /tmp/cia-tools/bannertool-1.2.3 -B /tmp/cia-tools/bannertool-build -DCMAKE_BUILD_TYPE=Release
           cmake --build /tmp/cia-tools/bannertool-build --parallel
