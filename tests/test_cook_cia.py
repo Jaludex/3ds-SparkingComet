@@ -4,10 +4,12 @@ from __future__ import annotations
 
 import contextlib
 import io
+import os
 import pathlib
 import sys
 import tempfile
 import unittest
+import wave
 import zlib
 from unittest import mock
 
@@ -15,6 +17,7 @@ TOOLS_DIR = pathlib.Path(__file__).resolve().parent.parent / "tools"
 if str(TOOLS_DIR) not in sys.path:
     sys.path.insert(0, str(TOOLS_DIR))
 
+import cook_audio  # noqa: E402
 import cook_cia  # noqa: E402
 import cook_scdb  # noqa: E402
 import cooker  # noqa: E402
@@ -41,6 +44,46 @@ class CookCiaTests(unittest.TestCase):
             self.assertFalse(ok)
             self.assertFalse(out_wav.exists())
             self.assertIn("Warning:", buf.getvalue())
+
+    def test_extract_bt3_banner_wav_decodes_resamples_and_writes_wav(self) -> None:
+        class _DummyReader:
+            def __init__(self, **_kwargs) -> None:
+                pass
+
+            def __enter__(self) -> "_DummyReader":
+                return self
+
+            def __exit__(self, *_exc) -> None:
+                pass
+
+            def read_file_id(self, fid: int) -> tuple[bytes, bool]:
+                assert fid == cook_cia.TITLE_VOICE_FID
+                return b"FAKE_ADX", False
+
+        fake_samples = [1000] * (24000 * 4)
+        with tempfile.TemporaryDirectory() as tmp:
+            out_wav = pathlib.Path(tmp) / "banner.wav"
+            with mock.patch.object(cooker, "DiscReader", _DummyReader), mock.patch.object(
+                cook_audio, "decode_adx", return_value=(fake_samples, 1, 24000, 0, len(fake_samples), False)
+            ):
+                ok = cook_cia.extract_bt3_banner_wav(pathlib.Path(tmp) / "dummy.iso", out_wav, max_seconds=3.0)
+            self.assertTrue(ok)
+            with wave.open(str(out_wav), "rb") as wf:
+                self.assertEqual(wf.getnchannels(), 1)
+                self.assertEqual(wf.getsampwidth(), 2)
+                self.assertEqual(wf.getframerate(), 22050)
+                self.assertEqual(wf.getnframes(), 22050 * 3)
+
+    def test_clean_subprocess_env_restores_ld_library_path_when_frozen(self) -> None:
+        with mock.patch.object(sys, "frozen", True, create=True):
+            with mock.patch.dict(os.environ, {"LD_LIBRARY_PATH": "/bundle/_internal"}, clear=True):
+                self.assertNotIn("LD_LIBRARY_PATH", cooker.clean_subprocess_env())
+            with mock.patch.dict(
+                os.environ,
+                {"LD_LIBRARY_PATH": "/bundle/_internal", "LD_LIBRARY_PATH_ORIG": "/sys/lib"},
+                clear=True,
+            ):
+                self.assertEqual(cooker.clean_subprocess_env()["LD_LIBRARY_PATH"], "/sys/lib")
 
     def test_build_user_cia_missing_tools_raises(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.2.2] - 2026-12-27
+
+### Fixed
+- **Frozen Linux Cooker (`LD_LIBRARY_PATH`):** restored the host `LD_LIBRARY_PATH_ORIG` (or cleared `LD_LIBRARY_PATH`) via `cooker.clean_subprocess_env()` when invoking native tools (`bannertool`, `makerom`, `tex3ds`) from a PyInstaller-frozen bundle, preventing the bundled older `libstdc++.so.6` from breaking `bannertool` (`GLIBCXX_3.4.32 not found`).
+- **BT3 banner audio extraction (`0x8C55`):** fixed `cook_cia.extract_bt3_banner_wav()` to unpack all 6 values from `cook_audio.decode_adx()`, pass `channels` to `cook_audio.resample_pcm16()`, and encode PCM16 samples via `cook_audio._pcm_to_bytes()`, restoring the authentic English BT3 title callout in generated `.cia` banners.
+
 ## [0.2.1] - 2026-12-27
 
 ### Fixed
@@ -68,7 +74,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Project Infrastructure:**
   - Single-`Makefile` C11 build (`.3dsx`, `.cia`, ARMv6K checks, Linux 64-bit & ILP32 `-m32` ASan/UBSan tests with 0 warnings), bilingual documentation (`README.md`, `README.es.md`, `docs/`), `site/`, `AGPL-3.0-only` licensing, and GitHub Actions CI/Release workflows.
 
-[Unreleased]: https://github.com/Jaludex/3ds-SparkingComet/compare/v0.2.1...develop
+[Unreleased]: https://github.com/Jaludex/3ds-SparkingComet/compare/v0.2.2...develop
+[0.2.2]: https://github.com/Jaludex/3ds-SparkingComet/compare/v0.2.1...v0.2.2
 [0.2.1]: https://github.com/Jaludex/3ds-SparkingComet/compare/v0.2.0...v0.2.1
 [0.2.0]: https://github.com/Jaludex/3ds-SparkingComet/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/Jaludex/3ds-SparkingComet/releases/tag/v0.1.0

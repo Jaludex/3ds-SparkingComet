@@ -240,7 +240,13 @@ def _encode_with_tex3ds(tex3ds_exe: str, rgba: bytes, w: int, h: int, fmt_name: 
         if fmt_name in ("etc1", "etc1a4"):
             cmd.extend(["-q", "medium"])
         cmd.extend(["-o", str(out_path), str(png_path)])
-        subprocess.run(cmd, check=True, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
+        subprocess.run(
+            cmd,
+            check=True,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.PIPE,
+            env=cooker.clean_subprocess_env(),
+        )
         raw = out_path.read_bytes()
     # tex3ds -r -z none prepends a 4-byte fake compression header (type 0x00 + 24-bit LE size).
     if len(raw) == expected_bytes + 4 and raw[0] == 0x00:
