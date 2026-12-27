@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.2.1] - 2026-12-27
+
+### Fixed
+- **Frozen desktop Cooker GUI (`SparkingComet-Cooker`):** fixed cooking spawning a second GUI window instead of running the cooker by dispatching `--run-cooker` directly to `cooker.main()` when frozen by PyInstaller (with line-buffered stdout/stderr).
+- **Frozen desktop Cooker resource paths:** resolved default `--data-dir` to `<bundle>/data` for `cook-all`/`cook-scdb`/`cook-sim-slice`, and bundled `assets/buttons_3ds/` into desktop packages (resolved via `cook_cia.runtime_base_dir()`) so custom Old 3DS button prompts are included when cooking from the GUI bundle.
+
 ## [0.2.0] - 2026-12-27
 
 ### Added
@@ -62,6 +68,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Project Infrastructure:**
   - Single-`Makefile` C11 build (`.3dsx`, `.cia`, ARMv6K checks, Linux 64-bit & ILP32 `-m32` ASan/UBSan tests with 0 warnings), bilingual documentation (`README.md`, `README.es.md`, `docs/`), `site/`, `AGPL-3.0-only` licensing, and GitHub Actions CI/Release workflows.
 
-[Unreleased]: https://github.com/Jaludex/3ds-SparkingComet/compare/v0.2.0...develop
+[Unreleased]: https://github.com/Jaludex/3ds-SparkingComet/compare/v0.2.1...develop
+[0.2.1]: https://github.com/Jaludex/3ds-SparkingComet/compare/v0.2.0...v0.2.1
 [0.2.0]: https://github.com/Jaludex/3ds-SparkingComet/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/Jaludex/3ds-SparkingComet/releases/tag/v0.1.0

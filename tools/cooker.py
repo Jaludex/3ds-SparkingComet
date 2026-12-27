@@ -926,6 +926,14 @@ def _cmd_emit_test_scdb(args: argparse.Namespace) -> int:
     return 0
 
 
+def _default_data_dir() -> pathlib.Path:
+    if getattr(sys, "frozen", False):
+        bundled = pathlib.Path(sys.executable).resolve().parent / "data"
+        if bundled.is_dir():
+            return bundled
+    return pathlib.Path(__file__).resolve().parent.parent / "third_party" / "bt3" / "data"
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="3ds-SparkingComet offline asset cooker & ISO verifier")
     sub = parser.add_subparsers(dest="cmd", required=True)
@@ -1001,7 +1009,7 @@ def main(argv: list[str] | None = None) -> int:
     p_all.add_argument(
         "--data-dir",
         type=pathlib.Path,
-        default=pathlib.Path(__file__).resolve().parent.parent / "third_party" / "bt3" / "data",
+        default=_default_data_dir(),
         help="Skeleton table directory (default: third_party/bt3/data)",
     )
     p_all.add_argument("--extracted-dir", type=pathlib.Path, default=None, help="Optional AFS extraction cache dir")
@@ -1031,7 +1039,7 @@ def main(argv: list[str] | None = None) -> int:
     p_scdb.add_argument(
         "--data-dir",
         type=pathlib.Path,
-        default=pathlib.Path(__file__).resolve().parent.parent / "third_party" / "bt3" / "data",
+        default=_default_data_dir(),
         help="Skeleton table directory (default: third_party/bt3/data)",
     )
     p_scdb.add_argument("--extracted-dir", type=pathlib.Path, default=None, help="Optional cache dir for SLUS_216.78")
@@ -1049,7 +1057,7 @@ def main(argv: list[str] | None = None) -> int:
     p_sim.add_argument(
         "--data-dir",
         type=pathlib.Path,
-        default=pathlib.Path(__file__).resolve().parent.parent / "third_party" / "bt3" / "data",
+        default=_default_data_dir(),
         help="Skeleton table directory (default: third_party/bt3/data)",
     )
     p_sim.add_argument("--force", action="store_true", help="Ignore existing cache files and re-read from ISO")
