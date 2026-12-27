@@ -426,6 +426,9 @@ def _stage_group_to_layer(group_id: int, tex_has_alpha: bool = False) -> int:
     return SC_LAYER_OPAQUE
 
 
+SC_STG_FLAG_DESTRUCT_TAGS = 1 << 0  # ScHeader.flags: ScStageMesh.flags carries destructible obj tags
+
+
 def cook_scst(model: vif_mesh.ParsedModel) -> bytes:
     """Pack a parsed stage model into an ARMv6K-safe SCST binary sorted by (layer, group_id, tex_index)."""
     alpha_tex_ids = {
@@ -479,7 +482,7 @@ def cook_scst(model: vif_mesh.ParsedModel) -> bytes:
         meshes_ofs, verts_ofs, indices_ofs, 0,
     )
     payload = hdr + bytes(mesh_bytes) + bytes(vert_bytes) + bytes(idx_bytes) + idx_pad
-    return cooker.pack_sc_blob(b"SCST", payload)
+    return cooker.pack_sc_blob(b"SCST", payload, flags=SC_STG_FLAG_DESTRUCT_TAGS)
 
 
 # Curated v0.1.0 roster (matching src/sc_menu.c base fighters + in-battle transformations) and stages.

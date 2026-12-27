@@ -717,9 +717,47 @@ class RosterScalingCookerTests(unittest.TestCase):
             vif_mesh.MeshChunk("grp2_t00_d0003", tex_index=0, bone_id=2, vertices=verts, indices=[0, 1, 2], variant=3),
         ]
         blob = cook_3ds.cook_scst(vif_mesh.ParsedModel(kind="stage", chunks=chunks))
+        hdr_flags = struct.unpack_from("<H", blob, 6)[0]
+        self.assertEqual(hdr_flags, cook_3ds.SC_STG_FLAG_DESTRUCT_TAGS)
         mesh_base = cooker.SC_HEADER_STRUCT.size + cook_3ds.SC_STAGE_HEADER.size
         flags = [struct.unpack_from("<H", blob, mesh_base + i * cook_3ds.SC_STAGE_MESH.size + 6)[0] for i in range(3)]
         self.assertEqual(sorted(flags), [0, 2, 3])
+
+    def test_parse_stage_model_extracts_destructible_tags(self) -> None:
+        strip_qws = struct.pack(
+            "<12I",
+            1, 0x10000000, 0x0E, 0,
+            0, 0, 6, 0,
+            3, 0x302E4000, 0x412, 0,
+        )
+        vdata = bytearray()
+        for x, y, z in [(0.0, 0.0, 0.0), (5.0, 0.0, 0.0), (5.0, 5.0, 0.0)]:
+            vdata.extend(struct.pack("<4f", x, y, z, 1.0))
+            vdata.extend(struct.pack("<4f", 128.0, 128.0, 128.0, 128.0))
+            vdata.extend(struct.pack("<4f", 0.0, 0.0, 1.0, 0.0))
+        b0 = struct.pack("<4I", (1 << 28) | 1, 0, 0x6C018000, 0x8005) + struct.pack("<4I", 0, 0, 0, 0x17000000)
+        bw = list(struct.unpack("<48I", strip_qws + bytes(vdata)))
+        b1 = struct.pack("<4I", (6 << 28) | 12, 0, 0x6C0C8000, bw[0]) + struct.pack("<48I", *bw[1:], 0x17000000)
+        chain = b0 + b1
+
+        # Layout: grp[0] @0x60, a1[0] @0x70, a2[0..2] @0x80, obj[0] @0xB0, part0/1 @0x100/0x110, mlist0/1 @0x120/0x124, chain @0x130.
+        stg = bytearray(0x130 + len(chain))
+        struct.pack_into("<II", stg, 0x18, 1, 0x60 // 4)
+        struct.pack_into("<II", stg, 0x44, 1, 0xB0 // 4)
+        struct.pack_into("<HHI", stg, 0x60, 0, 1, 0x70 // 4)
+        struct.pack_into("<HHIII", stg, 0x70, 0, 3, 0x80 // 4, 0, 0)
+        for vis_idx in range(3):
+            struct.pack_into("<4I", stg, 0x80 + vis_idx * 16, vis_idx, 0, 0x130 // 4, 0)
+        # obj[0]: parts[0] = intact (vis_idx=1), parts[1] = broken (vis_idx=2); vis_idx=0 stays static.
+        struct.pack_into("<6I", stg, 0xB0 + 0x0C, 0x100 // 4, 0x110 // 4, 0, 0, 0, 0)
+        struct.pack_into("<HHI", stg, 0x100, 1, 1, 0x120 // 4)
+        struct.pack_into("<HHI", stg, 0x110, 1, 0, 0x124 // 4)
+        struct.pack_into("<I", stg, 0x120, (0x80 + 16) // 4)
+        struct.pack_into("<I", stg, 0x124, (0x80 + 32) // 4)
+        stg[0x130:] = chain
+
+        model = vif_mesh.parse_stage_model(bytes(stg))
+        self.assertEqual(sorted(c.variant for c in model.chunks), [0, 2, 3])
 
 
 if __name__ == "__main__":
