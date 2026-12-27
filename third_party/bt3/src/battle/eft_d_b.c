@@ -1518,6 +1518,10 @@ void EftBurst_Update(void *task) {
 
 /* Transition task draw: the model, then every particle that was visible in the last update. */
 void EftBurst_Draw(void) {
+#ifdef __3DS__
+    /* PS2-only direct DMA planet-explosion draw burns ~92 ms/frame into unused GS ring on 3DS. */
+    return;
+#else
     s32 i;
     EftTransPart *part;
 
@@ -1532,6 +1536,7 @@ void EftBurst_Draw(void) {
             }
         }
     }
+#endif
 }
 
 /* Transition task post-update: nothing. */

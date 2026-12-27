@@ -106,6 +106,8 @@ extern int32_t BtlObj_GetSubState(void *obj);
 extern int32_t BtlCharApi_GetCostume(int32_t obj_id);
 extern int32_t BtlStage_GetId(void);
 extern int32_t Sc_StgObjIsBroken(uint32_t obj_idx);
+extern int32_t BtlSide_GetSwitchTarget(int32_t side);
+extern const void *BattleSide_GetMember(int32_t side, int32_t idx);
 extern void *gBtlObjWork;
 extern void BtlObjLight_GetDir(float *out);
 
@@ -134,6 +136,7 @@ static ScFighterAsset g_fighters[2];
 static ScFighterAsset g_tf_cache[2];
 static ScTexPack g_portraits[2];
 static ScTexPack g_tf_portraits[2];
+static ScTexPack g_next_portraits[2];
 typedef enum ScBt3HudMode {
     BT3_HUD_MODE_ALPHA = 0,         /* Normal alpha blend, stencil off */
     BT3_HUD_MODE_ADD = 1,           /* Additive blend, stencil off */
@@ -167,6 +170,7 @@ static ScBt3HudBatch g_bt3_hud_batches[BT3_HUD_MAX_BATCHES];
 static uint32_t g_bt3_hud_nbatches = 0u;
 static int32_t g_portrait_chara[2] = { -1, -1 };
 static int32_t g_tf_portrait_chara[2] = { -1, -1 };
+static int32_t g_next_portrait_chara[2] = { -1, -1 };
 static ScStageVertex *g_portrait_vbo = NULL;
 static C3D_Mtx g_hud_ortho_mtx;
 static int g_assets_ok = 0;
@@ -882,6 +886,33 @@ static void preload_tf_portrait_for_side(int side, int32_t tf_chara_id) {
     }
 }
 
+static void sync_next_portrait_for_side(int side) {
+    int32_t tgt = BtlSide_GetSwitchTarget(side);
+    if (tgt < 0) {
+        return;
+    }
+    const int32_t *m = (const int32_t *)BattleSide_GetMember(side, tgt);
+    if (m == NULL) {
+        return;
+    }
+    int32_t cid = m[0]; /* BattleMember.chara at offset 0x00 */
+    if (cid < 0 || cid == g_next_portrait_chara[side]) {
+        return;
+    }
+    char path[128];
+    snprintf(path, sizeof(path), BASE_SD_DIR "/portrait_%03d.sctex", (int)cid);
+    ScTexPack next_p;
+    memset(&next_p, 0, sizeof(next_p));
+    if (sc_tex_pack_load(path, &next_p)) {
+        sc_tex_pack_set_wrap(&next_p, GPU_CLAMP_TO_EDGE, GPU_CLAMP_TO_EDGE);
+        if (g_next_portrait_chara[side] >= 0) {
+            sc_tex_pack_free(&g_next_portraits[side]);
+        }
+        g_next_portraits[side] = next_p;
+        g_next_portrait_chara[side] = cid;
+    }
+}
+
 static void draw_hud_portraits(void) {
     if (g_portrait_vbo == NULL) {
         return;
@@ -1004,9 +1035,13 @@ static void live_hud_quad_hook(const void *res, int32_t tex_idx, int32_t tex_w, 
     } else if (res == FontIcon_GetRes()) {
         tex = sc_tex_pack_find(&g_hud_icons, (uint16_t)tex_idx);
     } else if (res != hud_res_ptrs[4]) {
-        /* Fighter portrait HudRes: pick P1 (left) or P2 (right) by screen X. */
+        /* Fighter portrait HudRes: pick P1 (left) or P2 (right) by screen X;
+         * mini-portrait below main portrait (y >= 45 in PS2 coords) shows the next 5v5 teammate. */
         int side = (v[0][0] + v[1][0]) >= 512.0f ? 1 : 0;
-        if (g_portrait_chara[side] >= 0) {
+        int is_sub = (v[0][1] + v[2][1]) >= 90.0f;
+        if (is_sub && g_next_portrait_chara[side] >= 0) {
+            tex = sc_tex_pack_find(&g_next_portraits[side], (uint16_t)side);
+        } else if (g_portrait_chara[side] >= 0) {
             tex = sc_tex_pack_find(&g_portraits[side], (uint16_t)side);
         }
     }
@@ -1199,6 +1234,10 @@ static void draw_bt3_native_hud(void) {
 static int load_fighter_with_costume(int32_t chara_id, int32_t costume, ScFighterAsset *out);
 
 static void maybe_hotswap_fighter(int side, int32_t obj_id) {
+    /* Skip fighter swaps while a stage transition (e.g. planet destruction) is loading. */
+    if (BtlStage_GetId() < 0) {
+        return;
+    }
     int32_t want = BtlCharApi_GetChara(obj_id);
     int32_t want_costume = BtlCharApi_GetCostume(obj_id);
     if (want < 0 || (want == g_loaded_chara[side] && want_costume == g_loaded_costume[side])) {
@@ -1484,6 +1523,8 @@ static int32_t live_frame_hook(void) {
     maybe_hotswap_stage();
     maybe_hotswap_fighter(0, oid0);
     maybe_hotswap_fighter(1, oid1);
+    sync_next_portrait_for_side(0);
+    sync_next_portrait_for_side(1);
     if (g_cap_enabled) {
         float hs_ms = (float)(svcGetSystemTick() - hs_t0) / (float)CPU_TICKS_PER_MSEC;
         uint32_t p_ous = 0u, p_ocnt = 0u, p_rus = 0u, p_rkb = 0u;
@@ -1738,6 +1779,10 @@ static void unload_combat_assets_for_menu(void) {
         if (g_tf_portrait_chara[s] >= 0) {
             sc_tex_pack_free(&g_tf_portraits[s]);
             g_tf_portrait_chara[s] = -1;
+        }
+        if (g_next_portrait_chara[s] >= 0) {
+            sc_tex_pack_free(&g_next_portraits[s]);
+            g_next_portrait_chara[s] = -1;
         }
     }
     /* Free combat-only PCM16 audio banks (linear FCRAM) so menus don't thrash their 2D texture cache. */
@@ -2659,6 +2704,8 @@ int main(void) {
     if (g_portrait_chara[1] >= 0) sc_tex_pack_free(&g_portraits[1]);
     if (g_tf_portrait_chara[0] >= 0) sc_tex_pack_free(&g_tf_portraits[0]);
     if (g_tf_portrait_chara[1] >= 0) sc_tex_pack_free(&g_tf_portraits[1]);
+    if (g_next_portrait_chara[0] >= 0) sc_tex_pack_free(&g_next_portraits[0]);
+    if (g_next_portrait_chara[1] >= 0) sc_tex_pack_free(&g_next_portraits[1]);
     if (g_tf_chara[0] >= 0) sc_fighter_free(&g_tf_cache[0]);
     if (g_tf_chara[1] >= 0) sc_fighter_free(&g_tf_cache[1]);
     sc_stage_free(&g_stage);
