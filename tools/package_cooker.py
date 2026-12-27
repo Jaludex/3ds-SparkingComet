@@ -39,7 +39,7 @@ def _collect_payloads(repo: pathlib.Path) -> list[tuple[pathlib.Path, str]]:
 def _collect_tools() -> list[tuple[pathlib.Path, str]]:
     """Locate native helper binaries to embed into `<bundle>/bin/`."""
     tools = []
-    for name in ("tex3ds", "bannertool", "makerom", "smdhtool"):
+    for name in ("tex3ds", "bannertool", "makerom"):
         found = cook_cia.find_bundled_tool(name)
         if not found:
             raise RuntimeError(f"Missing required native tool in PATH: {name}")
@@ -48,7 +48,25 @@ def _collect_tools() -> list[tuple[pathlib.Path, str]]:
     return tools
 
 
-def build_bundle(out_dir: pathlib.Path, entry: pathlib.Path, name: str = "SparkingComet-Cooker") -> pathlib.Path:
+def _find_arm_strip() -> str | None:
+    found = shutil.which("arm-none-eabi-strip")
+    if found:
+        return found
+    for cand in (
+        pathlib.Path("/opt/devkitpro/devkitARM/bin/arm-none-eabi-strip"),
+        pathlib.Path("C:/devkitPro/devkitARM/bin/arm-none-eabi-strip.exe"),
+    ):
+        if cand.is_file():
+            return str(cand)
+    return None
+
+
+def build_bundle(
+    out_dir: pathlib.Path,
+    entry: pathlib.Path,
+    name: str = "SparkingComet-Cooker",
+    version: str | None = None,
+) -> pathlib.Path:
     """Build a self-contained `--onedir` PyInstaller bundle + `bin/`, `payload/`, and `data/`."""
     payloads = _collect_payloads(REPO_ROOT)
     tools = _collect_tools()
@@ -83,6 +101,7 @@ def build_bundle(out_dir: pathlib.Path, entry: pathlib.Path, name: str = "Sparki
         "--hidden-import", "cook_cia",
         "--hidden-import", "gs_tex",
         "--hidden-import", "vif_mesh",
+        "--hidden-import", "PIL",
         "--hidden-import", "gltflib",
         "--hidden-import", "dataclasses_json",
     ]
@@ -103,8 +122,12 @@ def build_bundle(out_dir: pathlib.Path, entry: pathlib.Path, name: str = "Sparki
 
     for src, dst_name in tools:
         shutil.copy2(src, bin_dst / dst_name)
+    strip_exe = _find_arm_strip()
     for src, dst_name in payloads:
-        shutil.copy2(src, pay_dst / dst_name)
+        dst = pay_dst / dst_name
+        shutil.copy2(src, dst)
+        if dst_name.endswith(".elf") and strip_exe:
+            subprocess.run([strip_exe, str(dst)], check=True)
     shutil.copytree(data_dir, dat_dst)
 
     pycgfx_src = REPO_ROOT / "third_party/pycgfx"
@@ -114,8 +137,14 @@ def build_bundle(out_dir: pathlib.Path, entry: pathlib.Path, name: str = "Sparki
     if pycgfx_src.is_dir():
         shutil.copytree(pycgfx_src, pycgfx_dst)
 
-    sys_tag = f"{platform.system().lower()}-{platform.machine().lower()}"
-    archive_base = out_dir / f"{name}-{sys_tag}"
+    sys_name = platform.system().lower()
+    arch = platform.machine().lower()
+    if arch == "amd64":
+        arch = "x64"
+    elif arch == "x86_64" and sys_name == "windows":
+        arch = "x64"
+    ver_tag = f"-{version}" if version else ""
+    archive_base = out_dir / f"{name}{ver_tag}-{sys_name}-{arch}"
     archive_fmt = "zip" if sys.platform == "win32" else "gztar"
     archive_path = pathlib.Path(shutil.make_archive(str(archive_base), archive_fmt, root_dir=dist_dir, base_dir=name))
     print(f"Packaged self-contained bundle -> {bundle_root}")
@@ -127,13 +156,14 @@ def main() -> int:
     parser = argparse.ArgumentParser(description="Package SparkingComet desktop Cooker bundle")
     parser.add_argument("--out", type=pathlib.Path, default=REPO_ROOT / "build/cooker_bundle", help="Output build dir")
     parser.add_argument("--entry", type=pathlib.Path, default=None, help="Entry script (default: cook_gui.py if present, else cooker.py)")
+    parser.add_argument("--version", type=str, default=None, help="Version label for archive filename (e.g. 0.2.0)")
     args = parser.parse_args()
 
     entry = args.entry
     if entry is None:
         gui = TOOLS_DIR / "cook_gui.py"
         entry = gui if gui.is_file() else (TOOLS_DIR / "cooker.py")
-    build_bundle(args.out, entry)
+    build_bundle(args.out, entry, version=args.version)
     return 0
 
 
