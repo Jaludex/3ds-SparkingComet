@@ -871,6 +871,24 @@ def _cmd_cook_all(args: argparse.Namespace) -> int:
         print(f"  voices_en.scvpk: {v_cnt} ADX streams ({v_bytes / (1024 * 1024):.2f} MiB)")
         b_cnt, b_bytes = cook_audio.cook_adx_bgm_pack(reader, args.out / "bgm.scvpk")
         print(f"  bgm.scvpk: {b_cnt} ADX tracks ({b_bytes / (1024 * 1024):.2f} MiB)")
+    if not getattr(args, "no_cia", False):
+        import cook_cia
+
+        cia_out = args.cia_out if args.cia_out is not None else (args.out / "3ds-SparkingComet.cia")
+        if getattr(args, "build_cia", False) or (
+            cook_cia.find_bundled_tool("bannertool") and cook_cia.find_bundled_tool("makerom")
+            and cook_cia.find_payload_file("3ds-SparkingComet.elf", pathlib.Path(__file__).resolve().parent.parent / "build/3ds/3ds-SparkingComet.elf")
+        ):
+            cook_cia.build_user_cia(args.iso, cia_out, extracted_dir=args.extracted_dir, force=args.force)
+            print(f"  CIA built with 3D BT3 ISO banner: {cia_out} ({cia_out.stat().st_size // 1024} KiB)")
+    return 0
+
+
+def _cmd_cook_cia(args: argparse.Namespace) -> int:
+    import cook_cia
+
+    cia_path = cook_cia.build_user_cia(args.iso, args.out, extracted_dir=args.extracted_dir, force=args.force)
+    print(f"Built personalized 3DS CIA: {cia_path} ({cia_path.stat().st_size // 1024} KiB)")
     return 0
 
 
@@ -974,6 +992,15 @@ def main(argv: list[str] | None = None) -> int:
     )
     p_all.add_argument("--extracted-dir", type=pathlib.Path, default=None, help="Optional AFS extraction cache dir")
     p_all.add_argument("--force", action="store_true", help="Ignore existing cache files and re-read from ISO")
+    p_all.add_argument("--build-cia", action="store_true", help="Require building the personalized .cia with the 3D BT3 ISO banner")
+    p_all.add_argument("--no-cia", action="store_true", help="Skip building the personalized .cia")
+    p_all.add_argument("--cia-out", type=pathlib.Path, default=None, help="Output .cia path (default: <out>/3ds-SparkingComet.cia)")
+
+    p_cia = sub.add_parser("cook-cia", help="Build a personalized 3DS .cia with the BT3 Title Screen banner from your ISO")
+    p_cia.add_argument("iso", type=pathlib.Path, help="Path to SLUS-21678 .iso image")
+    p_cia.add_argument("--out", type=pathlib.Path, required=True, help="Output .cia path")
+    p_cia.add_argument("--extracted-dir", type=pathlib.Path, default=None, help="Optional AFS extraction cache dir")
+    p_cia.add_argument("--force", action="store_true", help="Ignore existing cache files and re-read from ISO")
 
     p_hud = sub.add_parser("cook-hud", help="Cook original BT3 HUD sprite sheets (0x0006 -> hud_res{0,1,2}.sctex)")
     p_hud.add_argument("iso", type=pathlib.Path, help="Path to SLUS-21678 .iso image")
@@ -1067,6 +1094,8 @@ def main(argv: list[str] | None = None) -> int:
 
         if args.cmd == "cook-all":
             return _cmd_cook_all(args)
+        if args.cmd == "cook-cia":
+            return _cmd_cook_cia(args)
 
         if args.cmd == "cook-hud":
             import cook_3ds
