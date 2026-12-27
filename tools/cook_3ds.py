@@ -55,6 +55,18 @@ def _ps2_to_pica_vec(x: float, y: float, z: float) -> tuple[float, float, float]
 
 
 def _find_tex3ds() -> str | None:
+    import sys
+
+    bases = [pathlib.Path(sys.executable).resolve().parent, pathlib.Path(__file__).resolve().parent.parent]
+    if hasattr(sys, "_MEIPASS"):
+        bases.insert(0, pathlib.Path(sys._MEIPASS))  # type: ignore[attr-defined]
+    exe_names = ["tex3ds.exe", "tex3ds"] if sys.platform == "win32" else ["tex3ds"]
+    for b in bases:
+        for sub in ("bin", "_internal/bin"):
+            for exe in exe_names:
+                cand = b / sub / exe
+                if cand.is_file():
+                    return str(cand)
     found = shutil.which("tex3ds")
     if found:
         return found
