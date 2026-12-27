@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: "Dry-run version label (e.g. 0.1.0-rc1)"
+        description: "Dry-run version label (e.g. 0.2.0-rc1)"
         required: true
         default: "0.0.0-dev"
 
@@ -16,7 +16,7 @@ permissions:
 
 jobs:
   package-3ds:
-    name: Build Old 3DS Release (.3dsx + .cia)
+    name: Build Old 3DS Release (.3dsx + cooker payloads)
     runs-on: ubuntu-latest
     container:
       image: devkitpro/devkitarm:latest
@@ -26,68 +26,248 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Install makerom & bannertool
-        run: |
-          set -euo pipefail
-          apt-get update
-          apt-get install -y --no-install-recommends build-essential cmake curl tar ca-certificates
-          mkdir -p /tmp/cia-tools
-          curl -fsSL "https://github.com/jakcron/Project_CTR/archive/refs/tags/makerom-v0.19.0.tar.gz" -o /tmp/cia-tools/makerom.tar.gz
-          echo "446bd23919b7e9fa10540a784202d388a0b93ef4d7165f3990481edd2aa2f946  /tmp/cia-tools/makerom.tar.gz" | sha256sum -c -
-          tar -xzf /tmp/cia-tools/makerom.tar.gz -C /tmp/cia-tools
-          make -C /tmp/cia-tools/Project_CTR-makerom-v0.19.0/makerom deps -j"$(nproc)"
-          make -C /tmp/cia-tools/Project_CTR-makerom-v0.19.0/makerom -j"$(nproc)"
-          install -m 0755 /tmp/cia-tools/Project_CTR-makerom-v0.19.0/makerom/bin/makerom /usr/local/bin/makerom
-          curl -fsSL "https://github.com/carstene1ns/3ds-bannertool/releases/download/1.2.3/bannertool-1.2.3.tar.gz" -o /tmp/cia-tools/bannertool.tar.gz
-          echo "3ae61ff21c7762e75ba37a57f248cc0d6a9d4bff92207c57f7420a86dfbd08e6  /tmp/cia-tools/bannertool.tar.gz" | sha256sum -c -
-          tar -xzf /tmp/cia-tools/bannertool.tar.gz -C /tmp/cia-tools
-          cmake -S /tmp/cia-tools/bannertool-1.2.3 -B /tmp/cia-tools/bannertool-build -DCMAKE_BUILD_TYPE=Release
-          cmake --build /tmp/cia-tools/bannertool-build --parallel
-          install -m 0755 /tmp/cia-tools/bannertool-build/bannertool /usr/local/bin/bannertool
-          rm -rf /tmp/cia-tools
-
-      - name: Build & rename release artifacts
+      - name: Build .3dsx & stage stripped payloads
         env:
           INPUT_VERSION: ${{ inputs.version }}
         run: |
           set -euo pipefail
-          make 3ds cia
+          make 3ds
           if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
             VER="${GITHUB_REF#refs/tags/v}"
           else
             VER="${INPUT_VERSION}"
           fi
-          mkdir -p dist
+          mkdir -p dist payloads
           cp build/3ds/3ds-SparkingComet.3dsx "dist/3ds-SparkingComet-${VER}-o3ds.3dsx"
-          cp build/3ds/3ds-SparkingComet.cia "dist/3ds-SparkingComet-${VER}-o3ds.cia"
-          (cd dist && sha256sum *.3dsx *.cia > SHA256SUMS.txt)
+          cp build/3ds/3ds-SparkingComet.elf payloads/3ds-SparkingComet.elf
+          /opt/devkitpro/devkitARM/bin/arm-none-eabi-strip payloads/3ds-SparkingComet.elf
+          cp build/3ds/3ds-SparkingComet.smdh payloads/3ds-SparkingComet.smdh
 
-      - name: Upload packaged artifacts
+      - name: Upload 3DS release artifact
         uses: actions/upload-artifact@v4
         with:
-          name: 3ds-SparkingComet-release-artifacts
+          name: release-3ds
           path: dist/*
+          retention-days: 14
+
+      - name: Upload cooker payloads (stripped ELF + SMDH)
+        uses: actions/upload-artifact@v4
+        with:
+          name: cooker-payloads
+          path: payloads/*
+          retention-days: 14
+
+  package-cooker-linux:
+    name: Package Cooker (Linux x86_64)
+    needs: package-3ds
+    runs-on: ubuntu-latest
+    container:
+      image: devkitpro/devkitarm:latest
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Download cooker payloads
+        uses: actions/download-artifact@v4
+        with:
+          name: cooker-payloads
+          path: build/3ds
+
+      - name: Install Python, Tkinter, PyInstaller & native tools
+        run: |
+          set -euo pipefail
+          apt-get update
+          apt-get install -y --no-install-recommends python3 python3-venv python3-tk curl unzip tar ca-certificates
+          mkdir -p /tmp/cooker-tools
+          curl -fsSL "https://github.com/3DSGuy/Project_CTR/releases/download/makerom-v0.19.0/makerom-v0.19.0-ubuntu_x86_64.zip" -o /tmp/cooker-tools/makerom.zip
+          echo "287b809dec064e0ad597e3d272c49ecb7eed41693d5ee6fef9d8a8aa24c2497e  /tmp/cooker-tools/makerom.zip" | sha256sum -c -
+          unzip -oq /tmp/cooker-tools/makerom.zip -d /tmp/cooker-tools
+          install -m 0755 /tmp/cooker-tools/makerom /usr/local/bin/makerom
+          curl -fsSL "https://github.com/carstene1ns/3ds-bannertool/releases/download/1.2.3/bannertool-1.2.3-linux.tar.gz" -o /tmp/cooker-tools/bannertool.tar.gz
+          echo "748519d200519db18e9fd00c332ac32f5411e41230258291e89953a76c1f7155  /tmp/cooker-tools/bannertool.tar.gz" | sha256sum -c -
+          tar -xzf /tmp/cooker-tools/bannertool.tar.gz -C /tmp/cooker-tools
+          install -m 0755 "$(find /tmp/cooker-tools -name bannertool -type f | head -n1)" /usr/local/bin/bannertool
+          rm -rf /tmp/cooker-tools
+          python3 -m venv /tmp/venv
+          /tmp/venv/bin/pip install --upgrade pip
+          /tmp/venv/bin/pip install pyinstaller pillow gltflib dataclasses-json
+
+      - name: Build Linux Cooker bundle
+        env:
+          INPUT_VERSION: ${{ inputs.version }}
+        run: |
+          set -euo pipefail
+          if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
+            VER="${GITHUB_REF#refs/tags/v}"
+          else
+            VER="${INPUT_VERSION}"
+          fi
+          PATH="/tmp/venv/bin:/opt/devkitpro/tools/bin:${PATH}" python3 tools/package_cooker.py --version "${VER}"
+
+      - name: Upload Linux Cooker bundle
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-cooker-linux
+          path: build/cooker_bundle/SparkingComet-Cooker-*.tar.gz
+          retention-days: 14
+
+  package-cooker-windows:
+    name: Package Cooker (Windows x64)
+    needs: package-3ds
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Download cooker payloads
+        uses: actions/download-artifact@v4
+        with:
+          name: cooker-payloads
+          path: build/3ds
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install Python deps
+        run: python -m pip install --upgrade pip pyinstaller pillow gltflib dataclasses-json
+
+      - name: Install tex3ds via MSYS2 + devkitPro pacman
+        uses: msys2/setup-msys2@v2
+        with:
+          msystem: MINGW64
+          update: false
+          install: gnupg
+      - name: Fetch tex3ds.exe (devkitPro repo)
+        shell: msys2 {0}
+        run: |
+          set -euo pipefail
+          pacman-key --recv BC26F752D25B92CE272E0F44F7FD5492264BB9D0 --keyserver keyserver.ubuntu.com
+          pacman-key --lsign BC26F752D25B92CE272E0F44F7FD5492264BB9D0
+          printf '\n[dkp-windows]\nServer = https://pkg.devkitpro.org/windows\n' >> /etc/pacman.conf
+          pacman -Sy --noconfirm tex3ds
+          mkdir -p "${GITHUB_WORKSPACE}/win-tools"
+          cp /opt/devkitpro/tools/bin/tex3ds.exe "${GITHUB_WORKSPACE}/win-tools/"
+          echo "${GITHUB_WORKSPACE}/win-tools" >> "${GITHUB_PATH}"
+
+      - name: Fetch makerom.exe & bannertool.exe
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path "$env:RUNNER_TEMP\ct" | Out-Null
+          Invoke-WebRequest -Uri "https://github.com/3DSGuy/Project_CTR/releases/download/makerom-v0.19.0/makerom-v0.19.0-win_x86_64.zip" -OutFile "$env:RUNNER_TEMP\ct\makerom.zip"
+          if ((Get-FileHash "$env:RUNNER_TEMP\ct\makerom.zip" -Algorithm SHA256).Hash.ToLower() -ne "88df4455e60556374e202d507f54ee03fac7493ec9554ab853157524b6d69db0") { throw "makerom sha256 mismatch" }
+          Expand-Archive -Force "$env:RUNNER_TEMP\ct\makerom.zip" -DestinationPath "$env:RUNNER_TEMP\ct\m"
+          Copy-Item "$env:RUNNER_TEMP\ct\m\makerom.exe" "$env:GITHUB_WORKSPACE\win-tools\makerom.exe"
+
+          Invoke-WebRequest -Uri "https://github.com/carstene1ns/3ds-bannertool/releases/download/1.2.3/bannertool-1.2.3-windows.zip" -OutFile "$env:RUNNER_TEMP\ct\bannertool.zip"
+          if ((Get-FileHash "$env:RUNNER_TEMP\ct\bannertool.zip" -Algorithm SHA256).Hash.ToLower() -ne "d0f277bd875e2ad411844378155d27afe124780fcccbd81d9a594e886e2dd3c4") { throw "bannertool sha256 mismatch" }
+          Expand-Archive -Force "$env:RUNNER_TEMP\ct\bannertool.zip" -DestinationPath "$env:RUNNER_TEMP\ct\b"
+          $bt = Get-ChildItem -Path "$env:RUNNER_TEMP\ct\b" -Filter "bannertool.exe" -Recurse | Select-Object -First 1
+          Copy-Item $bt.FullName "$env:GITHUB_WORKSPACE\win-tools\bannertool.exe"
+
+      - name: Build Windows Cooker bundle
+        shell: pwsh
+        env:
+          INPUT_VERSION: ${{ inputs.version }}
+        run: |
+          if ($env:GITHUB_REF -like "refs/tags/v*") {
+            $ver = $env:GITHUB_REF.Substring(11)
+          } else {
+            $ver = $env:INPUT_VERSION
+          }
+          $env:PATH = "$env:GITHUB_WORKSPACE\win-tools;$env:PATH"
+          python tools/package_cooker.py --version "$ver"
+
+      - name: Upload Windows Cooker bundle
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-cooker-windows
+          path: build/cooker_bundle/SparkingComet-Cooker-*.zip
+          retention-days: 14
+
+  package-cooker-macos:
+    name: Package Cooker (macOS arm64)
+    needs: package-3ds
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Download cooker payloads
+        uses: actions/download-artifact@v4
+        with:
+          name: cooker-payloads
+          path: build/3ds
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install Python deps, tex3ds, makerom & bannertool
+        run: |
+          set -euo pipefail
+          python3 -m pip install --upgrade pip pyinstaller pillow gltflib dataclasses-json
+          brew install cmake
+          mkdir -p /tmp/cooker-tools
+
+          curl -fsSL "https://github.com/devkitPro/pacman/releases/download/v6.0.2/devkitpro-pacman-installer.pkg" -o /tmp/cooker-tools/dkp.pkg
+          echo "da74156211cd3d8664ba7fb95544fbc0a2fbef1dd87b1a6bfafb30d2d446cd30  /tmp/cooker-tools/dkp.pkg" | shasum -a 256 -c -
+          sudo installer -pkg /tmp/cooker-tools/dkp.pkg -target /
+          sudo /opt/devkitpro/pacman/bin/pacman -Syu --noconfirm tex3ds
+
+          curl -fsSL "https://github.com/3DSGuy/Project_CTR/releases/download/makerom-v0.19.0/makerom-v0.19.0-macos_arm64.zip" -o /tmp/cooker-tools/makerom.zip
+          echo "ea222647bf362d1aa0d8b7570dc65e7968ce6b3d7b103e9cc815a99698d930e0  /tmp/cooker-tools/makerom.zip" | shasum -a 256 -c -
+          unzip -oq /tmp/cooker-tools/makerom.zip -d /tmp/cooker-tools
+          sudo install -m 0755 /tmp/cooker-tools/makerom /usr/local/bin/makerom
+
+          curl -fsSL "https://github.com/carstene1ns/3ds-bannertool/releases/download/1.2.3/bannertool-1.2.3.tar.gz" -o /tmp/cooker-tools/bannertool.tar.gz
+          echo "3ae61ff21c7762e75ba37a57f248cc0d6a9d4bff92207c57f7420a86dfbd08e6  /tmp/cooker-tools/bannertool.tar.gz" | shasum -a 256 -c -
+          tar -xzf /tmp/cooker-tools/bannertool.tar.gz -C /tmp/cooker-tools
+          cmake -S /tmp/cooker-tools/bannertool-1.2.3 -B /tmp/cooker-tools/bt-build -DCMAKE_BUILD_TYPE=Release
+          cmake --build /tmp/cooker-tools/bt-build --parallel
+          sudo install -m 0755 /tmp/cooker-tools/bt-build/bannertool /usr/local/bin/bannertool
+          rm -rf /tmp/cooker-tools
+
+      - name: Build macOS Cooker bundle
+        env:
+          INPUT_VERSION: ${{ inputs.version }}
+        run: |
+          set -euo pipefail
+          if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
+            VER="${GITHUB_REF#refs/tags/v}"
+          else
+            VER="${INPUT_VERSION}"
+          fi
+          PATH="/opt/devkitpro/tools/bin:${PATH}" python3 tools/package_cooker.py --version "${VER}"
+
+      - name: Upload macOS Cooker bundle
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-cooker-macos
+          path: build/cooker_bundle/SparkingComet-Cooker-*.tar.gz
           retention-days: 14
 
   publish-release:
     name: Publish GitHub Release
-    needs: package-3ds
+    needs: [package-3ds, package-cooker-linux, package-cooker-windows, package-cooker-macos]
     if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
 
-      - name: Download packaged artifacts
+      - name: Download all release artifacts
         uses: actions/download-artifact@v4
         with:
-          name: 3ds-SparkingComet-release-artifacts
+          pattern: release-*
           path: dist
+          merge-multiple: true
 
-      - name: Create GitHub Release from CHANGELOG.md
+      - name: Generate SHA256SUMS.txt & create GitHub Release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -euo pipefail
+          (cd dist && sha256sum * > SHA256SUMS.txt)
           TAG="${GITHUB_REF#refs/tags/}"
           VER="${TAG#v}"
           awk -v ver="$VER" '

@@ -7,6 +7,40 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-27
+
+### Added
+- **Authentic BT3 Dual-Screen Menus & 5v5 Team Battle:**
+  - Imported decompiled BT3 Title Screen, `DuelMenu`, `CharSel`, `TeamSel` (5v5 Team Battle with D-Pad teammate cycling and next-teammate portrait), battle pause/result menus, and loading minigames adapted to the 3DS dual-screen layout.
+  - Original Old 3DS button prompt sprites (`assets/buttons_3ds/`) and redesigned bottom touchscreen combat pad (`TRANSFORM`, `SWITCH (5v5)`, `DESCEND`, `Z-SEARCH`).
+  - Persistent `DuelMenu` rule preferences in `save.bin` (atomic temp-file write + CRC32 validation, backward-compatible with v1).
+- **Full BT3 Battle Content & Streaming CRI ADX Audio:**
+  - `--full-roster` / `cook-all` support for all **35 stages**, **161 fighters** (+ 188 alternate costumes), **199 audio banks**, **16,233 English CRI ADX voices/announcer cues**, and **84 stereo looping BGM tracks** within Old 3DS budgets.
+- **Visual Desktop Cooker & Personalized 3D-Banner `.cia` Builder:**
+  - New Tkinter GUI (`tools/cook_gui.py`) with ROM picker, USA `SLUS-21678` SHA-1 verifier, curated vs full roster toggle, and SDMC/output selector.
+  - Self-contained desktop cooker bundles (`tools/package_cooker.py`) for Linux, Windows, and macOS embedding `tex3ds`, `bannertool`, `makerom`, and stripped 3DS payloads to cook assets and generate a **personalized `.cia` with a 10-layer 3D CGFX BT3 banner + title audio** directly from the user's ISO.
+- **Visuals, Cel-Shading & Combat VFX:**
+  - Per-pixel 1D toon ramp cel-shading with stage lighting (`BtlObjLight_GetDir`), PICA200 anime ink outline, lip-sync/eye-blinking facial animations, and vanish/teleport fade transparency.
+  - Authentic BT3 Ordering Table (`sc_vfx_draw_ot`) VFX decoding with 3D Z-buffer depth testing, real `EftAura`/`EftCharge`/`EftEmit` textures, and `HudPrompt` button sprites.
+  - Mid-battle destructible stage props and planet-destruction stage/costume hot-swap at 30 FPS.
+- **Local Wireless Multiplayer (`nwm:UDS`):**
+  - Wired DS/3DS-style nearby-room host/join lobby into `DuelMenu`, full-screen per-console P1/P2 camera, shared `rng_seed` handshake, disabled unilateral pause, and 30 Hz input lockstep (`chr+0x8C0`) with deterministic state hash checks.
+- **Branding & Website:**
+  - Custom 3-star blue orb logo/icon/splash, BT3-styled static site (`site/`), and GitHub Pages deploy workflow (`pages.yml`).
+
+### Changed
+- **Release packaging:** GitHub Releases now ship `3ds-SparkingComet-0.2.0-o3ds.3dsx` and self-contained `SparkingComet-Cooker-0.2.0-*` desktop bundles instead of a generic prebuilt `.cia` (use the Cooker to build the 3D-banner `.cia` from your ISO).
+- **Bundle size:** `package_cooker.py` strips debug symbols from the embedded ELF (`12 MiB → 1.9 MiB`), drops unused `smdhtool`, includes `Pillow`, and appends `--version` to release archives.
+- **Performance & Memory:** async background SDMC I/O worker thread eliminates transformation stalls (`~250 ms → < 12 ms`); menu SFX bank (`sfx_menu.scaud`) is freed during combat; OT VFX textures are capped at `256×256` independently of CSA/color scaling; `live_telemetry.txt` is now off by default (enabled only via `telemetry.flag` or `capture_frames.flag`).
+- **Diagnostics & Licensing:** added `third_party/pycgfx/` MIT attribution and `assets/buttons_3ds/` provenance note to `THIRD_PARTY_LICENSES.md`, portable paths in `tools/slow_sd_study.sh`, and pinned SHA-256 checksums for all downloaded native tools in `.github/workflows/release.yml`.
+
+### Fixed
+- `ndsp` audio saturation/stacking during Ki charge, pause/resume handling, menu SFX bank routing (`mask 0x01`/`0x02`), and infinite battle timer (`time_limit == 0`).
+- Post-battle/CharSel texture cache thrashing, GPU-safe LRU eviction (`C3D_FrameSync`), and missing fusion partner rendering / deferred voice bank swap.
+- Missing Ki attack VFX (`gEftHitList` fallback) and OT depth/priority ordering.
+- Destructible stage prop state tagging (`SC_STG_FLAG_DESTRUCT_TAGS` header flag + `parse_stage_model` regression test).
+- `Port_GameMalloc` 32-bit alignment overflow guard, `.scvpk` `offset + size` overflow/truncation validation, `LightEvent_Signal` wakeups in `sc_adx_set_vol`/`sc_adx_set_pan`, atomic `save.bin` writes, and graceful subprocess shutdown in `cook_gui.py`.
+
 ## [0.1.0] - 2026-12-22
 
 ### Added
@@ -28,5 +62,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Project Infrastructure:**
   - Single-`Makefile` C11 build (`.3dsx`, `.cia`, ARMv6K checks, Linux 64-bit & ILP32 `-m32` ASan/UBSan tests with 0 warnings), bilingual documentation (`README.md`, `README.es.md`, `docs/`), `site/`, `AGPL-3.0-only` licensing, and GitHub Actions CI/Release workflows.
 
-[Unreleased]: https://github.com/Jaludex/3ds-SparkingComet/compare/v0.1.0...develop
+[Unreleased]: https://github.com/Jaludex/3ds-SparkingComet/compare/v0.2.0...develop
+[0.2.0]: https://github.com/Jaludex/3ds-SparkingComet/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/Jaludex/3ds-SparkingComet/releases/tag/v0.1.0

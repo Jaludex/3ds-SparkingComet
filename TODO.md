@@ -1,6 +1,6 @@
 # Roadmap & TODO — 3ds-SparkingComet
 
-> **Current milestone:** **`v0.1.0` released** (`2026-12-22`, tag `v0.1.0`, `.3dsx` + `.cia` published on GitHub Releases). Playable 1v1 vs CPU at **locked 30.0 FPS** (`~8.0 ms` sim, `< 20 MiB` game heap) in Azahar with BT3 HUD, hybrid controls + touch pad, 4-slot `ndsp` SFX/voices, Kamehameha/VFX, O(1) transformations, and curated `cook-roster` (7 stages + 17 fighters, `2.81 MiB / 5.50 MiB` worst-case Old 3DS VRAM).
+> **Current milestone:** **`v0.2.0` ready** (`2026-12-27`, `.3dsx` + 3-OS self-contained desktop Cooker bundles generating personalized 3D-banner `.cia`). All verification so far runs in **Azahar**; physical Old 3DS / 2DS kill gates remain open below.
 
 Milestones follow a strict **kill-gate** discipline: each phase must pass its objective verification criteria (including real Old 3DS hardware checks once rendering begins) before starting the next.
 
@@ -51,7 +51,7 @@ Milestones follow a strict **kill-gate** discipline: each phase must pass its ob
 - [x] Verify all 7 curated stages & 17 fighters in-game (including `stage_04` / `stage_08` VRAM-budgeted textures)
 - [ ] Stress-test 10 consecutive matches + transformations + `.cia` install (FBI) on **physical Old 3DS** (`< 64 KiB` memory drift between match #1 and #10, 10 min continuous `ndsp` audio, `< 52 MiB` FCRAM)
 - [x] Build a visual GUI for the offline cooker (`tools/cook_gui.py`: end-user ROM picker, ISO SHA-1 verifier, output/SDMC selector, Curated vs Full Roster toggle, and guided cooking flow)
-- [ ] *(Post-PR #12/#13/#14)* Update `.github/workflows/release.yml` to publish self-contained desktop Cooker bundles (`package_cooker.py` for Windows/Linux/macOS with 3D CGFX `.cia` builder) and update `README.md`, `README.es.md`, and `CHANGELOG.md` for `v0.2.0`
+- [x] *(Post-PR #12/#13/#14)* Update `.github/workflows/release.yml` to publish self-contained desktop Cooker bundles (`package_cooker.py` for Windows/Linux/macOS with 3D CGFX `.cia` builder) and update `README.md`, `README.es.md`, and `CHANGELOG.md` for `v0.2.0`
 - [x] Replace procedural 32×32 glow and hand-coded Ki-charge aura in `src/sc_vfx.c` with authentic BT3 `EftAura` textures (`eft_n.c`/`eft_m.c`) and `EftCharge`/`EftEmit` character effect packs (`eft_r.c`)
 - [x] Fix CharSel/menu cursor & navigation SFX mismatch (routed `mask 0x01` → `sfx_sys` `0x14B`, `mask 0x02` → `sfx_menu` `0x14C`, matching `BT3-Decompiled`)
 - [x] Fix super attack boost prompt textures showing incorrect sprites during supers (`HudPrompt`: cooked `hud_res3.sctex` + `hud_icons.sctex` from `FontIcon_GetRes()`)

@@ -20,13 +20,16 @@
 
 **3ds-SparkingComet** ejecuta *Dragon Ball Z: Budokai Tenkaichi 3* (USA) de forma nativa en la familia **Old Nintendo 3DS / 2DS**. Está construido sobre `BT3-Decompiled`, por lo que el motor de combate original corre directamente en el ARM11 de la 3DS junto a un renderer nativo PICA200/`citro3d`. **No** es un emulador.
 
+> [!WARNING]
+> **Falta testing en consola física.** Hasta ahora todo se ha desarrollado y verificado en el emulador **Azahar**; aún no se ha completado la validación en una Old Nintendo 3DS / 2DS real (ni las partidas `nwm:UDS` entre 2 consolas). Se agradecen mucho los reportes de quienes prueben en hardware físico.
+
 > [!NOTE]
 > **No se incluyen datos del juego.** Necesitas tu propia copia legal de la ISO de PlayStation 2 USA (`SLUS-21678`). El *cooker* offline en PC extrae y convierte todos los modelos 3D, texturas, tablas de simulación y audio directamente desde tu disco.
 
 > [!IMPORTANT]
 > Este proyecto **no** está afiliado ni respaldado por Bandai Namco Entertainment, Spike Chunsoft, Bird Studio / Shueisha ni Toei Animation.
 
-Esta versión (`v0.1.0+`) apunta a **30 FPS bloqueados** (`400×240` 2D mono) dentro del presupuesto de memoria de Old 3DS (`< 20 MiB` de heap de juego), con soporte para **1v1 y 5v5 Team Battle**, destrucción de props y cambio de planeta en combate, reglas persistentes (`save.bin`), roster completo (**161 luchadores + 35 escenarios**, voces y BGM) y un **cooker visual de escritorio (`tools/cook_gui.py`)** con generación de `.cia` y banner 3D de 10 capas (`tools/cook_cia.py`).
+Esta versión (`v0.2.0`) apunta a **30 FPS bloqueados** (`400×240` 2D mono) dentro del presupuesto de memoria de Old 3DS (`< 20 MiB` de heap de juego), con soporte para **1v1 y 5v5 Team Battle**, menús auténticos BT3 en doble pantalla, destrucción de props y cambio de planeta en combate, cel-shading + animaciones faciales, VFX OT, multijugador local inalámbrico `nwm:UDS`, reglas persistentes (`save.bin`), roster completo (**161 luchadores + 35 escenarios**, voces y BGM) y un **cooker visual autocontenido (`cook_gui.py`)** que también genera tu **`.cia` personalizado con banner 3D**.
 
 ## Qué necesitas
 
@@ -34,13 +37,22 @@ Esta versión (`v0.1.0+`) apunta a **30 FPS bloqueados** (`400×240` 2D mono) de
 |---|---|
 | **Consola** | Old 3DS, Old 3DS XL, 2DS o cualquier modelo New 3DS/2DS con [Luma3DS](https://github.com/LumaTeam/Luma3DS) (o el emulador **Azahar** para pruebas en PC). |
 | **Juego** | Tu propia imagen de disco de *Dragon Ball Z: Budokai Tenkaichi 3*, versión USA (`SLUS-21678`, `.iso`). |
-| **PC** | Linux, macOS o Windows con **Python 3.10+** (solo biblioteca estándar) y `tex3ds` (incluido en [devkitPro](https://devkitpro.org/)) en tu `PATH`. |
-| **Tarjeta SD** | Al menos **100 MB** libres para el slice cocinado y los archivos de simulación. |
+| **PC** | **Opción A (Recomendada):** Linux, Windows o macOS con el bundle autocontenido **SparkingComet-Cooker** (no requiere instalar Python ni devkitPro). **Opción B (CLI):** Python 3.10+ y `tex3ds` (incluido en [devkitPro](https://devkitpro.org/)) en tu `PATH`. |
+| **Tarjeta SD** | Al menos **100 MB** libres para el slice curado (más para el roster completo de 161 luchadores / 35 escenarios y BGM). |
 | **Audio** | El archivo `sdmc:/3ds/dspfirm.cdc`. Ejecuta la app homebrew **DSP1** una vez en tu 3DS para extraerlo (o cópialo en la carpeta `sdmc/3ds/` de Azahar). |
 
 ## Cómo instalar
 
-1. Descarga `3ds-SparkingComet-0.1.0-o3ds.3dsx` (Homebrew Launcher / Azahar) o `3ds-SparkingComet-0.1.0-o3ds.cia` (instalar con FBI) desde [Releases](https://github.com/Jaludex/3ds-SparkingComet/releases).
+> [!TIP]
+> **Ya no se publican archivos `.cia` precompilados en GitHub Releases.** Usa el bundle **SparkingComet-Cooker** para generar un `.cia` personalizado con **banner 3D de 10 capas y audio del título** extraídos directamente de tu propia ISO, o descarga el `.3dsx` para Homebrew Launcher / Azahar.
+
+### Recomendado (Cooker GUI de escritorio)
+1. Descarga el bundle `SparkingComet-Cooker-0.2.0-*` de tu SO (y `3ds-SparkingComet-0.2.0-o3ds.3dsx` si usas Homebrew Launcher / Azahar) desde [Releases](https://github.com/Jaludex/3ds-SparkingComet/releases).
+2. Descomprime el archivo y abre `SparkingComet-Cooker`.
+3. Selecciona tu ISO USA `SLUS-21678`, elige la carpeta de destino en tu SD (o `sdmc/` de Azahar), selecciona **Curated** o **Full Roster** y ejecuta el cocinado (también genera tu `.cia` con banner 3D para instalar con FBI).
+
+### CLI manual (desde código fuente)
+1. Descarga `3ds-SparkingComet-0.2.0-o3ds.3dsx` desde [Releases](https://github.com/Jaludex/3ds-SparkingComet/releases).
 2. Clona este repositorio en tu PC (para usar `tools/cooker.py`) y apunta `SDMC` a tu tarjeta SD de 3DS (o a la carpeta `sdmc` de Azahar):
 
 ```bash
@@ -70,7 +82,7 @@ python3 tools/cooker.py cook-audio "$SDMC/sim/pzs3us1/00333.bin" --out "$SDMC/sf
 sdmc:/
 └── 3ds/
     ├── dspfirm.cdc
-    ├── 3ds-SparkingComet-0.1.0-o3ds.3dsx   (si usas Homebrew Launcher / Azahar)
+    ├── 3ds-SparkingComet-0.2.0-o3ds.3dsx   (si usas Homebrew Launcher / Azahar)
     └── SparkingComet/
         ├── stage_00.scstg  / stage_00.sctex
         ├── fighter_000.scmdl / fighter_000.sctex   (y 001, 002)
