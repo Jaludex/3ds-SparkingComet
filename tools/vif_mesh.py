@@ -177,6 +177,7 @@ class MeshChunk:
     bone_id: int
     vertices: list[MeshVertex] = field(default_factory=list)
     indices: list[int] = field(default_factory=list)  # Triangles (len % 3 == 0), u16-safe
+    variant: int = 0  # 0 = default part, 1..8 = mouthA[variant - 1] swap for node 0x30
 
 
 @dataclass
@@ -243,6 +244,7 @@ def _append_strip_chunk(
     key: tuple[int, int, str],
     verts: list[MeshVertex],
     skip_zero_area: bool = True,
+    variant: int = 0,
 ) -> None:
     if len(verts) < 3:
         return
@@ -255,7 +257,7 @@ def _append_strip_chunk(
             while (tex_idx, bone_id, f"{name}_s{split_idx}") in chunks_by_key:
                 split_idx += 1
             key = (tex_idx, bone_id, f"{name}_s{split_idx}")
-        chunk = MeshChunk(name=key[2], tex_index=tex_idx, bone_id=bone_id)
+        chunk = MeshChunk(name=key[2], tex_index=tex_idx, bone_id=bone_id, variant=variant)
         chunks_by_key[key] = chunk
 
     base = len(chunk.vertices)
@@ -302,6 +304,7 @@ def _resolve_tex_index(
 def parse_fighter_pmdl(
     pmdl_bytes: bytes,
     tex_file_bytes: bytes | None = None,
+    mouth_chains: dict[int, bytes] | None = None,
 ) -> ParsedModel:
     """Parse a BT3 fighter `pmdl` file (VU1 prog0 strips + optional seam section)."""
     if len(pmdl_bytes) < 0x80 or pmdl_bytes[:4] != b"pmdl":
@@ -357,7 +360,9 @@ def parse_fighter_pmdl(
         min_cbp = 0
 
     chunks_by_key: dict[tuple[int, int, str], MeshChunk] = {}
-    for node_id, batches in part_batches:
+
+    def _emit_batches(node_id: int, batches: list[dict[int, tuple[int, int, int, int]]], variant: int) -> None:
+        nonlocal skipped
         for b in batches:
             if 1 not in b or 3 not in b:
                 skipped += 1
@@ -387,7 +392,25 @@ def parse_fighter_pmdl(
             if not valid:
                 skipped += 1
                 continue
-            _append_strip_chunk(chunks_by_key, (tex_idx, node_id, f"node_{node_id:02x}_t{tex_idx:02d}"), verts)
+            cname = f"node_{node_id:02x}_t{tex_idx:02d}" if variant == 0 else f"node_{node_id:02x}_m{variant}_t{tex_idx:02d}"
+            key = (tex_idx, node_id, cname)
+            _append_strip_chunk(chunks_by_key, key, verts)
+            chunks_by_key[key].variant = variant
+
+    for node_id, batches in part_batches:
+        _emit_batches(node_id, batches, 0)
+
+    # Optional mouthA[0..7] VIF DMA chains (PAK spans 4..11) that replace node 0x30 during lip-sync.
+    if mouth_chains:
+        for shape_idx, chain_bytes in sorted(mouth_chains.items()):
+            if not (0 <= shape_idx < 8) or len(chain_bytes) < 32:
+                continue
+            m_words = extract_vif_words(chain_bytes, 0)
+            if not m_words:
+                continue
+            m_batches = run_vif_batches(m_words)
+            if m_batches:
+                _emit_batches(0x30, m_batches, shape_idx + 1)
 
     # Optional seam section (ObjSeamSec: vtx stride 0x70, tri stride 0x20).
     if seam_ofs > 0 and seam_ofs + 16 <= len(pmdl_bytes):
@@ -443,6 +466,30 @@ def parse_stage_model(stg_bytes: bytes) -> ParsedModel:
         # Stage TexFile word offsets are relative to the start of `stg_bytes`.
         decoded_tex = decode_tex_file(stg_bytes, tex_ofs_words * 4)
 
+    # Map destructible object visIdx -> ((obj_idx + 1) << 1) | is_broken so intact and ruined
+    # meshes stay in separate chunks and toggle cleanly with gBtlStage->objs[oi].state.
+    dyn_vis: dict[int, int] = {}
+    obj_count, obj_ofs_words = struct.unpack_from("<II", stg_bytes, 0x44)
+    obj_base = obj_ofs_words * 4
+    if obj_count > 0 and obj_base > 0 and obj_base + obj_count * 0x50 <= len(stg_bytes):
+        for oi in range(obj_count):
+            parts_ofs = struct.unpack_from("<6I", stg_bytes, obj_base + oi * 0x50 + 0x0C)
+            for slot, p_words in enumerate(parts_ofs):
+                p_ofs = p_words * 4
+                if p_words == 0 or p_ofs + 8 > len(stg_bytes):
+                    continue
+                m_count, _p_flags, m_list_words = struct.unpack_from("<HHI", stg_bytes, p_ofs)
+                m_list_ofs = m_list_words * 4
+                if m_list_words == 0 or m_list_ofs + m_count * 4 > len(stg_bytes):
+                    continue
+                tag = ((oi + 1) << 1) | (slot & 1)
+                for mi in range(m_count):
+                    mesh_words = struct.unpack_from("<I", stg_bytes, m_list_ofs + mi * 4)[0]
+                    mesh_ofs = mesh_words * 4
+                    if mesh_words != 0 and mesh_ofs + 2 <= len(stg_bytes):
+                        vis_idx = struct.unpack_from("<H", stg_bytes, mesh_ofs)[0]
+                        dyn_vis[vis_idx] = tag
+
     chunks_by_key: dict[tuple[int, int, str], MeshChunk] = {}
     skipped = 0
 
@@ -462,7 +509,8 @@ def parse_stage_model(stg_bytes: bytes) -> ParsedModel:
             if a2_count == 0 or a2_base + a2_count * 16 > len(stg_bytes):
                 continue
             for k in range(a2_count):
-                _u0, _u1, chain_ofs_words, _mtx_ofs_words = struct.unpack_from("<4I", stg_bytes, a2_base + k * 16)
+                u0, _u1, chain_ofs_words, _mtx_ofs_words = struct.unpack_from("<4I", stg_bytes, a2_base + k * 16)
+                vis_flag = dyn_vis.get(u0 & 0xFFFF, 0)
                 chain_ofs = chain_ofs_words * 4
                 if chain_ofs == 0 or chain_ofs + 16 > len(stg_bytes):
                     skipped += 1
@@ -509,7 +557,8 @@ def parse_stage_model(stg_bytes: bytes) -> ParsedModel:
                     if not valid:
                         skipped += 1
                         continue
-                    _append_strip_chunk(chunks_by_key, (tex_id, gi, f"grp{gi}_t{tex_id:02d}"), verts)
+                    cname = f"grp{gi}_t{tex_id:02d}" if vis_flag == 0 else f"grp{gi}_t{tex_id:02d}_d{vis_flag:04x}"
+                    _append_strip_chunk(chunks_by_key, (tex_id, gi, cname), verts, variant=vis_flag)
 
     chunks = list(chunks_by_key.values())
     bmin, bmax, nan_count = _update_bounds(chunks)

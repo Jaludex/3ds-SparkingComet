@@ -51,6 +51,12 @@ void Font_BeginPacket(CbFontOut *out) {
 
 /* Closes the direct packet. */
 void Font_EndPacket(CbFontOut *out) {
+#ifdef __3DS__
+    {
+        extern void Sc_MenuScissorHook(s32 x0, s32 y0, s32 x1, s32 y1);
+        Sc_MenuScissorHook(0, 0, 512, 448);
+    }
+#endif
     Dma_EndDirect(out->p);
 }
 
@@ -58,6 +64,14 @@ void Font_EndPacket(CbFontOut *out) {
    GS coordinate range. Texel coordinates get the half-texel offset (u * 16 + 8). */
 void Font_PutSprite(CbFontOut *out, s32 x0, s32 y0, s32 x1, s32 y1, s32 u0, s32 v0, s32 u1, s32 v1, u32 rgba,
                     u64 tex0) {
+#ifdef __3DS__
+    {
+        extern s32 Sc_MenuFontSpriteHook(s32, s32, s32, s32, s32, s32, s32, s32, u32, u64);
+        if (Sc_MenuFontSpriteHook(x0, y0, x1, y1, u0, v0, u1, v1, rgba, tex0)) {
+            return;
+        }
+    }
+#endif
     x0 += 0x700;
     x1 += 0x700;
     y0 += 0x720;
@@ -162,6 +176,12 @@ void Font_PutScissor(u64 **pkt, FontCmd *cmd) {
     s32 x1 = cmd->clipX1 - 1;
     s32 y1 = cmd->clipY1 - 1;
 
+#ifdef __3DS__
+    {
+        extern void Sc_MenuScissorHook(s32 x0, s32 y0, s32 x1, s32 y1);
+        Sc_MenuScissorHook(cmd->clipX0, cmd->clipY0, cmd->clipX1, cmd->clipY1);
+    }
+#endif
     (*pkt)[0] = 0x1000000000008001;
     (*pkt)[1] = 0xE;
     *pkt += 2;

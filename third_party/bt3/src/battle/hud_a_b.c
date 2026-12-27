@@ -76,6 +76,12 @@ void HudTeam_GsBeginMask(void) {
         0x3000F, 0, GS_TEST_2, 0,
     };
 
+#ifdef PORT
+    {
+        extern void Sc_HudSetMaskMode(s32 mode);
+        Sc_HudSetMaskMode(1);
+    }
+#endif
     Dma_AddData(pkt, sizeof(pkt));
 }
 
@@ -90,6 +96,12 @@ void HudTeam_GsEndMask(void) {
         0x30000, 0, GS_TEST_2, 0,
     };
 
+#ifdef PORT
+    {
+        extern void Sc_HudSetMaskMode(s32 mode);
+        Sc_HudSetMaskMode(0);
+    }
+#endif
     Dma_AddData(pkt, sizeof(pkt));
 }
 

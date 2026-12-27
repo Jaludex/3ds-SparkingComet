@@ -158,11 +158,30 @@ void sc_tex_pack_free(ScTexPack *pack) {
     memset(pack, 0, sizeof(*pack));
 }
 
-C3D_Tex *sc_tex_pack_find(ScTexPack *pack, uint16_t src_index) {
+void sc_tex_pack_set_wrap(ScTexPack *pack, GPU_TEXTURE_WRAP_PARAM wrap_s, GPU_TEXTURE_WRAP_PARAM wrap_t) {
+    if (pack == NULL || pack->textures == NULL || pack->valid == NULL) {
+        return;
+    }
+    for (uint32_t i = 0; i < pack->count; ++i) {
+        if (pack->valid[i]) {
+            C3D_TexSetWrap(&pack->textures[i], wrap_s, wrap_t);
+        }
+    }
+}
+
+C3D_Tex *sc_tex_pack_find_exact(ScTexPack *pack, uint16_t src_index) {
     for (uint32_t i = 0; i < pack->count; ++i) {
         if (pack->src_indices[i] == src_index && pack->valid[i]) {
             return &pack->textures[i];
         }
+    }
+    return NULL;
+}
+
+C3D_Tex *sc_tex_pack_find(ScTexPack *pack, uint16_t src_index) {
+    C3D_Tex *exact = sc_tex_pack_find_exact(pack, src_index);
+    if (exact != NULL) {
+        return exact;
     }
     if (pack->count > 0u && pack->valid[0]) {
         return &pack->textures[0];
@@ -212,6 +231,12 @@ int sc_fighter_load(const char *mdl_path, const char *tex_path, ScFighterAsset *
     }
     if (parts_sz > 0) {
         memcpy(out->parts, payload + hdr.parts_offset, parts_sz);
+        for (uint32_t i = 0; i < out->part_count; ++i) {
+            uint16_t fl = out->parts[i].flags;
+            if (fl >= 1u && fl <= 8u) {
+                out->mouth_mask |= (uint16_t)(1u << (fl - 1u));
+            }
+        }
     }
     if (verts_sz > 0) {
         memcpy(out->vbo, payload + hdr.verts_offset, verts_sz);

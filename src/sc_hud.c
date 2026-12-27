@@ -30,17 +30,18 @@ static const uint32_t k_hp_bar_colors[6] = {
     SC_HUD_RGBA(168u,  88u, 240u, 255u), // Bar 5+: Violet
 };
 
-static const uint32_t k_col_bg_panel  = SC_HUD_RGBA( 10u,  14u,  26u, 224u);
-static const uint32_t k_col_track     = SC_HUD_RGBA( 28u,  34u,  50u, 255u);
-static const uint32_t k_col_border    = SC_HUD_RGBA(228u, 234u, 246u, 255u);
+static const uint32_t k_col_bg_panel  = SC_HUD_RGBA( 10u,  14u,  28u, 232u);
+static const uint32_t k_col_track     = SC_HUD_RGBA( 22u,  28u,  46u, 255u);
+static const uint32_t k_col_border    = SC_HUD_RGBA(210u, 224u, 244u, 255u);
 static const uint32_t k_col_gold_rim  = SC_HUD_RGBA(244u, 192u,  44u, 255u);
-static const uint32_t k_col_shine     = SC_HUD_RGBA(255u, 255u, 255u,  88u);
-static const uint32_t k_col_ki_normal = SC_HUD_RGBA( 40u, 176u, 255u, 255u);
-static const uint32_t k_col_ki_max    = SC_HUD_RGBA(255u, 204u,  36u, 255u);
-static const uint32_t k_col_blast_on  = SC_HUD_RGBA(255u, 212u,  48u, 255u);
-static const uint32_t k_col_blast_off = SC_HUD_RGBA( 40u,  48u,  66u, 255u);
-static const uint32_t k_col_blast_chg = SC_HUD_RGBA( 72u, 224u, 255u, 255u);
-static const uint32_t k_col_timer_txt = SC_HUD_RGBA(250u, 250u, 255u, 255u);
+static const uint32_t k_col_shine     = SC_HUD_RGBA(255u, 255u, 255u,  96u);
+static const uint32_t k_col_shade     = SC_HUD_RGBA(  0u,   0u,   0u,  72u);
+static const uint32_t k_col_ki_normal = SC_HUD_RGBA( 36u, 184u, 255u, 255u);
+static const uint32_t k_col_ki_max    = SC_HUD_RGBA(255u, 188u,  24u, 255u);
+static const uint32_t k_col_blast_on  = SC_HUD_RGBA(255u, 224u,  64u, 255u);
+static const uint32_t k_col_blast_off = SC_HUD_RGBA( 54u,  64u,  86u, 255u);
+static const uint32_t k_col_blast_chg = SC_HUD_RGBA( 64u, 220u, 255u, 255u);
+static const uint32_t k_col_timer_txt = SC_HUD_RGBA(250u, 252u, 255u, 255u);
 static const uint32_t k_col_timer_low = SC_HUD_RGBA(255u,  68u,  56u, 255u);
 static const uint32_t k_col_combo_txt = SC_HUD_RGBA(255u, 212u,  48u, 255u);
 static const uint32_t k_col_p1_emblem = SC_HUD_RGBA(244u, 124u,  28u, 255u);
@@ -195,42 +196,54 @@ void sc_hud_eval_hp_bar(int32_t hp, int32_t max_hp, ScHudHpEval *out) {
 }
 
 static void emit_fighter_hud(QuadBuilder *qb, const ScHudFighterState *f, int is_right) {
-    // BT3-inspired layout on 400x240 top screen:
-    // P1 Portrait: [6..36],  P1 Bars: [40..174] (w=134)
+    // Authentic BT3-proportioned layout on 400x240 top screen:
+    // P1 Portrait: [6..52] (46x24 horizontal eye-strip), P1 Bars: [56..176] (w=120)
     // Timer badge: [180..220] (w=40)
-    // P2 Bars:     [226..360] (w=134), P2 Portrait: [364..394]
-    const float port_s = 30.0f;
-    const float port_x = is_right ? (400.0f - 6.0f - port_s) : 6.0f;
-    const float port_y = 8.0f;
+    // P2 Bars:     [224..344] (w=120), P2 Portrait: [348..394] (46x24)
+    const float port_w = 46.0f;
+    const float port_h = 24.0f;
+    const float port_x = is_right ? (400.0f - 6.0f - port_w) : 6.0f;
+    const float port_y = 6.0f;
 
-    const float bar_w = 134.0f;
-    const float bar_x = is_right ? (port_x - 4.0f - bar_w) : (port_x + port_s + 4.0f);
-    const float hp_y = 10.0f;
-    const float hp_h = 10.0f;
+    const float bar_w = 120.0f;
+    const float bar_x = is_right ? (port_x - 4.0f - bar_w) : (port_x + port_w + 4.0f);
+    const float hp_y = 8.0f;
+    const float hp_h = 9.0f;
 
-    // 0. BT3 corner portrait frame + numeric Blast Stock badge
+    // 0. BT3 corner horizontal portrait frame (authentic 64x32 BT3 eye-strip drawn over this box on 3DS)
     uint32_t rim_col = f->max_power ? k_col_ki_max : k_col_gold_rim;
     uint32_t emb_col = is_right ? k_col_p2_emblem : k_col_p1_emblem;
-    qb_push(qb, port_x - 1.0f, port_y - 1.0f, port_s + 2.0f, port_s + 2.0f, rim_col);
-    qb_push(qb, port_x, port_y, port_s, port_s, k_col_bg_panel);
-    // Stylized fighter emblem silhouette inside portrait box (0 VRAM)
-    qb_push(qb, port_x + 4.0f, port_y + 4.0f, port_s - 8.0f, port_s - 8.0f, emb_col);
-    qb_push(qb, port_x + 6.0f, port_y + 6.0f, port_s - 12.0f, 3.0f, k_col_shine);
+    qb_push(qb, port_x - 2.0f, port_y - 2.0f, port_w + 4.0f, port_h + 4.0f, k_col_bg_panel);
+    qb_push(qb, port_x - 1.0f, port_y - 1.0f, port_w + 2.0f, port_h + 2.0f, rim_col);
+    qb_push(qb, port_x, port_y, port_w, port_h, k_col_bg_panel);
+    // Subtle corner accent (covered when real BT3 portrait texture is bound)
+    qb_push(qb, port_x + 2.0f, port_y + 2.0f, port_w - 4.0f, 2.0f, emb_col);
 
-    // Numeric Blast Stock counter tucked below portrait (BT3 signature)
+    // Compact BT3 Blast Stock counter + recharge strip tucked directly below portrait
     uint32_t max_bs = f->max_blast_stock;
     if (max_bs == 0u) max_bs = 5u;
     if (max_bs > SC_HUD_MAX_BLAST) max_bs = SC_HUD_MAX_BLAST;
     uint32_t cur_bs = f->blast_stock <= max_bs ? f->blast_stock : max_bs;
 
-    const float bsn_y = port_y + port_s + 3.0f;
-    qb_push(qb, port_x - 1.0f, bsn_y - 1.0f, port_s + 2.0f, 16.0f, rim_col);
-    qb_push(qb, port_x, bsn_y, port_s, 14.0f, k_col_bg_panel);
-    qb_push_digit(qb, port_x + 10.0f, bsn_y + 2.0f, 9.0f, 10.0f, 2.0f,
+    const float bsn_y = port_y + port_h + 3.0f;
+    qb_push(qb, port_x - 1.0f, bsn_y - 1.0f, port_w + 2.0f, 14.0f, rim_col);
+    qb_push(qb, port_x, bsn_y, port_w, 12.0f, k_col_bg_panel);
+    float num_x = is_right ? (port_x + port_w - 11.0f) : (port_x + 4.0f);
+    qb_push_digit(qb, num_x, bsn_y + 2.0f, 7.0f, 8.0f, 1.5f,
                   (char)('0' + (cur_bs % 10u)),
                   cur_bs > 0u ? k_col_blast_on : k_col_blast_off);
+    // Integrated Blast Stock recharge gauge inside the badge
+    uint32_t pct = f->blast_gauge_pct > 100u ? 100u : (uint32_t)f->blast_gauge_pct;
+    float rbar_w = 27.0f;
+    float rbar_x = is_right ? (port_x + 3.0f) : (port_x + 15.0f);
+    qb_push(qb, rbar_x, bsn_y + 4.0f, rbar_w, 4.0f, k_col_track);
+    if (pct > 0u) {
+        float fw = rbar_w * ((float)pct / 100.0f);
+        float fx = is_right ? (rbar_x + rbar_w - fw) : rbar_x;
+        qb_push(qb, fx, bsn_y + 4.0f, fw, 4.0f, k_col_blast_chg);
+    }
 
-    // 1. BT3 HP bar (metallic bezel + multi-bar stack + top gloss strip)
+    // 1. BT3 HP bar (metallic bezel + multi-bar stack + top gloss & bottom bevel)
     qb_push(qb, bar_x - 2.0f, hp_y - 2.0f, bar_w + 4.0f, hp_h + 4.0f, k_col_bg_panel);
     qb_push(qb, bar_x - 1.0f, hp_y - 1.0f, bar_w + 2.0f, hp_h + 2.0f, k_col_border);
 
@@ -243,28 +256,31 @@ static void emit_fighter_hud(QuadBuilder *qb, const ScHudFighterState *f, int is
         float fx = is_right ? (bar_x + bar_w - hp_fill_w) : bar_x;
         qb_push(qb, fx, hp_y, hp_fill_w, hp_h, hp_eval.active_color);
         qb_push(qb, fx, hp_y, hp_fill_w, 2.0f, k_col_shine);
+        qb_push(qb, fx, hp_y + hp_h - 2.0f, hp_fill_w, 2.0f, k_col_shade);
     }
 
     // Remaining extra health bar pips right under HP bar
     uint32_t pips = hp_eval.remaining_bars < 6u ? hp_eval.remaining_bars : 6u;
     for (uint32_t i = 0u; i < pips; ++i) {
-        float pw = 12.0f;
+        float pw = 11.0f;
         float gap = 2.0f;
         float px = is_right
             ? (bar_x + bar_w - pw - (float)i * (pw + gap))
             : (bar_x + (float)i * (pw + gap));
         uint32_t c_idx = i < 6u ? i : 5u;
+        qb_push(qb, px - 0.5f, hp_y + hp_h + 1.5f, pw + 1.0f, 3.5f, k_col_bg_panel);
         qb_push(qb, px, hp_y + hp_h + 2.0f, pw, 2.5f, k_hp_bar_colors[c_idx]);
     }
 
-    // 2. BT3 5-segment Ki gauge directly below HP
-    const float ki_y = 26.0f;
-    const float ki_h = 7.0f;
-    const float ki_w = 120.0f;
+    // 2. BT3 5-segment Ki gauge directly below HP pips
+    const float ki_y = 24.0f;
+    const float ki_h = 6.0f;
+    const float ki_w = 112.0f;
     const float ki_x = is_right ? (bar_x + bar_w - ki_w) : bar_x;
 
+    qb_push(qb, ki_x - 2.0f, ki_y - 1.5f, ki_w + 4.0f, ki_h + 3.0f, k_col_bg_panel);
     qb_push(qb, ki_x - 1.0f, ki_y - 1.0f, ki_w + 2.0f, ki_h + 2.0f,
-            f->max_power ? k_col_ki_max : k_col_bg_panel);
+            f->max_power ? k_col_ki_max : k_col_border);
     qb_push(qb, ki_x, ki_y, ki_w, ki_h, k_col_track);
 
     float ki_ratio = 0.0f;
@@ -284,25 +300,13 @@ static void emit_fighter_hud(QuadBuilder *qb, const ScHudFighterState *f, int is
         qb_push(qb, tx, ki_y, 1.0f, ki_h, k_col_bg_panel);
     }
 
-    // 3. Compact Blast Stock pips + recharge bar beside portrait
-    const float bs_y = 36.0f;
-    const float chg_w = 72.0f;
-    const float chg_x = is_right ? (bar_x + bar_w - chg_w) : bar_x;
-    uint32_t pct = f->blast_gauge_pct > 100u ? 100u : (uint32_t)f->blast_gauge_pct;
-    qb_push(qb, chg_x - 1.0f, bs_y - 1.0f, chg_w + 2.0f, 5.0f, k_col_bg_panel);
-    qb_push(qb, chg_x, bs_y, chg_w, 3.0f, k_col_track);
-    if (pct > 0u) {
-        float fw = chg_w * ((float)pct / 100.0f);
-        float fx = is_right ? (chg_x + chg_w - fw) : chg_x;
-        qb_push(qb, fx, bs_y, fw, 3.0f, k_col_blast_chg);
-    }
-
-    // 4. BT3 side Combo counter (hits + damage)
+    // 3. BT3 side Combo counter (hits + damage)
     if (f->combo_hits >= 2u) {
         uint32_t hits = f->combo_hits > 999u ? 999u : (uint32_t)f->combo_hits;
         float cx = is_right ? 336.0f : 12.0f;
-        float cy = 72.0f;
+        float cy = 68.0f;
         qb_push(qb, cx - 4.0f, cy - 4.0f, 54.0f, 26.0f, k_col_bg_panel);
+        qb_push(qb, cx - 4.0f, cy - 4.0f, 54.0f, 1.5f, k_col_gold_rim);
         qb_push(qb, cx - 4.0f, cy + 20.0f, 54.0f, 2.0f, k_col_gold_rim);
         qb_push_number(qb, cx, cy, 10.0f, 18.0f, 2.0f, 3.0f, hits, 2, k_col_combo_txt);
     }

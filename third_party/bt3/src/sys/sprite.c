@@ -36,6 +36,14 @@ void Sprite_DrawPicture(SpriteRes *res, s32 x, s32 y, s32 alpha) {
     if (alpha == 0) {
         return;
     }
+#ifdef __3DS__
+    {
+        extern s32 Sc_MenuSpritePictureHook(const void *res, s32 x, s32 y, s32 alpha);
+        if (Sc_MenuSpritePictureHook(res, x, y, alpha)) {
+            return;
+        }
+    }
+#endif
     Gfx_AddDefaultEnv();
     yy = y;
     p = Dma_BeginDirect();
@@ -95,6 +103,14 @@ void Sprite_DrawList(SpriteRes *res, s32 x, s32 y, LoadSprite *list) {
     if (list->a == 0) {
         return;
     }
+#ifdef __3DS__
+    {
+        extern s32 Sc_MenuSpriteListHook(const void *res, s32 x, s32 y, const void *list);
+        if (Sc_MenuSpriteListHook(res, x, y, list)) {
+            return;
+        }
+    }
+#endif
     Gfx_AddDefaultEnv();
     p = Dma_BeginDirect();
     p[0] = GIF_TAG(3, 1, 1);
@@ -155,5 +171,11 @@ void Sprite_SetScissor(s32 x0, s32 x1, s32 y0, s32 y1) {
     s32 bottom = (y1 == 0x1C0) ? 0x1BF : y1;
     s32 right = (x1 == 0x200) ? 0x1FF : x1;
 
+#ifdef __3DS__
+    {
+        extern void Sc_MenuScissorHook(s32 x0, s32 y0, s32 x1, s32 y1);
+        Sc_MenuScissorHook(x0, y0, x1, y1);
+    }
+#endif
     Dma_AddScissor(x0, right, Sprite_ConvY(y0), Sprite_ConvY(bottom));
 }

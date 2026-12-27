@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
 import pathlib
 import shutil
 import struct
@@ -54,6 +55,18 @@ def _ps2_to_pica_vec(x: float, y: float, z: float) -> tuple[float, float, float]
 
 
 def _find_tex3ds() -> str | None:
+    import sys
+
+    bases = [pathlib.Path(sys.executable).resolve().parent, pathlib.Path(__file__).resolve().parent.parent]
+    if hasattr(sys, "_MEIPASS"):
+        bases.insert(0, pathlib.Path(sys._MEIPASS))  # type: ignore[attr-defined]
+    exe_names = ["tex3ds.exe", "tex3ds"] if sys.platform == "win32" else ["tex3ds"]
+    for b in bases:
+        for sub in ("bin", "_internal/bin"):
+            for exe in exe_names:
+                cand = b / sub / exe
+                if cand.is_file():
+                    return str(cand)
     found = shutil.which("tex3ds")
     if found:
         return found
@@ -164,6 +177,7 @@ def split_chunk_u16(chunk: vif_mesh.MeshChunk, max_verts: int = 65535) -> list[v
                     bone_id=chunk.bone_id,
                     vertices=list(cur_verts),
                     indices=list(cur_indices),
+                    variant=chunk.variant,
                 )
             )
             cur_verts.clear()
@@ -385,7 +399,7 @@ def cook_scmd(model: vif_mesh.ParsedModel) -> bytes:
             vert_count += len(ch.vertices)
             idx_bytes.extend(struct.pack(f"<{len(ch.indices)}H", *ch.indices))
             idx_count += len(ch.indices)
-            part_bytes.extend(SC_FIGHTER_PART.pack(bidx, ch.tex_index, 0, 0, iofs, len(ch.indices), vbase, 0))
+            part_bytes.extend(SC_FIGHTER_PART.pack(bidx, ch.tex_index, ch.variant, 0, iofs, len(ch.indices), vbase, 0))
             part_count += 1
 
     bones_ofs = SC_FIGHTER_HEADER.size
@@ -410,6 +424,9 @@ def _stage_group_to_layer(group_id: int, tex_has_alpha: bool = False) -> int:
     if group_id == 2 and tex_has_alpha:
         return SC_LAYER_ALPHATEST
     return SC_LAYER_OPAQUE
+
+
+SC_STG_FLAG_DESTRUCT_TAGS = 1 << 0  # ScHeader.flags: ScStageMesh.flags carries destructible obj tags
 
 
 def cook_scst(model: vif_mesh.ParsedModel) -> bytes:
@@ -453,7 +470,7 @@ def cook_scst(model: vif_mesh.ParsedModel) -> bytes:
         vert_count += len(ch.vertices)
         idx_bytes.extend(struct.pack(f"<{len(ch.indices)}H", *ch.indices))
         idx_count += len(ch.indices)
-        mesh_bytes.extend(SC_STAGE_MESH.pack(gid, ch.tex_index, layer, 0, iofs, len(ch.indices), vbase, 0))
+        mesh_bytes.extend(SC_STAGE_MESH.pack(gid, ch.tex_index, layer, ch.variant, iofs, len(ch.indices), vbase, 0))
 
     meshes_ofs = SC_STAGE_HEADER.size
     verts_ofs = meshes_ofs + len(mesh_bytes)
@@ -465,11 +482,12 @@ def cook_scst(model: vif_mesh.ParsedModel) -> bytes:
         meshes_ofs, verts_ofs, indices_ofs, 0,
     )
     payload = hdr + bytes(mesh_bytes) + bytes(vert_bytes) + bytes(idx_bytes) + idx_pad
-    return cooker.pack_sc_blob(b"SCST", payload)
+    return cooker.pack_sc_blob(b"SCST", payload, flags=SC_STG_FLAG_DESTRUCT_TAGS)
 
 
 # Curated v0.1.0 roster (matching src/sc_menu.c base fighters + in-battle transformations) and stages.
 CURATED_STAGES: tuple[int, ...] = (0, 1, 2, 4, 6, 7, 8)
+FULL_STAGES: tuple[int, ...] = tuple(range(35))
 CURATED_FIGHTERS: tuple[int, ...] = (
     0, 1, 2,           # Goku (Early), Goku (Mid), SSJ Goku (Mid)
     13,                # Kid Gohan
@@ -480,6 +498,7 @@ CURATED_FIGHTERS: tuple[int, ...] = (
     91, 92, 93, 94, 95, # Frieza 1st / 2nd / 3rd / Final / Full Power
     107, 108,          # Cell (Perfect), Super Perfect Cell
 )
+FULL_FIGHTERS: tuple[int, ...] = tuple(range(161))
 
 # Old 3DS VRAM safety budgets: top RGBA8+D24S8 + bottom RGBA8 ~= 1050 KiB; 6 MiB total (two 3 MiB banks).
 DEFAULT_STAGE_TEX_BUDGET_KB = 1536
@@ -539,16 +558,52 @@ def cook_roster(
                 f"non-geo est={(len(s_pak) - len(stg_bytes)) // 1024} KiB)"
             )
 
+        def _extract_face_extras(pak_data: bytes, spans: list[tuple[int, int]]) -> tuple[dict[int, bytes], list[gs_tex.DecodedTexture]]:
+            # BObjFile_GetEntry is 1-based (btl_obj_anim.c:2307-2317); parse_pak() returns 0-based spans:
+            #   mouthA[0..7] -> entries 4..11 (spans 3..10)
+            #   eyes         -> entry 0xD     (span 12)
+            #   mouthB[4..7] -> entries 0xE..0x11 (spans 13..16)
+            m_chains: dict[int, bytes] = {}
+            for mi in range(8):
+                if 3 + mi < len(spans):
+                    m_ofs, m_sz = spans[3 + mi]
+                    if m_sz >= 32:
+                        m_chains[mi] = pak_data[m_ofs : m_ofs + m_sz]
+            extra_texs: list[gs_tex.DecodedTexture] = []
+            # Eye blink / expression textures (PAK span 12 -> src_index 0xF000 + ei)
+            if 12 < len(spans) and spans[12][1] >= 16:
+                try:
+                    e_ofs, e_sz = spans[12]
+                    for ei, et in enumerate(gs_tex.decode_tex_file(pak_data[e_ofs : e_ofs + e_sz])):
+                        extra_texs.append(replace(et, info=replace(et.info, index=0xF000 + ei)))
+                except Exception as exc:
+                    print(f"Warning: failed decoding eye textures (span 12): {exc}")
+            # Alternate face textures mouthB[4..7] (PAK spans 13..16 -> src_index 0xF100 + shape)
+            for bi in range(4):
+                sidx = 13 + bi
+                if sidx < len(spans) and spans[sidx][1] >= 16:
+                    try:
+                        b_ofs, b_sz = spans[sidx]
+                        b_texs = gs_tex.decode_tex_file(pak_data[b_ofs : b_ofs + b_sz])
+                        if b_texs:
+                            bt = b_texs[0]
+                            extra_texs.append(replace(bt, info=replace(bt.info, index=0xF100 + (4 + bi))))
+                    except Exception as exc:
+                        print(f"Warning: failed decoding mouthB[{4 + bi}] (span {sidx}): {exc}")
+            return m_chains, extra_texs
+
         for cid in fighter_ids:
             f_fid = 0x0590 + cid * 10
             f_pak, _ = reader.read_file_id(f_fid)
             f_spans = cooker.parse_pak(f_pak)
             pmdl = f_pak[f_spans[2][0] : f_spans[2][0] + f_spans[2][1]]
             tex_bytes = f_pak[f_spans[11][0] : f_spans[11][0] + f_spans[11][1]]
-            f_model = vif_mesh.parse_fighter_pmdl(pmdl, tex_bytes)
+            f_mouths, f_face_texs = _extract_face_extras(f_pak, f_spans)
+            f_model = vif_mesh.parse_fighter_pmdl(pmdl, tex_bytes, mouth_chains=f_mouths)
             f_blob = cook_scmd(f_model)
-            tex_list = prune_unused_textures(f_model.textures, f_model.chunks) if prune_unused else f_model.textures
+            tex_list = prune_unused_textures(f_model.textures, f_model.chunks) if prune_unused else list(f_model.textures)
             pruned = len(f_model.textures) - len(tex_list)
+            tex_list.extend(f_face_texs)
             stats["pruned_textures"] += pruned
             f_tex_blob, f_tmeta = cook_sctx(
                 tex_list, max_w=256, max_h=256, vram_budget_bytes=fighter_budget
@@ -556,6 +611,16 @@ def cook_roster(
             f_stem = f"fighter_{cid:03d}"
             (out_dir / f"{f_stem}.scmdl").write_bytes(f_blob)
             (out_dir / f"{f_stem}.sctex").write_bytes(f_tex_blob)
+            # Also cook authentic BT3 battle HUD portraits from fighter PAK span[0]
+            # (2 textures, 64x64 each: index 0 = P1 left-side, index 1 = P2 right-side, RGBA4444 = 16 KiB).
+            try:
+                face_ofs, face_sz = f_spans[0]
+                face_texs = gs_tex.decode_tex_file(f_pak[face_ofs : face_ofs + face_sz])
+                if len(face_texs) >= 2:
+                    port_blob, _ = cook_sctx(face_texs[:2], max_w=64, max_h=64, use_tex3ds=False)
+                    (out_dir / f"portrait_{cid:03d}.sctex").write_bytes(port_blob)
+            except Exception as exc:
+                print(f"Warning: could not cook portrait_{cid:03d}.sctex ({exc})")
             f_tex_bytes = sum(sz for _, _, _, sz in f_tmeta)
             stats["total_tex_bytes"] += f_tex_bytes
             stats["total_geo_bytes"] += len(f_blob)
@@ -565,6 +630,37 @@ def cook_roster(
                 f"{f_stem}: geo={len(f_blob) // 1024} KiB, tex={f_tex_bytes // 1024} KiB "
                 f"({len(f_tmeta)} tex, pruned={pruned})"
             )
+            # Cook alternate costumes (costume 1..3) when present in the disc AFS so CharSel's Costume picker works.
+            for costume in (1, 2, 3):
+                c_fid = 0x0590 + cid * 10 + costume
+                try:
+                    c_pak, _ = reader.read_file_id(c_fid)
+                    if len(c_pak) < 64:
+                        continue
+                    c_spans = cooker.parse_pak(c_pak)
+                    if len(c_spans) <= 11 or c_spans[2][1] == 0 or c_spans[11][1] == 0:
+                        continue
+                    c_pmdl = c_pak[c_spans[2][0] : c_spans[2][0] + c_spans[2][1]]
+                    c_tex_bytes = c_pak[c_spans[11][0] : c_spans[11][0] + c_spans[11][1]]
+                    c_mouths, c_face_texs = _extract_face_extras(c_pak, c_spans)
+                    c_model = vif_mesh.parse_fighter_pmdl(c_pmdl, c_tex_bytes, mouth_chains=c_mouths)
+                    if not c_model.chunks:
+                        continue
+                    c_blob = cook_scmd(c_model)
+                    c_tex_list = prune_unused_textures(c_model.textures, c_model.chunks) if prune_unused else list(c_model.textures)
+                    c_tex_list.extend(c_face_texs)
+                    c_tex_blob, c_tmeta = cook_sctx(
+                        c_tex_list, max_w=256, max_h=256, vram_budget_bytes=fighter_budget
+                    )
+                    c_stem = f"fighter_{cid:03d}_c{costume}"
+                    (out_dir / f"{c_stem}.scmdl").write_bytes(c_blob)
+                    (out_dir / f"{c_stem}.sctex").write_bytes(c_tex_blob)
+                    c_tex_sz = sum(sz for _, _, _, sz in c_tmeta)
+                    if c_tex_sz > stats["worst_fighter_tex_bytes"]:
+                        stats["worst_fighter_tex_bytes"] = c_tex_sz
+                except (ValueError, OSError, struct.error, IndexError) as exc:
+                    print(f"Warning: skipping fighter_{cid:03d}_c{costume}: {exc}")
+                    continue
 
     worst_match_vram_kb = (
         OLD_3DS_FRAMEBUFFER_VRAM_KB
@@ -582,6 +678,102 @@ def cook_roster(
         f"{'PASS' if worst_match_vram_kb < OLD_3DS_VRAM_KILL_GATE_KB else 'EXCEEDS'}"
     )
     return stats
+
+
+def cook_hud_sheets(
+    iso_path: pathlib.Path | None,
+    out_dir: pathlib.Path,
+    extracted_dir: pathlib.Path | None = None,
+    force: bool = False,
+) -> dict[str, int]:
+    """Cook original BT3 HUD sprite sheets (0x0006 -> hud_res{0..3}.sctex + 0x0005 FontIcon -> hud_icons.sctex) in crisp RGBA4444."""
+    out_dir.mkdir(parents=True, exist_ok=True)
+    # Mapping from hud_a.c:324-340: res[0]=sub[0] (Gauge/Timer/Team), res[1]=sub[3] (Notice),
+    # res[2]=sub[4] (Combo), res[3]=sub[1] (HudPrompt rings/arrows/glows).
+    sheet_specs = (
+        (0, 0, "hud_res0.sctex", 256, 256),
+        (1, 3, "hud_res1.sctex", 256, 64),
+        (2, 4, "hud_res2.sctex", 256, 256),
+        (3, 1, "hud_res3.sctex", 64, 64),
+    )
+    stats: dict[str, int] = {"total_bytes": 0, "sheet_count": 0}
+    with cooker.DiscReader(iso_path, extracted_dir=extracted_dir, force=force) as reader:
+        hud_pak, _ = reader.read_file_id(0x0006)
+        spans = cooker.parse_pak(hud_pak)
+        for res_idx, sub_idx, fname, max_w, max_h in sheet_specs:
+            ofs, sz = spans[sub_idx]
+            texs = gs_tex.decode_tex_file(hud_pak[ofs : ofs + sz], include_palette_variants=True)
+            blob, meta = cook_sctx(texs, max_w=max_w, max_h=max_h, use_tex3ds=False)
+            (out_dir / fname).write_bytes(blob)
+            tex_bytes = sum(s for _, _, _, s in meta)
+            stats["total_bytes"] += tex_bytes
+            stats["sheet_count"] += 1
+            print(f"{fname} (res[{res_idx}]): {len(meta)} tex, {tex_bytes // 1024} KiB RGBA4444")
+        # FontIcon button sheet used by HudPrompt & menus (col_c_b.c:471: boot[8] -> fid=5 span[7]).
+        # Keep universal symbols #00..#07 (+, /, (, ), arrows) from ISO and overlay custom Old 3DS button PNGs (#08..#27).
+        boot_pak, _ = reader.read_file_id(0x0005)
+        boot_spans = cooker.parse_pak(boot_pak)
+        if len(boot_spans) > 7 and boot_spans[7][1] > 0:
+            import dataclasses
+            from PIL import Image
+
+            i_ofs, i_sz = boot_spans[7]
+            icon_texs = gs_tex.decode_tex_file(boot_pak[i_ofs : i_ofs + i_sz], include_palette_variants=True)
+            btn_dir = pathlib.Path(__file__).resolve().parent.parent / "assets" / "buttons_3ds"
+            replaced = 0
+            if btn_dir.is_dir():
+                for idx, tex in enumerate(icon_texs):
+                    matches = sorted(btn_dir.glob(f"fonticon_{idx:02d}_*.png"))
+                    if not matches:
+                        continue
+                    im = Image.open(matches[0]).convert("RGBA")
+                    if im.size != (tex.width, tex.height):
+                        raise ValueError(
+                            f"3DS button icon {matches[0].name} has size {im.size}, expected {(tex.width, tex.height)}"
+                        )
+                    icon_texs[idx] = dataclasses.replace(tex, rgba=im.tobytes())
+                    replaced += 1
+            i_blob, i_meta = cook_sctx(icon_texs, max_w=64, max_h=64, use_tex3ds=False)
+            (out_dir / "hud_icons.sctex").write_bytes(i_blob)
+            i_bytes = sum(s for _, _, _, s in i_meta)
+            stats["total_bytes"] += i_bytes
+            stats["sheet_count"] += 1
+            print(f"hud_icons.sctex (FontIcon): {len(i_meta)} tex ({replaced} 3DS buttons), {i_bytes // 1024} KiB RGBA4444")
+    print(f"Total BT3 HUD VRAM footprint: {stats['total_bytes'] // 1024} KiB")
+    return stats
+
+
+def cook_vfx_assets(
+    iso_path: pathlib.Path | None,
+    out_dir: pathlib.Path,
+    extracted_dir: pathlib.Path | None = None,
+    force: bool = False,
+) -> dict[str, int]:
+    """Cook authentic BT3 aura flame & spark textures (0x0003 / 00002.bin -> aura_vfx.sctex)."""
+    import dataclasses
+
+    out_dir.mkdir(parents=True, exist_ok=True)
+    aura_texs = []
+    with cooker.DiscReader(iso_path, extracted_dir=extracted_dir, force=force) as reader:
+        common_pak, _ = reader.read_file_id(3)
+        spans = cooker.parse_pak(common_pak)
+        if len(spans) <= 2:
+            raise ValueError(f"Expected >= 3 spans in common effect pack (fid=3), got {len(spans)}")
+        # BtlScene_GetCommonEntry(3) -> span[2] (aura flame sheets, re-indexed 0..1)
+        f_ofs, f_sz = spans[2]
+        flame_texs = gs_tex.decode_tex_file(common_pak[f_ofs : f_ofs + f_sz])
+        for i, tex in enumerate(flame_texs[:2]):
+            aura_texs.append(dataclasses.replace(tex, info=dataclasses.replace(tex.info, index=i)))
+        # BtlScene_GetCommonEntry(2) -> span[1] (aura spark sheet, re-indexed 2)
+        s_ofs, s_sz = spans[1]
+        spark_texs = gs_tex.decode_tex_file(common_pak[s_ofs : s_ofs + s_sz])
+        if spark_texs:
+            aura_texs.append(dataclasses.replace(spark_texs[0], info=dataclasses.replace(spark_texs[0].info, index=2)))
+    blob, meta = cook_sctx(aura_texs, max_w=64, max_h=64, use_tex3ds=False)
+    (out_dir / "aura_vfx.sctex").write_bytes(blob)
+    total_bytes = sum(s for _, _, _, s in meta)
+    print(f"aura_vfx.sctex: {len(meta)} tex, {total_bytes // 1024} KiB RGBA4444")
+    return {"total_bytes": total_bytes, "tex_count": len(meta)}
 
 
 def cook_vertical_slice(

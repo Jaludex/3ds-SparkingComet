@@ -1080,6 +1080,14 @@ void FlashDraw_Quad(FlashTex *tex, FlashQuad *q) {
     if (q->rgba[3] == 0) {
         return;
     }
+#ifdef __3DS__
+    {
+        extern s32 Sc_MenuFlashQuadHook(const void *flash_tex, const void *flash_quad);
+        if (Sc_MenuFlashQuadHook(tex, q)) {
+            return;
+        }
+    }
+#endif
 #ifdef PORT
     if (gPortFlashMeasure) { /* widescreen menus: where the clip being measured lies (FlashSlot_Draw) */
         s32 i;

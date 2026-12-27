@@ -68,6 +68,12 @@ void Load_RunBlocking(void) {
     s32 busy = 1;
     s32 done = 0;
     s32 prev;
+#ifdef __3DS__
+    extern void Sc_LoadingBegin(void);
+    extern void Sc_LoadingEnd(void);
+    s32 fadingOut = 0;
+    s32 shownFrames = 0;
+#endif
 
     PadWatch_SetEnabled(0);
     Dma_ResetBuffers();
@@ -75,12 +81,29 @@ void Load_RunBlocking(void) {
     Fade_ResetAll();
     Fade_Start(0, 1, 1.0f);
     gProgress->flags |= PROGRESS_FLAG_LOADING;
+#ifdef __3DS__
+    Sc_LoadingBegin();
+#endif
     for (;;) {
         Snd_Update();
         prev = busy;
         Gfx_BeginFrame();
         Pad_Update();
         busy = Job_Run();
+#ifdef __3DS__
+        shownFrames++;
+        if (!busy && !fadingOut) {
+            /* Let the fade-in finish plus a brief interactive window before fading out. */
+            if (Fade_IsDone(0) && shownFrames >= 45) {
+                Fade_Start(0, 0, 0.75f);
+                fadingOut = 1;
+            }
+        }
+        if (fadingOut && Fade_IsDone(0)) {
+            done = 1;
+        }
+        (void)prev;
+#else
         if (prev != busy) {
             Fade_Start(0, 0, 1.0f);
         }
@@ -89,6 +112,7 @@ void Load_RunBlocking(void) {
                 done = 1;
             }
         }
+#endif
         Load_UpdateScreen();
         Load_DrawScreen();
         Gfx_EndFrame(2);
@@ -98,6 +122,9 @@ void Load_RunBlocking(void) {
         }
         Load_ReadInput();
     }
+#ifdef __3DS__
+    Sc_LoadingEnd();
+#endif
     Dma_ResetBuffers();
     gProgress->flags &= ~PROGRESS_FLAG_LOADING;
     PadWatch_SetEnabled(1);

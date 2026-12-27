@@ -110,6 +110,16 @@ void FontIcon_PutSprite(u64 **pkt, FontCmd *cmd, FontIconDef *icon, s32 frame, s
         tv0 = size * (frame / perRow);
         tu1 = (frame % perRow + 1) * size;
         tv1 = (frame / perRow + 1) * size;
+#ifdef __3DS__
+        {
+            extern s32 Sc_MenuFontIconHook(s32 icon_tex, s32 x0, s32 y0, s32 x1, s32 y1,
+                                           s32 u0, s32 v0, s32 u1, s32 v1, u32 rgba);
+            if (Sc_MenuFontIconHook(icon->tex, x, y, x + drawn, y + drawn,
+                                    tu0, tv0, tu1, tv1, color)) {
+                return;
+            }
+        }
+#endif
         (*pkt)[0] = reg;
         (*pkt)[1] = (u64)color | ((u64)0x3F800000 << 32);
         *pkt += 2;

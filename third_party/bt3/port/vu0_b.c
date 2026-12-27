@@ -355,6 +355,45 @@ static void stq_xyz(RefVec4f *o, RefVec4f uv, float q) {
     o->z = f_mul(uv.z, q);
 }
 
+#ifdef __3DS__
+/* Fast hardware-VFP projection/clipping helpers for render-only OT effects (never used by gameplay physics). */
+static inline RefVec4f vfp_mtx_apply(const RefVec4f *r, RefVec4f v) {
+    RefVec4f o;
+    o.x = r[0].x * v.x + r[1].x * v.y + r[2].x * v.z + r[3].x * v.w;
+    o.y = r[0].y * v.x + r[1].y * v.y + r[2].y * v.z + r[3].y * v.w;
+    o.z = r[0].z * v.x + r[1].z * v.y + r[2].z * v.z + r[3].z * v.w;
+    o.w = r[0].w * v.x + r[1].w * v.y + r[2].w * v.z + r[3].w * v.w;
+    return o;
+}
+
+static inline float vfp_persp(RefVec4f *p) {
+    float q = (p->w != 0.0f) ? (1.0f / p->w) : 0.0f;
+    p->x *= q;
+    p->y *= q;
+    p->z *= q;
+    return q;
+}
+
+static inline int vfp_on_screen(RefVec4f p) {
+    return (p.x > 0.0f && p.x < 4096.0f && p.y > 0.0f && p.y < 4096.0f && p.w > 0.0f);
+}
+
+static inline int32_t vfp_toi(float f) {
+    if (f >= 2147483520.0f) return 0x7FFFFFFF;
+    if (f <= -2147483648.0f) return (int32_t)0x80000000u;
+    return (int32_t)f;
+}
+
+static inline RefVec4i vfp_to_gs(RefVec4f p) {
+    RefVec4i o;
+    o.x = vfp_toi(p.x * 16.0f);
+    o.y = vfp_toi(p.y * 16.0f);
+    o.z = vfp_toi(p.z);
+    o.w = vfp_toi(p.w);
+    return o;
+}
+#endif
+
 /* Mirrors of first-half routines that this half calls (exact, they are a few instructions each). */
 
 /* 0x120098 Mtx_StoreIdentity: sqc2 vf3, vf2, vf1, vf0. */
@@ -456,11 +495,18 @@ void Ref_Vu0Cur_ProjectInt(RefVec4i *out, const RefVec4f *v) {
  * The point is stored whether it is on screen or not.
  */
 int Ref_Vu0Cur_ProjectPoint(RefVec4i *out, const RefVec4f *v) {
+#ifdef __3DS__
+    RefVec4f p = vfp_mtx_apply(&VF(16), *v);
+    vfp_persp(&p);
+    *out = vfp_to_gs(p);
+    return vfp_on_screen(p);
+#else
     RefVec4f p = mtx_apply(&VF(16), *v);
 
     persp(&p);
     *out = to_gs(p);
     return on_screen(p);
+#endif
 }
 
 /*
@@ -472,6 +518,20 @@ int Ref_Vu0Cur_ProjectPoint(RefVec4i *out, const RefVec4f *v) {
  * output is not written. n <= 0 is not handled (the count is tested after the decrement).
  */
 int Ref_Vu0Cur_ProjectPoints(RefVec4i *out, const RefVec4f *v, int n) {
+#ifdef __3DS__
+    const RefVec4f *m = &VF(16);
+    for (;;) {
+        RefVec4f p = vfp_mtx_apply(m, *v++);
+        vfp_persp(&p);
+        *out++ = vfp_to_gs(p);
+        if (!vfp_on_screen(p)) {
+            return 0;
+        }
+        if (--n == 0) {
+            return 1;
+        }
+    }
+#else
     RefVec4f in = *v;
     RefVec4f p;
 
@@ -491,6 +551,7 @@ int Ref_Vu0Cur_ProjectPoints(RefVec4i *out, const RefVec4f *v, int n) {
         }
         out++;
     }
+#endif
 }
 
 /*
@@ -501,6 +562,17 @@ int Ref_Vu0Cur_ProjectPoints(RefVec4i *out, const RefVec4f *v, int n) {
  * stq = (uv.x * Q, uv.y * Q, 1 * Q, uv.w); stq is stored before out. No callers.
  */
 int Ref_Vu0Cur_ProjectPointStq(RefVec4i *out, RefVec4f *stq, const RefVec4f *v, const RefVec4f *uv) {
+#ifdef __3DS__
+    RefVec4f t = *uv;
+    RefVec4f p = vfp_mtx_apply(&VF(16), *v);
+    float q = vfp_persp(&p);
+    stq->x = t.x * q;
+    stq->y = t.y * q;
+    stq->z = q;
+    stq->w = t.w;
+    *out = vfp_to_gs(p);
+    return vfp_on_screen(p);
+#else
     RefVec4f t = *uv;
     RefVec4f p = mtx_apply(&VF(16), *v);
     float q = persp(&p);
@@ -509,6 +581,7 @@ int Ref_Vu0Cur_ProjectPointStq(RefVec4i *out, RefVec4f *stq, const RefVec4f *v, 
     *stq = t;
     *out = to_gs(p);
     return on_screen(p);
+#endif
 }
 
 /*
@@ -519,6 +592,26 @@ int Ref_Vu0Cur_ProjectPointStq(RefVec4i *out, RefVec4f *stq, const RefVec4f *v, 
  * the routine was entered (the single-point version stores uv.w). Render data only.
  */
 int Ref_Vu0Cur_ProjectPointsStq(RefVec4i *out, RefVec4f *stq, const RefVec4f *v, const RefVec4f *uv, int n) {
+#ifdef __3DS__
+    const RefVec4f *m = &VF(16);
+    for (;;) {
+        RefVec4f p = vfp_mtx_apply(m, *v++);
+        float q = vfp_persp(&p);
+        RefVec4f t = *uv++;
+        stq->x = t.x * q;
+        stq->y = t.y * q;
+        stq->z = q;
+        stq->w = VF(7).w;
+        stq++;
+        *out++ = vfp_to_gs(p);
+        if (!vfp_on_screen(p)) {
+            return 0;
+        }
+        if (--n == 0) {
+            return 1;
+        }
+    }
+#else
     RefVec4f in = *v;
     RefVec4f t = *uv;
     RefVec4f p;
@@ -545,6 +638,7 @@ int Ref_Vu0Cur_ProjectPointsStq(RefVec4i *out, RefVec4f *stq, const RefVec4f *v,
         out++;
         stq++;
     }
+#endif
 }
 
 /* ------------------------------------------------------------------------------------------------------------------
@@ -834,6 +928,77 @@ void Ref_ClipVtx_CopyArray(RefClipVtx *dst, const RefClipVtx *src, int n) {
  * "Outside" is dist < 0 with an FPU compare, so dist == 0 (and -0) is inside.
  */
 int Ref_ClipPoly_ClipPlane(RefClipVtx *poly, const RefVec4f *plane, int n) {
+#ifdef __3DS__
+    RefClipVtx buf[16];
+    float dist[16];
+    int out[16];
+    RefClipVtx *dst;
+    int i, j, nOut = 0;
+    const float px = plane->x, py = plane->y, pz = plane->z, pw = plane->w;
+
+    if (n <= 0 || n >= 15) {
+        return 0;
+    }
+    for (i = 0; i < n; i++) {
+        float d = px * poly[i].pos.x + py * poly[i].pos.y + pz * poly[i].pos.z + pw;
+        dist[i] = d;
+        out[i] = (d < 0.0f);
+        nOut += out[i];
+    }
+    if (nOut == 0) {
+        return n;
+    }
+    if (n == nOut) {
+        return 0;
+    }
+    dst = buf;
+    for (i = 0, j = 1; i < n; i++, j++) {
+        if (j >= n) j = 0;
+        if (out[i] == 0) {
+            *dst++ = poly[i];
+            if (out[j] != 0) {
+                float denom = dist[i] - dist[j];
+                float t = (denom != 0.0f) ? (dist[i] / denom) : 0.0f;
+                float u = 1.0f - t;
+                const RefClipVtx *a = &poly[j], *b = &poly[i];
+                dst->pos.x = a->pos.x * t + b->pos.x * u;
+                dst->pos.y = a->pos.y * t + b->pos.y * u;
+                dst->pos.z = a->pos.z * t + b->pos.z * u;
+                dst->pos.w = a->pos.w * t + b->pos.w * u;
+                dst->uv.x  = a->uv.x  * t + b->uv.x  * u;
+                dst->uv.y  = a->uv.y  * t + b->uv.y  * u;
+                dst->uv.z  = a->uv.z  * t + b->uv.z  * u;
+                dst->uv.w  = a->uv.w  * t + b->uv.w  * u;
+                dst->col.x = a->col.x * t + b->col.x * u;
+                dst->col.y = a->col.y * t + b->col.y * u;
+                dst->col.z = a->col.z * t + b->col.z * u;
+                dst->col.w = a->col.w * t + b->col.w * u;
+                dst++;
+            }
+        } else if (out[j] == 0) {
+            float denom = dist[i] - dist[j];
+            float t = (denom != 0.0f) ? (dist[i] / denom) : 0.0f;
+            float u = 1.0f - t;
+            const RefClipVtx *a = &poly[j], *b = &poly[i];
+            dst->pos.x = a->pos.x * t + b->pos.x * u;
+            dst->pos.y = a->pos.y * t + b->pos.y * u;
+            dst->pos.z = a->pos.z * t + b->pos.z * u;
+            dst->pos.w = a->pos.w * t + b->pos.w * u;
+            dst->uv.x  = a->uv.x  * t + b->uv.x  * u;
+            dst->uv.y  = a->uv.y  * t + b->uv.y  * u;
+            dst->uv.z  = a->uv.z  * t + b->uv.z  * u;
+            dst->uv.w  = a->uv.w  * t + b->uv.w  * u;
+            dst->col.x = a->col.x * t + b->col.x * u;
+            dst->col.y = a->col.y * t + b->col.y * u;
+            dst->col.z = a->col.z * t + b->col.z * u;
+            dst->col.w = a->col.w * t + b->col.w * u;
+            dst++;
+        }
+    }
+    nOut = (int)(dst - buf);
+    memcpy(poly, buf, (size_t)nOut * sizeof(RefClipVtx));
+    return nOut;
+#else
     RefClipVtx buf[16];
     RefVec4f dist[16];
     int out[16];
@@ -885,6 +1050,7 @@ int Ref_ClipPoly_ClipPlane(RefClipVtx *poly, const RefVec4f *plane, int n) {
     nOut = (int)(dst - buf);
     Ref_ClipVtx_CopyArray(poly, buf, nOut);
     return nOut;
+#endif
 }
 
 /*
@@ -977,6 +1143,19 @@ void Ref_ClipPlane_DistArray(RefVec4f *dist, const RefClipVtx *poly, const RefVe
  * No on-screen test and no return value. ORIGINAL QUIRK: stq.w is whatever vf13.w held (never written).
  */
 static void clip_project(RefVec4i *scr, RefVec4f *stq, const RefVec4f *rows, const RefClipVtx *poly, int n) {
+#ifdef __3DS__
+    do {
+        RefVec4f p = vfp_mtx_apply(rows, poly->pos);
+        float q = vfp_persp(&p);
+        stq->x = poly->uv.x * q;
+        stq->y = poly->uv.y * q;
+        stq->z = q;
+        stq->w = VF(13).w;
+        stq++;
+        *scr++ = vfp_to_gs(p);
+        poly++;
+    } while (--n != 0);
+#else
     RefVec4f pos = poly->pos;
     RefVec4f uv = poly->uv;
     RefVec4f p;
@@ -994,6 +1173,7 @@ static void clip_project(RefVec4i *scr, RefVec4f *stq, const RefVec4f *rows, con
         *stq++ = VF(13);
         *scr++ = to_gs(p);
     } while (--n != 0);
+#endif
 }
 
 void Ref_ClipPoly_ProjectMtx(RefVec4i *scr, RefVec4f *stq, const RefMtx44f *m, const RefClipVtx *poly, int n) {

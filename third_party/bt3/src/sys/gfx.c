@@ -188,6 +188,18 @@ void Gfx_BeginFrame(void) {
  * previous display list and for `vsyncs` vertical blanks, then swaps the buffers and reprograms the display.
  */
 void Gfx_EndFrame(s32 vsyncs) {
+#ifdef __3DS__
+    {
+        extern s32 Sc_MenuEndFrameHook(s32 vsyncs);
+        if (Sc_MenuEndFrameHook(vsyncs)) {
+            FontIcon_Tick(vsyncs);
+            PadWatch_Update();
+            gGfx.frame++;
+            gGfx.field = gGfx.field == 0;
+            return;
+        }
+    }
+#endif
 #ifdef PORT
     extern int Sc_IsDrawSkipped(void);
     if (Sc_IsDrawSkipped()) {

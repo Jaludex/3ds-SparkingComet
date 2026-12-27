@@ -64,16 +64,13 @@
 #define SC_CPAD_DEFAULT_MAX      156
 #define SC_PS2_STICK_CENTER      0x7Fu
 
+/* 4 tactile combat shortcuts on the 320x240 bottom screen (only commands missing physical Old 3DS buttons). */
 typedef enum ScTouchZoneId {
-    SC_TOUCH_TRANSFORM = 0, /* R3 (Transform / Fusion shortcut) */
-    SC_TOUCH_BLAST_1   = 1, /* L2 + Circle (Blast 1) */
-    SC_TOUCH_BLAST_2   = 2, /* L2 + Triangle (Blast 2 / Super) */
-    SC_TOUCH_ULTIMATE  = 3, /* L2 + Down + Triangle (Ultimate Blast) */
-    SC_TOUCH_ASCEND    = 4, /* R1 (Ascend) */
-    SC_TOUCH_DESCEND   = 5, /* R2 (Descend — missing shoulder button on Old 3DS) */
-    SC_TOUCH_GUARD     = 6, /* Circle (Guard / Quick block) */
-    SC_TOUCH_LOCKON    = 7, /* L1 (Lock-on / Search / Dragon Dash) */
-    SC_TOUCH_ZONE_COUNT = 8
+    SC_TOUCH_TRANSFORM = 0, /* R3 (Transform / Fusion) */
+    SC_TOUCH_SWITCH    = 1, /* L3 + R3 (Team / 5v5 Fighter Switch) */
+    SC_TOUCH_DESCEND   = 2, /* R2 (Descend — missing shoulder on Old 3DS) */
+    SC_TOUCH_SEARCH    = 3, /* L1 (Z-Search / Re-lock opponent) */
+    SC_TOUCH_ZONE_COUNT = 4
 } ScTouchZoneId;
 
 typedef struct ScTouchZone {
@@ -145,8 +142,50 @@ void sc_input_poll_3ds(ScInput3dsState *out);
 /*
  * Draw the bottom touchscreen shortcut grid directly into the depthless RGB8
  * bottom framebuffer (0 extra VRAM, no citro3d render target required).
+ * full_redraw=0 updates only changed cards (dirty-rect) to avoid frame drops on touch.
  */
+void sc_input_draw_touch_grid_bottom_ex(const ScInputConfig *cfg,
+                                        uint32_t active_zones_mask,
+                                        uint32_t ready_zones_mask,
+                                        int max_power,
+                                        int full_redraw);
 void sc_input_draw_touch_grid_bottom(const ScInputConfig *cfg, uint32_t active_zones_mask);
+
+/* Dual-screen bottom UI modes matching BT3 menu aesthetics (bright sky/energy + orange/white pills). */
+typedef enum ScMenuBottomScreen {
+    SC_MENU_BOT_NONE      = 0,
+    SC_MENU_BOT_PORT_INFO = 1,
+    SC_MENU_BOT_TITLE     = 2,
+    SC_MENU_BOT_DUEL      = 3,
+    SC_MENU_BOT_CHARSEL   = 4,
+    SC_MENU_BOT_LOADING   = 5,
+    SC_MENU_BOT_PAUSE     = 6
+} ScMenuBottomScreen;
+
+/* Hit-test touch (tx, ty) on a menu bottom screen; returns PS2 button mask (0 if none) and optional button bitmask. */
+uint32_t sc_input_menu_touch_ps2_mask(ScMenuBottomScreen screen,
+                                      int touch_active, uint16_t tx, uint16_t ty,
+                                      uint32_t *out_btn_mask);
+
+/* Draw the BT3 menu-styled bottom screen (0 extra VRAM; only redraws when screen or pressed button changes). */
+void sc_input_draw_menu_bottom(ScMenuBottomScreen screen, uint32_t pressed_btn_mask, int force_redraw);
+
+/* Synchronize bottom menu screen fade (r,g,b,a in 0..255) with top-screen BT3 ColorFade_Draw. */
+void sc_input_apply_menu_bottom_fade(uint8_t r, uint8_t g, uint8_t b, uint8_t a);
+
+/* DS/3DS-style Local Wireless (nwm:UDS) lobby renderer on the bottom screen (0 extra VRAM). */
+typedef struct ScUdsLobbyView {
+    int mode;              /* 0=role select, 1=hosting/waiting, 2=scanning/join list, 3=connected ready */
+    int cursor;            /* selected option/room index */
+    int room_count;
+    const char *room_names[4];
+    const char *fighter_name;
+    const char *stage_name;
+    const char *status_line;
+    int can_start;         /* 1 when host can press A to launch match */
+} ScUdsLobbyView;
+
+void sc_input_draw_uds_lobby(const ScUdsLobbyView *view);
 #endif
 
 #endif /* SC_INPUT_H */

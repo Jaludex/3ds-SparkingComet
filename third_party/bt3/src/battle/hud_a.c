@@ -224,12 +224,25 @@ void HudNode_Draw(HudNode *node, s32 mirror) {
     pos[1] = node->y + node->ofsY;
     pos[2] = 0.0f;
     pos[3] = 1.0f;
+#ifdef __3DS__
+    if (pos[0] != 0.0f || pos[1] != 0.0f) {
+        Mtx_StoreIdentity(m);
+        Mtx_Translate(m, m, pos);
+        Vu0Cur_MulMtx(m);
+    }
+    if (node->rot != 0.0f) {
+        Mtx_StoreIdentity(m);
+        Mtx_RotateZ(m, m, node->rot);
+        Vu0Cur_MulMtx(m);
+    }
+#else
     Mtx_StoreIdentity(m);
     Mtx_Translate(m, m, pos);
     Vu0Cur_MulMtx(m);
     Mtx_StoreIdentity(m);
     Mtx_RotateZ(m, m, node->rot);
     Vu0Cur_MulMtx(m);
+#endif
     if (node->draw != NULL) {
         Vu0Cur_Push();
         if (mirror || (node->flags & HUD_NODE_MIRROR)) {

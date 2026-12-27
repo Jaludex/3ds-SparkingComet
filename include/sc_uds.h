@@ -23,6 +23,10 @@
 #define SC_NET_DEFAULT_DELAY    3u
 #define SC_NET_STICK_CENTER     0x7Fu
 #define SC_NET_HANDSHAKE_MAGIC  0x48534353u /* "SCSH" */
+#define SC_NET_READY_MAGIC      0x52445353u /* "SSDR" */
+#define SC_NET_PROTOCOL_VER     1u
+#define SC_UDS_MAX_ROOMS        4u
+#define SC_UDS_PASSPHRASE       "SC_BT3_LOCAL"
 
 /* Fixed 12-byte wire packet per 30 Hz battle frame (natural 4-byte alignment, no packed). */
 typedef struct ScNetInputPacket {
@@ -48,6 +52,16 @@ typedef struct ScNetHandshake {
 } ScNetHandshake;
 
 _Static_assert(sizeof(ScNetHandshake) == 16u, "ScNetHandshake must be exactly 16 bytes");
+
+/* Fixed 8-byte client-ready packet sent to host in the lobby before match start. */
+typedef struct ScNetClientReady {
+    uint32_t magic;
+    uint16_t chara_p2;
+    uint8_t ready;
+    uint8_t protocol_ver;
+} ScNetClientReady;
+
+_Static_assert(sizeof(ScNetClientReady) == 8u, "ScNetClientReady must be exactly 8 bytes");
 
 typedef struct ScNetSlot {
     ScNetInputPacket pkt;
@@ -110,9 +124,23 @@ void sc_lockstep_record_hash(ScLockstepPeer *peer, uint32_t executed_frame, uint
 /* Little-endian wire serialization helpers (safe on any alignment). */
 void sc_net_pack_input(const ScNetInputPacket *pkt, uint8_t out_buf[12]);
 int sc_net_unpack_input(const uint8_t *buf, size_t len, ScNetInputPacket *out_pkt);
+void sc_net_pack_handshake(const ScNetHandshake *hs, uint8_t out_buf[16]);
+int sc_net_unpack_handshake(const uint8_t *buf, size_t len, ScNetHandshake *out_hs);
+void sc_net_pack_ready(const ScNetClientReady *rd, uint8_t out_buf[8]);
+int sc_net_unpack_ready(const uint8_t *buf, size_t len, ScNetClientReady *out_rd);
+uint32_t sc_net_hash_state(uint32_t frame, int32_t hp0, int32_t hp1, int32_t ki0, int32_t ki1,
+                           int32_t x0, int32_t z0, int32_t x1, int32_t z1);
 
 #ifdef __3DS__
 #include <3ds.h>
+
+typedef struct ScUdsRoomInfo {
+    udsNetworkStruct network;
+    char host_name[24];
+    uint8_t cur_players;
+    uint8_t max_players;
+    uint8_t _pad[2];
+} ScUdsRoomInfo;
 
 typedef struct ScUdsContext {
     udsBindContext bind_ctx;
@@ -124,9 +152,15 @@ typedef struct ScUdsContext {
     uint8_t _pad;
 } ScUdsContext;
 
-/* Initialize nwm:UDS, host or join an ad-hoc 2-player SparkingComet lobby, and bind data channel. */
+/* Initialize nwm:UDS, scan/host/join an ad-hoc 2-player SparkingComet lobby, and bind data channel. */
+int sc_uds_scan_rooms(ScUdsRoomInfo *out_rooms, uint32_t max_rooms, uint32_t *out_count);
 int sc_uds_init_host(ScUdsContext *ctx, const char *username, const char *passphrase);
+int sc_uds_connect_room(ScUdsContext *ctx, const udsNetworkStruct *network,
+                        const char *username, const char *passphrase);
 int sc_uds_init_client(ScUdsContext *ctx, const char *username, const char *passphrase);
+int sc_uds_host_peer_count(ScUdsContext *ctx);
+int sc_uds_send_raw(ScUdsContext *ctx, const void *buf, size_t len);
+int sc_uds_recv_raw(ScUdsContext *ctx, void *buf, size_t max_len, size_t *out_len);
 void sc_uds_fini(ScUdsContext *ctx);
 ScNetTransport sc_uds_as_transport(ScUdsContext *ctx);
 #else

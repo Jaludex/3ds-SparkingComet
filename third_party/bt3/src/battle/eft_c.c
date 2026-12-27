@@ -611,8 +611,15 @@ void EftWeather_DrawPtcls(EftWeatherPtcl *p, s32 count) {
     Vu0Cur_Push();
     Vu0Cur_LoadMtx(&gBtlCamView->world2screen);
     for (i = 0; i < count; i++) {
+#ifdef __3DS__
+        Vec4 col = p->color;
+        col.w *= 0.22f;
+        EftGfx_DrawSprite(&p->pos, &col, gEftWeather->size * 10.0f, gEftWeather->size * 10.0f, 0.0f, 0.0f, 1.0f,
+                          1.0f, 0.0f, 0, 0, (p->tex + tex->tex)->tex0);
+#else
         EftGfx_DrawSprite(&p->pos, &p->color, gEftWeather->size * 16.0f, gEftWeather->size * 16.0f, 0.0f, 0.0f, 1.0f,
-                      1.0f, 0.0f, 0, 0, (p->tex + tex->tex)->tex0);
+                          1.0f, 0.0f, 0, 0, (p->tex + tex->tex)->tex0);
+#endif
         p++;
     }
     Vu0Cur_Pop();

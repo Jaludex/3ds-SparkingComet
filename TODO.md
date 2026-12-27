@@ -1,5 +1,7 @@
 # Roadmap & TODO — 3ds-SparkingComet
 
+> **Current milestone:** **`v0.2.0` ready** (`2026-12-27`, `.3dsx` + 3-OS self-contained desktop Cooker bundles generating personalized 3D-banner `.cia`). All verification so far runs in **Azahar**; physical Old 3DS / 2DS kill gates remain open below.
+
 Milestones follow a strict **kill-gate** discipline: each phase must pass its objective verification criteria (including real Old 3DS hardware checks once rendering begins) before starting the next.
 
 ## Phase 0 — Project Scaffold, Contracts & ISO Verification
@@ -32,13 +34,51 @@ Milestones follow a strict **kill-gate** discipline: each phase must pass its ob
 - [x] Unlock locked **30.0 FPS** (`~8.0 ms` sim via `SC_VU0_FAST_IEEE` + local bone stack)
 - [ ] **Kill gate (physical Old 3DS):** Verify 1v1 match from Intro to KO + Rematch at **≥ 30 FPS**, 10 min continuous audio without `ndsp` hangs, and total FCRAM `< 52 MiB` / `64 MiB` on real hardware *(verified in Azahar across multi-minute matches to KO + Rematch; real hardware pass pending)*
 
-## Phase 4 — Content Scaling, Stress Testing & `v0.1.0` Release
-- [ ] Scale cooker to a curated fighter roster (including in-battle transformations) and multiple stages
-- [ ] Stress-test 10 consecutive matches + transformations on physical Old 3DS (`< 64 KiB` memory drift between match #1 and #10)
-- [ ] Polish `.3dsx` / `.cia` packaging, bilingual user documentation, and GitHub Pages site for `v0.1.0`
+## Phase 4 — Bugfixes, Visual/UX Polish, Hardware Verification & `v0.2.0`
+- [x] Scale 3D graphic cooker (`cook-roster`, PR `#6`) to curated 7 stages + 17 fighters (with transforms), unused-texture pruning, u16 chunk splitting, and adaptive Old 3DS VRAM budgets (`2.81 MiB / 5.50 MiB` worst-case)
+- [x] Ship `v0.1.0` GitHub Release (`.3dsx`, `.cia`, `SHA256SUMS.txt`, bilingual `README.md`/`README.es.md`, `CHANGELOG.md`)
+- [x] **Bugfix (P0):** Fix `ndsp` audio saturation/stacking bugs (observed during Ki charge) and properly pause/resume active SFX/looping voices when the game is paused
+- [x] **Bugfix (P0):** Fix infinite battle time (`time_limit == 0`) being ignored and still counting down during matches
+- [x] Extend `cook-roster` (or add `cook-all`) to also batch `sim/` (`cook-sim-slice`) and 4-slot `sfx_*.scaud` (`cook-audio`) for all curated stages & fighters in one command
+- [x] Expand PICA200 combat VFX using original BT3 effect data/pools (`_refs`): fighter auras, Ki charge effects, beam/blast/ultimate variants, and hit sparks within Old 3DS budgets
+- [x] Upgrade combat HUD to match authentic BT3 layout and styling (extracting/cooking original HUD textures from the USA ISO where Old 3DS VRAM budgets allow)
+- [x] Polish authentic BT3 HUD details (fine-tune portrait alignment/aspect and frame color)
+- [x] Redesign bottom touchscreen combat interface (layout, visual hierarchy, touch feedback)
+- [x] Polish menus and UI presentation (title, fighter/stage select, pause, post-match) from demo style to full game feel, plus custom `meta/icon.png` + `meta/banner.png` + port splash logo + README logo and `site/` update for `v0.1.0+`
+- [x] Complete the menus and adapt them to the 3DS dual-screen layout (boot from a title screen, then flow through DuelMenu / CharSel / stage select / pause / results using both screens)
+- [x] Create and import original button/prompt assets (menus currently show the PS2 button icons)
+- [x] Test importing the missing character voice banks (verify cook + in-game playback for every curated fighter and transformation)
+- [x] Verify all 7 curated stages & 17 fighters in-game (including `stage_04` / `stage_08` VRAM-budgeted textures)
+- [ ] Stress-test 10 consecutive matches + transformations + `.cia` install (FBI) on **physical Old 3DS** (`< 64 KiB` memory drift between match #1 and #10, 10 min continuous `ndsp` audio, `< 52 MiB` FCRAM)
+- [x] Build a visual GUI for the offline cooker (`tools/cook_gui.py`: end-user ROM picker, ISO SHA-1 verifier, output/SDMC selector, Curated vs Full Roster toggle, and guided cooking flow)
+- [x] *(Post-PR #12/#13/#14)* Update `.github/workflows/release.yml` to publish self-contained desktop Cooker bundles (`package_cooker.py` for Windows/Linux/macOS with 3D CGFX `.cia` builder) and update `README.md`, `README.es.md`, and `CHANGELOG.md` for `v0.2.0`
+- [x] Replace procedural 32×32 glow and hand-coded Ki-charge aura in `src/sc_vfx.c` with authentic BT3 `EftAura` textures (`eft_n.c`/`eft_m.c`) and `EftCharge`/`EftEmit` character effect packs (`eft_r.c`)
+- [x] Fix CharSel/menu cursor & navigation SFX mismatch (routed `mask 0x01` → `sfx_sys` `0x14B`, `mask 0x02` → `sfx_menu` `0x14C`, matching `BT3-Decompiled`)
+- [x] Fix super attack boost prompt textures showing incorrect sprites during supers (`HudPrompt`: cooked `hud_res3.sctex` + `hud_icons.sctex` from `FontIcon_GetRes()`)
+- [x] Render missing Ki VFX on cinematic / rush-combo supers, Ki charge spheres, and beams via authentic BT3 Ordering Table (`sc_vfx_draw_ot` + 5:3 widescreen + VFP projection + 32 KiB / 4.5 ms budget at 29.6–30.0 FPS)
+- [x] Depth-test `sc_vfx_draw_ot()` OT effects against the 3D fighter Z-buffer so hit sparks behind a fighter do not render over them (plus subtle `EftWeather` opacity/size on 3DS)
+- [x] Eliminate the in-battle transformation stutter (`sim=247 ms / 16 FPS` → `sim max=11.9 ms / 29.7–30.1 FPS` locked via `FSDIR_Read` size cache, lazy `ADXF_OpenAfs`, background `libctru` async I/O worker thread, and linear-FCRAM voice-load guard)
+- [x] Upgrade fighter shader to authentic BT3 cel-shading (per-pixel 1D toon ramp via `GPU_TEXTURE1`, real `BtlObjLight_GetDir` stage lighting, and PICA200 anime ink outline)
+- [x] Cook and wire fighter facial animations (`BtlObjFace` `face.shape` lip-sync mouth swaps + `face.eye` blinking in `tools/cook_3ds.py` and `draw_fighter_live`)
+- [x] Implement short-range vanish / teleport disappearance effect on fighters (honoring native BT3 `BTL_OBJ_FLAG_VISIBLE` and `BTL_OBJ_FLAG_COLOR_C` fade alpha in `draw_fighter_live`)
+- [x] **Bugfix:** Investigate and fix crash reported after leaving a menu screen open for a long time *(verified 180 s continuous idle in Azahar after `C3D_FrameSync` + 256-slot/5 MiB cache fixes with 0 crashes; physical hardware check pending)*
+- [x] *(Low priority)* Skip unused PS2 `HudRes_UploadTex` / `Dma_BeginDirect` under `#ifdef __3DS__` in `third_party/bt3/src/battle/hud_c_c.c` when `Sc_HudQuadHook` handles the quad
+- [x] Fix destructible stage props overlap (`stage_08` Hyperbolic Time Chamber, etc.), add `TeamSel_Run` 5v5 Team Battle, mid-battle stage/costume hotswap, and persistent `DuelMenu` rules (`save.bin`)
+- [x] **Bugfix (VFX):** Ki attacks / projectiles not rendering for certain characters (observed with *Janemba* and *Hirudegarn*)
+- [x] **Bugfix (VFX):** Certain stage/water OT effects still overlap and draw on top of everything (observed with *Mount Paozu* waterfalls/water)
+- [x] **Bugfix (Fusion):** 2nd character is missing during fusion cutscene, and heavy stutter/lag occurs when loading the fused character (observed with *Vegito*)
+- [x] **Perf:** Investigate and smooth out intermittent frame-time hitches/stutters despite 30 FPS average
+- [x] **Bugfix (Stage Destruction):** When destroying certain stage props (e.g. rocks), their hitbox disables but the intact visual mesh remains visible *(verified pipeline across all 35 stages; added `SC_STG_FLAG_DESTRUCT_TAGS` header flag, `parse_stage_model` test, and refreshed stale `.scstg` assets)*
 
 ## Phase 5 — Local Wireless Multiplayer (`nwm:UDS` 30 Hz Lockstep)
 - [x] Implement ad-hoc `nwm:UDS` host/client lobby and seed/setup handshake (`src/sc_uds.c`, PR `#5` merged; pending integration with `Battle_Loop()`)
 - [x] Implement deterministic 30 Hz input lockstep transport & 5,400-frame UDP loopback harness (`tests/test_uds_loopback.c`, 0 desyncs at 12% loss + jitter; pending wiring into native input ring `chr+0x8C0`)
-- [ ] Close known netplay desync sources (fixed transform/voice timing, disable local `PadWatch`)
+- [x] Wire `sc_uds` lobby UI into `sc_menu` and 30 Hz lockstep input exchange into `Battle_Loop()` (`chr+0x8C0`) *(DS/3DS-style nearby-room discovery/host/join lobby accessible from `DuelMenu`, full-screen P1/P2 camera per console without split-screen, and 30 Hz lockstep in `live_pad_hook`/`live_frame_hook`)*
+- [x] Close known netplay desync sources (shared `rng_seed` handshake, disabled unilateral pause in UDS matches, per-frame deterministic `sc_net_hash_state` verification; 2-console physical 3DS test pending)
 - [ ] **Kill gate:** 0 desyncs over 5,400 frames in Linux loopback latency test + full 1v1 match across **2 physical 3DS consoles**
+
+## Phase 6 — Full BT3 Battle Content (All Fighters, Stages & BGM)
+- [x] Scale the offline cooker and catalogs (`sc_menu` + `cook-all`) from the curated slice to the **full BT3 (`SLUS-21678`) battle roster** (all playable fighters and in-battle transformations) within Old 3DS VRAM/FCRAM budgets
+- [x] Cook and validate **all BT3 battle stages** (including time-of-day variants and destructive/VRAM-budgeted textures)
+- [x] Cook and stream **full BT3 battle BGM** (`PCM16` double-buffered `ndsp` streaming) with per-stage/selectable music tracks
+- [ ] **Kill gate:** Full-roster cooker completes cleanly from a legal USA ISO, any fighter/stage/BGM combination boots and plays at locked 30 FPS on Old 3DS within `< 5.5 MiB` VRAM and `< 52 MiB` FCRAM *(verified in Azahar across all 35 stages, 161 fighters + 188 costumes, 199 audio banks, 16,233 ADX voices, and 84 BGM tracks; worst-case VRAM `2.91 MiB / 5.50 MiB`, heaviest 8 matchups at `28.12–29.27 FPS`, `sim=3.77–8.35 ms`, `lin_free=3.77–4.47 MiB`; physical Old 3DS pass pending)*

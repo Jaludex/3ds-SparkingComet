@@ -23,6 +23,8 @@
 
 typedef struct ScAudioVoiceState {
     uint32_t sound_id;
+    uint32_t bank_mask;
+    int32_t handle;
     uint32_t sample_pos;
     uint32_t sample_count;
     uint32_t loop_start;
@@ -32,6 +34,8 @@ typedef struct ScAudioVoiceState {
     uint16_t channels;
     uint8_t active;
     uint8_t looping;
+    uint8_t paused;
+    uint8_t _pad[3];
     uint32_t age_ticks;
 } ScAudioVoiceState;
 
@@ -86,6 +90,22 @@ void sc_audio_bank_free(ScAudioBank *bank);
 int sc_audio_play_sfx(ScAudioSystem *sys, const ScAudioBank *bank,
                       uint32_t sound_id, uint8_t volume, uint8_t pan);
 
+/*
+ * Play a BT3-tracked voice with bank_mask, handle, and explicit loop control
+ * (loop_override < 0 uses bank entry flag). Deduplicates active loops and rapid
+ * identical re-triggers on the same channel to prevent clipping/stacking.
+ */
+int sc_audio_play_voice(ScAudioSystem *sys, const ScAudioBank *bank,
+                        uint32_t bank_mask, uint32_t sound_id,
+                        uint8_t volume, uint8_t pan,
+                        int32_t handle, int loop_override);
+
+/* Stop/pause helpers matching BT3 Snd_StopHandle / Snd_StopSe / Snd_StopBank / Snd_SetPause. */
+void sc_audio_stop_handle(ScAudioSystem *sys, int32_t handle);
+void sc_audio_stop_id(ScAudioSystem *sys, uint32_t bank_mask, uint32_t sound_id);
+void sc_audio_stop_bank(ScAudioSystem *sys, uint32_t bank_mask);
+void sc_audio_set_pause(ScAudioSystem *sys, uint32_t bank_mask, int paused);
+
 /* Start looping BGM playback on the dedicated BGM channel (returns 1 on success, 0 on failure). */
 int sc_audio_play_bgm(ScAudioSystem *sys, const ScAudioBank *bank,
                       uint32_t sound_id, uint8_t volume);
@@ -104,5 +124,22 @@ void sc_audio_tick(ScAudioSystem *sys, const ScAudioBank *bank);
 int sc_audio_run_stress_test(const ScAudioBank *bank,
                              uint32_t duration_sec,
                              ScAudioStressStats *out_stats);
+
+/*
+ * Async CRI ADX BGM, voice & StreamSe player backed by indexed .scvpk packs (voices_en.scvpk + bgm.scvpk).
+ * Uses 6 dedicated ndsp channels (12..17: BGM, MAP, SE0, SE1, VOICE0, VOICE1) with 128 KiB total
+ * linear FCRAM double-buffers, stereo+loop support, and a background libctru thread.
+ */
+#define SC_ADX_MAX_SLOTS 6u
+
+int  sc_adx_init(const char *scvpk_path);
+int  sc_adx_add_pack(const char *scvpk_path);
+void sc_adx_fini(void);
+int  sc_adx_play(uint32_t slot, uint32_t global_fid, int32_t vol_cb, int32_t pan, int paused);
+void sc_adx_stop(uint32_t slot);
+void sc_adx_pause(uint32_t slot, int paused);
+void sc_adx_set_vol(uint32_t slot, int32_t vol_cb);
+void sc_adx_set_pan(uint32_t slot, int32_t pan);
+int  sc_adx_is_playing(uint32_t slot);
 
 #endif /* SC_AUDIO_H */
