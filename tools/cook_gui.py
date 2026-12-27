@@ -10,6 +10,7 @@ import re
 import subprocess
 import sys
 import threading
+import traceback
 try:
     import tkinter as tk
     from tkinter import filedialog, messagebox, ttk
@@ -326,11 +327,13 @@ class CookerApp:
             try:
                 proc = subprocess.Popen(
                     cmd,
+                    stdin=subprocess.DEVNULL,
                     stdout=subprocess.PIPE,
                     stderr=subprocess.STDOUT,
                     text=True,
                     bufsize=1,
                     env=env,
+                    **cooker.subprocess_hidden_kwargs(),
                 )
             except OSError as exc:
                 self._msg_queue.put(("done", (1, f"Failed to launch cooker: {exc}")))
@@ -401,7 +404,14 @@ def main() -> int:
             sys.stdout.reconfigure(line_buffering=True)
         if sys.stderr is not None and hasattr(sys.stderr, "reconfigure"):
             sys.stderr.reconfigure(line_buffering=True)
-        return cooker.main(sys.argv[2:])
+        try:
+            return cooker.main(sys.argv[2:])
+        except Exception:
+            # Avoid PyInstaller's modal unhandled-exception dialog in --windowed child processes.
+            if sys.stderr is not None:
+                traceback.print_exc(file=sys.stderr)
+                sys.stderr.flush()
+            return 1
     if tk is None:
         print("Error: tkinter is required to run cook_gui.py (install python3-tk).", file=sys.stderr)
         return 1

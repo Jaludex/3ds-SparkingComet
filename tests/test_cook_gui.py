@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import io
 import pathlib
+import subprocess
 import sys
 import unittest
 from unittest import mock
@@ -60,6 +62,22 @@ class CookGuiTests(unittest.TestCase):
             rc = cook_gui.main()
         self.assertEqual(rc, 0)
         mock_main.assert_called_once_with(["verify-iso", "x.iso"])
+
+    def test_run_cooker_catches_unhandled_exception_to_stderr(self) -> None:
+        buf = io.StringIO()
+        with mock.patch.object(sys, "argv", ["SparkingComet-Cooker", "--run-cooker", "cook-all", "x.iso"]), \
+             mock.patch.object(sys, "stderr", buf), \
+             mock.patch.object(cook_gui.cooker, "main", side_effect=RuntimeError("boom")):
+            rc = cook_gui.main()
+        self.assertEqual(rc, 1)
+        self.assertIn("RuntimeError: boom", buf.getvalue())
+
+    def test_subprocess_hidden_kwargs_windows_and_posix(self) -> None:
+        with mock.patch.object(sys, "platform", "win32"), \
+             mock.patch.object(subprocess, "CREATE_NO_WINDOW", 0x08000000, create=True):
+            self.assertEqual(cook_gui.cooker.subprocess_hidden_kwargs(), {"creationflags": 0x08000000})
+        with mock.patch.object(sys, "platform", "linux"):
+            self.assertEqual(cook_gui.cooker.subprocess_hidden_kwargs(), {})
 
 
 if __name__ == "__main__":
