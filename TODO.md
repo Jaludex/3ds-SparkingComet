@@ -61,7 +61,7 @@ Milestones follow a strict **kill-gate** discipline: each phase must pass its ob
 - [x] Cook and wire fighter facial animations (`BtlObjFace` `face.shape` lip-sync mouth swaps + `face.eye` blinking in `tools/cook_3ds.py` and `draw_fighter_live`)
 - [x] Implement short-range vanish / teleport disappearance effect on fighters (honoring native BT3 `BTL_OBJ_FLAG_VISIBLE` and `BTL_OBJ_FLAG_COLOR_C` fade alpha in `draw_fighter_live`)
 - [ ] **Bugfix:** Investigate and fix crash reported after leaving a menu screen open for a long time *(75 s idle in `DuelMenu` passed without crash after `C3D_FrameSync` + 256-slot/5 MiB cache fixes; keep open to re-verify on other screens/hardware)*
-- [ ] *(Low priority)* Skip unused PS2 `HudRes_UploadTex` / `Dma_BeginDirect` under `#ifdef __3DS__` in `third_party/bt3/src/battle/hud_c_c.c` when `Sc_HudQuadHook` handles the quad
+- [x] *(Low priority)* Skip unused PS2 `HudRes_UploadTex` / `Dma_BeginDirect` under `#ifdef __3DS__` in `third_party/bt3/src/battle/hud_c_c.c` when `Sc_HudQuadHook` handles the quad
 
 ## Phase 5 — Local Wireless Multiplayer (`nwm:UDS` 30 Hz Lockstep)
 - [x] Implement ad-hoc `nwm:UDS` host/client lobby and seed/setup handshake (`src/sc_uds.c`, PR `#5` merged; pending integration with `Battle_Loop()`)

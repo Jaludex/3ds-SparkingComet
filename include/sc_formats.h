@@ -145,7 +145,7 @@ typedef struct ScStageMesh {
     uint16_t group_id;
     uint16_t tex_index;
     uint16_t layer;
-    uint16_t flags;
+    uint16_t flags;        /* 0 = static; nonzero = ((obj_idx + 1) << 1) | is_broken */
     uint32_t index_offset;
     uint32_t index_count;
     uint32_t vertex_base;

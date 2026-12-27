@@ -103,6 +103,9 @@ extern void *BtlObj_Get(int32_t obj_id);
 extern const uint8_t *BtlObj_GetNode(void *obj, int32_t node);
 extern int32_t BtlObj_IsNodeShown(void *obj, int32_t node);
 extern int32_t BtlObj_GetSubState(void *obj);
+extern int32_t BtlCharApi_GetCostume(int32_t obj_id);
+extern int32_t BtlStage_GetId(void);
+extern int32_t Sc_StgObjIsBroken(uint32_t obj_idx);
 extern void *gBtlObjWork;
 extern void BtlObjLight_GetDir(float *out);
 
@@ -168,6 +171,7 @@ static ScStageVertex *g_portrait_vbo = NULL;
 static C3D_Mtx g_hud_ortho_mtx;
 static int g_assets_ok = 0;
 static int32_t g_stage_id = -1;
+static int32_t g_tried_stage = -1;
 static int32_t g_loaded_chara[2] = { -1, -1 };
 static int32_t g_loaded_costume[2] = { -1, -1 };
 static int32_t g_tf_chara[2] = { -1, -1 };
@@ -385,6 +389,13 @@ static u32 draw_stage_pass(const C3D_Mtx *mvp_sky, const C3D_Mtx *mvp_world, con
         const ScStageMesh *m = &g_stage.meshes[i];
         if (m->index_count < 3u) {
             continue;
+        }
+        if (m->flags != 0u) {
+            uint32_t obj_idx = (uint32_t)(m->flags >> 1) - 1u;
+            int32_t want_broken = (int32_t)(m->flags & 1u);
+            if (Sc_StgObjIsBroken(obj_idx) != want_broken) {
+                continue;
+            }
         }
         if (view_world != NULL && m->layer != SC_LAYER_SKY && g_stage.bounds != NULL) {
             const ScStageBounds *b = &g_stage.bounds[i];
@@ -1185,20 +1196,27 @@ static void draw_bt3_native_hud(void) {
                    GPU_SRC_ALPHA, GPU_ONE_MINUS_SRC_ALPHA);
 }
 
+static int load_fighter_with_costume(int32_t chara_id, int32_t costume, ScFighterAsset *out);
+
 static void maybe_hotswap_fighter(int side, int32_t obj_id) {
     int32_t want = BtlCharApi_GetChara(obj_id);
-    if (want < 0 || want == g_loaded_chara[side] || want == g_tried_chara[side]) {
+    int32_t want_costume = BtlCharApi_GetCostume(obj_id);
+    if (want < 0 || (want == g_loaded_chara[side] && want_costume == g_loaded_costume[side])) {
+        return;
+    }
+    if (want == g_tried_chara[side] && want_costume == g_loaded_costume[side]) {
         return;
     }
     g_tried_chara[side] = want;
 
     /* Fast path: O(1) swap from preloaded transform cache (0 ms stall, 0 VRAM churn). */
-    if (g_tf_chara[side] == want) {
+    if (g_tf_chara[side] == want && want_costume <= 0) {
         C3D_FrameSync();
         ScFighterAsset tmp = g_fighters[side];
         int32_t prev_id = g_loaded_chara[side];
         g_fighters[side] = g_tf_cache[side];
         g_loaded_chara[side] = want;
+        g_loaded_costume[side] = 0;
         g_tf_cache[side] = tmp;
         g_tf_chara[side] = prev_id;
         load_portrait_for_side(side, want);
@@ -1206,23 +1224,55 @@ static void maybe_hotswap_fighter(int side, int32_t obj_id) {
         return;
     }
 
-    char p_geo[128];
-    char p_tex[128];
-    snprintf(p_geo, sizeof(p_geo), BASE_SD_DIR "/fighter_%03d.scmdl", (int)want);
-    snprintf(p_tex, sizeof(p_tex), BASE_SD_DIR "/fighter_%03d.sctex", (int)want);
     /* Wait for PICA200 GPU idle BEFORE freeing/allocating VRAM textures. */
     C3D_FrameSync();
     C3D_TexBind(0, NULL);
     ScFighterAsset next_f;
     memset(&next_f, 0, sizeof(next_f));
-    if (sc_fighter_load(p_geo, p_tex, &next_f)) {
+    if (load_fighter_with_costume(want, want_costume, &next_f)) {
         if (g_loaded_chara[side] >= 0) {
             sc_fighter_free(&g_fighters[side]);
         }
         g_fighters[side] = next_f;
         g_loaded_chara[side] = want;
+        g_loaded_costume[side] = want_costume;
         load_portrait_for_side(side, want);
         load_voice_bank_for_side(side, want);
+    }
+}
+
+static void maybe_hotswap_stage(void) {
+    int32_t want = BtlStage_GetId();
+    if (want < 0 || want == g_stage_id || want == g_tried_stage) {
+        return;
+    }
+    g_tried_stage = want;
+
+    char p_geo[128];
+    char p_tex[128];
+    snprintf(p_geo, sizeof(p_geo), BASE_SD_DIR "/stage_%02d.scstg", (int)want);
+    snprintf(p_tex, sizeof(p_tex), BASE_SD_DIR "/stage_%02d.sctex", (int)want);
+    C3D_FrameSync();
+    C3D_TexBind(0, NULL);
+    ScStageAsset next_s;
+    memset(&next_s, 0, sizeof(next_s));
+    if (sc_stage_load(p_geo, p_tex, &next_s)) {
+        if (g_stage_id >= 0) {
+            sc_stage_free(&g_stage);
+        }
+        g_stage = next_s;
+        g_stage_id = want;
+    }
+    if (g_audio_ok && g_sfx_stage_id != want) {
+        char p_sfx[128];
+        snprintf(p_sfx, sizeof(p_sfx), BASE_SD_DIR "/sfx_stage_%02d.scaud", (int)want);
+        ScAudioBank next_b;
+        if (sc_audio_bank_load_file(p_sfx, &next_b) == SC_OK) {
+            sc_audio_stop_bank(&g_audio, 0x08u);
+            sc_audio_bank_free(&g_sfx_stage);
+            g_sfx_stage = next_b;
+            g_sfx_stage_id = want;
+        }
     }
 }
 
@@ -1431,8 +1481,7 @@ static int32_t live_frame_hook(void) {
     int32_t oid1 = BattleSide_GetObjId(1);
     int32_t prev_c0 = g_loaded_chara[0];
     u64 hs_t0 = svcGetSystemTick();
-    maybe_hotswap_fighter(0, oid0);
-    maybe_hotswap_fighter(1, oid1);
+    maybe_hotswap_stage();
     maybe_hotswap_fighter(0, oid0);
     maybe_hotswap_fighter(1, oid1);
     if (g_cap_enabled) {
@@ -1671,6 +1720,7 @@ static void unload_combat_assets_for_menu(void) {
         sc_stage_free(&g_stage);
         g_stage_id = -1;
     }
+    g_tried_stage = -1;
     for (int s = 0; s < 2; ++s) {
         if (g_loaded_chara[s] >= 0) {
             sc_fighter_free(&g_fighters[s]);
@@ -1967,7 +2017,7 @@ static int menu_pad_hook(int32_t socket, uint8_t data[18]) {
     ScMenuBottomScreen bot_scr = SC_MENU_BOT_DUEL;
     if (cur_mode == 1) {
         bot_scr = g_sc_title_copyright_phase ? SC_MENU_BOT_PORT_INFO : SC_MENU_BOT_TITLE;
-    } else if (cur_mode == 39) {
+    } else if (cur_mode == 39 || cur_mode == 40) {
         bot_scr = SC_MENU_BOT_CHARSEL;
     }
     uint32_t touch_btn = 0u;
@@ -2132,6 +2182,7 @@ static void run_bt3_game_loop(void) {
     uint32_t unlocked_fighters = 0u;
     uint32_t unlocked_stages = 0u;
     sc_menu_bridge_sync_unlocks(BASE_SD_DIR, &unlocked_fighters, &unlocked_stages);
+    (void)sc_menu_bridge_load_save(BASE_SD_DIR);
     sc_menu_bridge_set_boot_mode(1); /* Boot from authentic BT3 Title Screen (mode 1 -> DuelMenu). */
 
     {
@@ -2206,6 +2257,7 @@ static void run_bt3_game_loop(void) {
 
         /* 2. Load cooked 3D models/costumes/stage for what CharSel_Run wrote to BattleSetup. */
         ScMenuBattleSelection sel;
+        (void)sc_menu_bridge_save_prefs(BASE_SD_DIR);
         sc_menu_bridge_get_selection(&sel);
         ScMatchConfig cfg;
         memset(&cfg, 0, sizeof(cfg));

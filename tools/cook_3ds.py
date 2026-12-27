@@ -455,7 +455,7 @@ def cook_scst(model: vif_mesh.ParsedModel) -> bytes:
         vert_count += len(ch.vertices)
         idx_bytes.extend(struct.pack(f"<{len(ch.indices)}H", *ch.indices))
         idx_count += len(ch.indices)
-        mesh_bytes.extend(SC_STAGE_MESH.pack(gid, ch.tex_index, layer, 0, iofs, len(ch.indices), vbase, 0))
+        mesh_bytes.extend(SC_STAGE_MESH.pack(gid, ch.tex_index, layer, ch.variant, iofs, len(ch.indices), vbase, 0))
 
     meshes_ofs = SC_STAGE_HEADER.size
     verts_ofs = meshes_ofs + len(mesh_bytes)
