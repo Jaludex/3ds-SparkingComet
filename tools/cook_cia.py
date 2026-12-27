@@ -438,21 +438,21 @@ def extract_bt3_banner_wav(
     try:
         with cooker.DiscReader(iso_path=iso_path, extracted_dir=extracted_dir, force=force) as reader:
             adx_data, _ = reader.read_file_id(TITLE_VOICE_FID)
-        pcm16, rate = cook_audio.decode_adx(adx_data)
-        if not pcm16 or rate <= 0:
+        samples, channels, rate, _ls, _le, _has_loop = cook_audio.decode_adx(adx_data)
+        if not samples or rate <= 0:
             return False
         if rate != 22050:
-            pcm16 = cook_audio.resample_pcm16(pcm16, rate, 22050)
+            samples, _ = cook_audio.resample_pcm16(samples, channels, rate, 22050)
             rate = 22050
-        max_samples = int(rate * max_seconds)
-        if len(pcm16) > max_samples * 2:
-            pcm16 = pcm16[: max_samples * 2]
+        max_frames = int(rate * max_seconds)
+        if len(samples) > max_frames * channels:
+            samples = samples[: max_frames * channels]
         out_wav.parent.mkdir(parents=True, exist_ok=True)
         with wave.open(str(out_wav), "wb") as wf:
-            wf.setnchannels(1)
+            wf.setnchannels(channels)
             wf.setsampwidth(2)
             wf.setframerate(rate)
-            wf.writeframes(pcm16)
+            wf.writeframes(cook_audio._pcm_to_bytes(samples))
         return True
     except (ValueError, OSError, KeyError, IndexError) as exc:
         print(f"Warning: failed to extract BT3 banner audio: {exc}")
@@ -493,11 +493,13 @@ def build_user_cia(
             banner_wav = fallback_wav
         bnr_path = tmp_dir / "3ds-SparkingComet.bnr"
 
+        proc_env = cooker.clean_subprocess_env()
         try:
             cgfx_path = build_bt3_3d_banner_cgfx(iso_path, tmp_dir / "banner_bt3.cgfx", extracted_dir=extracted_dir, force=force)
             subprocess.run(
                 [bannertool, "makebanner", "-ci", str(cgfx_path), "-a", str(banner_wav), "-o", str(bnr_path)],
                 check=True,
+                env=proc_env,
             )
         except Exception as exc:
             print(f"Warning: 3D CGFX banner failed ({exc}); falling back to 2D banner PNG")
@@ -505,6 +507,7 @@ def build_user_cia(
             subprocess.run(
                 [bannertool, "makebanner", "-i", str(banner_png), "-a", str(banner_wav), "-o", str(bnr_path)],
                 check=True,
+                env=proc_env,
             )
         subprocess.run(
             [
@@ -520,5 +523,6 @@ def build_user_cia(
                 "-target", "t",
             ],
             check=True,
+            env=proc_env,
         )
     return out_cia

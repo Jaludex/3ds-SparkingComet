@@ -29,7 +29,7 @@
 > [!IMPORTANT]
 > Este proyecto **no** está afiliado ni respaldado por Bandai Namco Entertainment, Spike Chunsoft, Bird Studio / Shueisha ni Toei Animation.
 
-Esta versión (`v0.2.1`) apunta a **30 FPS bloqueados** (`400×240` 2D mono) dentro del presupuesto de memoria de Old 3DS (`< 20 MiB` de heap de juego), con soporte para **1v1 y 5v5 Team Battle**, menús auténticos BT3 en doble pantalla, destrucción de props y cambio de planeta en combate, cel-shading + animaciones faciales, VFX OT, multijugador local inalámbrico `nwm:UDS`, reglas persistentes (`save.bin`), roster completo (**161 luchadores + 35 escenarios**, voces y BGM) y un **cooker visual autocontenido (`cook_gui.py`)** que también genera tu **`.cia` personalizado con banner 3D**.
+Esta versión (`v0.2.2`) apunta a **30 FPS bloqueados** (`400×240` 2D mono) dentro del presupuesto de memoria de Old 3DS (`< 20 MiB` de heap de juego), con soporte para **1v1 y 5v5 Team Battle**, menús auténticos BT3 en doble pantalla, destrucción de props y cambio de planeta en combate, cel-shading + animaciones faciales, VFX OT, multijugador local inalámbrico `nwm:UDS`, reglas persistentes (`save.bin`), roster completo (**161 luchadores + 35 escenarios**, voces y BGM) y un **cooker visual autocontenido (`cook_gui.py`)** que también genera tu **`.cia` personalizado con banner 3D**.
 
 ## Qué necesitas
 
@@ -47,12 +47,12 @@ Esta versión (`v0.2.1`) apunta a **30 FPS bloqueados** (`400×240` 2D mono) den
 > **Ya no se publican archivos `.cia` precompilados en GitHub Releases.** Usa el bundle **SparkingComet-Cooker** para generar un `.cia` personalizado con **banner 3D de 10 capas y audio del título** extraídos directamente de tu propia ISO, o descarga el `.3dsx` para Homebrew Launcher / Azahar.
 
 ### Recomendado (Cooker GUI de escritorio)
-1. Descarga el bundle `SparkingComet-Cooker-0.2.1-*` de tu SO (y `3ds-SparkingComet-0.2.1-o3ds.3dsx` si usas Homebrew Launcher / Azahar) desde [Releases](https://github.com/Jaludex/3ds-SparkingComet/releases).
+1. Descarga el bundle `SparkingComet-Cooker-0.2.2-*` de tu SO (y `3ds-SparkingComet-0.2.2-o3ds.3dsx` si usas Homebrew Launcher / Azahar) desde [Releases](https://github.com/Jaludex/3ds-SparkingComet/releases).
 2. Descomprime el archivo y abre `SparkingComet-Cooker`.
 3. Selecciona tu ISO USA `SLUS-21678`, elige la carpeta de destino en tu SD (o `sdmc/` de Azahar), selecciona **Curated** o **Full Roster** y ejecuta el cocinado (también genera tu `.cia` con banner 3D para instalar con FBI).
 
 ### CLI manual (desde código fuente)
-1. Descarga `3ds-SparkingComet-0.2.1-o3ds.3dsx` desde [Releases](https://github.com/Jaludex/3ds-SparkingComet/releases).
+1. Descarga `3ds-SparkingComet-0.2.2-o3ds.3dsx` desde [Releases](https://github.com/Jaludex/3ds-SparkingComet/releases).
 2. Clona este repositorio en tu PC (para usar `tools/cooker.py`) y apunta `SDMC` a tu tarjeta SD de 3DS (o a la carpeta `sdmc` de Azahar):
 
 ```bash
@@ -82,7 +82,7 @@ python3 tools/cooker.py cook-audio "$SDMC/sim/pzs3us1/00333.bin" --out "$SDMC/sf
 sdmc:/
 └── 3ds/
     ├── dspfirm.cdc
-    ├── 3ds-SparkingComet-0.2.1-o3ds.3dsx   (si usas Homebrew Launcher / Azahar)
+    ├── 3ds-SparkingComet-0.2.2-o3ds.3dsx   (si usas Homebrew Launcher / Azahar)
     └── SparkingComet/
         ├── stage_00.scstg  / stage_00.sctex
         ├── fighter_000.scmdl / fighter_000.sctex   (y 001, 002)
