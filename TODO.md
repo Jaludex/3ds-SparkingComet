@@ -50,7 +50,7 @@ Milestones follow a strict **kill-gate** discipline: each phase must pass its ob
 - [x] Test importing the missing character voice banks (verify cook + in-game playback for every curated fighter and transformation)
 - [x] Verify all 7 curated stages & 17 fighters in-game (including `stage_04` / `stage_08` VRAM-budgeted textures)
 - [ ] Stress-test 10 consecutive matches + transformations + `.cia` install (FBI) on **physical Old 3DS** (`< 64 KiB` memory drift between match #1 and #10, 10 min continuous `ndsp` audio, `< 52 MiB` FCRAM)
-- [ ] Build a visual GUI for the offline cooker (end-user ROM picker, output/SDMC selector, and guided cooking flow)
+- [x] Build a visual GUI for the offline cooker (`tools/cook_gui.py`: end-user ROM picker, ISO SHA-1 verifier, output/SDMC selector, Curated vs Full Roster toggle, and guided cooking flow)
 - [x] Replace procedural 32×32 glow and hand-coded Ki-charge aura in `src/sc_vfx.c` with authentic BT3 `EftAura` textures (`eft_n.c`/`eft_m.c`) and `EftCharge`/`EftEmit` character effect packs (`eft_r.c`)
 - [x] Fix CharSel/menu cursor & navigation SFX mismatch (routed `mask 0x01` → `sfx_sys` `0x14B`, `mask 0x02` → `sfx_menu` `0x14C`, matching `BT3-Decompiled`)
 - [x] Fix super attack boost prompt textures showing incorrect sprites during supers (`HudPrompt`: cooked `hud_res3.sctex` + `hud_icons.sctex` from `FontIcon_GetRes()`)
