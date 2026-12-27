@@ -33,6 +33,7 @@ u32 __ctru_linear_heap_size = 16u * 1024u * 1024u;
 #define BASE_SD_DIR      "sdmc:/3ds/SparkingComet"
 #define SIM_SD_DIR       "sdmc:/3ds/SparkingComet/sim"
 #define CAP_FLAG_PATH    "sdmc:/3ds/SparkingComet/capture_frames.flag"
+#define TELEM_FLAG_PATH  "sdmc:/3ds/SparkingComet/telemetry.flag"
 
 #define DISPLAY_TRANSFER_FLAGS \
     (GX_TRANSFER_FLIP_VERT(0) | GX_TRANSFER_OUT_TILED(0) | GX_TRANSFER_RAW_COPY(0) | \
@@ -226,6 +227,7 @@ static C3D_AttrInfo g_attr_fighter;
 
 static uint8_t *g_cap_buf = NULL;
 static int g_cap_enabled = 0;
+static int g_telemetry_enabled = 0;
 static u32 g_live_frames = 0u;
 static u32 g_live_fight_frames = 0u;
 static u64 g_live_prev_tick = 0u;
@@ -1897,7 +1899,7 @@ static int32_t live_frame_hook(void) {
         g_last_hp[0] = hp0;
         g_last_hp[1] = hp1;
 
-        if ((g_live_frames % 30u) == 0u) {
+        if (g_telemetry_enabled && (g_live_frames % 30u) == 0u) {
             FILE *tfp = fopen(BASE_SD_DIR "/live_telemetry.txt", "a");
             if (tfp != NULL) {
                 ScVfxStats vst;
@@ -2162,10 +2164,12 @@ static int run_live_battle(const ScMatchConfig *cfg) {
     sc_bt3_set_adx_hook(live_adx_hook);
 
     if (setjmp(g_live_missing_jmp) != 0) {
-        FILE *tfp = fopen(BASE_SD_DIR "/live_telemetry.txt", "a");
-        if (tfp != NULL) {
-            fprintf(tfp, "MISSING pt=%d id=%d\n", (int)g_live_missing_pt, (int)g_live_missing_id);
-            fclose(tfp);
+        if (g_telemetry_enabled) {
+            FILE *tfp = fopen(BASE_SD_DIR "/live_telemetry.txt", "a");
+            if (tfp != NULL) {
+                fprintf(tfp, "MISSING pt=%d id=%d\n", (int)g_live_missing_pt, (int)g_live_missing_id);
+                fclose(tfp);
+            }
         }
         sc_vfs_set_missing_hook(NULL);
         sc_bt3_set_frame_hook(NULL);
@@ -2662,7 +2666,7 @@ static void run_bt3_game_loop(void) {
     (void)sc_menu_bridge_load_save(BASE_SD_DIR);
     sc_menu_bridge_set_boot_mode(1); /* Boot from authentic BT3 Title Screen (mode 1 -> DuelMenu). */
 
-    {
+    if (g_telemetry_enabled) {
         FILE *tfp = fopen(BASE_SD_DIR "/live_telemetry.txt", "a");
         if (tfp != NULL) {
             fprintf(tfp, "BOOT_MENU mode=38 fighters=%lu stages=%lu\n",
@@ -2697,11 +2701,13 @@ static void run_bt3_game_loop(void) {
         sc_menu_gfx_begin_frame();
 
         if (setjmp(g_live_missing_jmp) != 0) {
-            FILE *tfp = fopen(BASE_SD_DIR "/live_telemetry.txt", "a");
-            if (tfp != NULL) {
-                fprintf(tfp, "MENU_MISSING pt=%d id=%d\n",
-                        (int)g_live_missing_pt, (int)g_live_missing_id);
-                fclose(tfp);
+            if (g_telemetry_enabled) {
+                FILE *tfp = fopen(BASE_SD_DIR "/live_telemetry.txt", "a");
+                if (tfp != NULL) {
+                    fprintf(tfp, "MENU_MISSING pt=%d id=%d\n",
+                            (int)g_live_missing_pt, (int)g_live_missing_id);
+                    fclose(tfp);
+                }
             }
             sc_menu_gfx_set_active(0);
             sc_menu_gfx_clear_cache();
@@ -2815,11 +2821,13 @@ static void run_bt3_game_loop(void) {
             if (g_loading_active) {
                 Sc_LoadingEnd();
             }
-            FILE *tfp = fopen(BASE_SD_DIR "/live_telemetry.txt", "a");
-            if (tfp != NULL) {
-                fprintf(tfp, "BATTLE_MISSING pt=%d id=%d\n",
-                        (int)g_live_missing_pt, (int)g_live_missing_id);
-                fclose(tfp);
+            if (g_telemetry_enabled) {
+                FILE *tfp = fopen(BASE_SD_DIR "/live_telemetry.txt", "a");
+                if (tfp != NULL) {
+                    fprintf(tfp, "BATTLE_MISSING pt=%d id=%d\n",
+                            (int)g_live_missing_pt, (int)g_live_missing_id);
+                    fclose(tfp);
+                }
             }
             sc_menu_bridge_set_boot_mode(39);
         } else {
@@ -3035,11 +3043,34 @@ int main(void) {
 
     /* Pace live combat to BT3's native 30 Hz simulation rate (sim+cpu ~11.4 ms < 33.3 ms). */
     C3D_FrameRate(30.0f);
+    FILE *cap_fp = fopen(CAP_FLAG_PATH, "rb");
+    FILE *telem_fp = fopen(TELEM_FLAG_PATH, "rb");
+    if (telem_fp != NULL) {
+        fclose(telem_fp);
+        g_telemetry_enabled = 1;
+    }
+    if (cap_fp != NULL) {
+        fclose(cap_fp);
+        g_telemetry_enabled = 1;
+        g_cap_buf = (uint8_t *)linearAlloc(400u * 240u * 3u);
+        g_cap_enabled = (g_cap_buf != NULL);
+        FILE *sfp = fopen(BASE_SD_DIR "/slow_sd.txt", "r");
+        if (sfp != NULL) {
+            unsigned kbps = 0u, open_ms = 0u;
+            if (fscanf(sfp, "%u %u", &kbps, &open_ms) == 2) {
+                sc_vfs_set_slow(kbps, open_ms);
+            }
+            fclose(sfp);
+        }
+    }
+
     int sim_ok = shaders_ok ? hydrate_sim_scdb() : 0;
     if (sim_ok) {
-        FILE *tfp = fopen(BASE_SD_DIR "/live_telemetry.txt", "w");
-        if (tfp != NULL) {
-            fclose(tfp);
+        if (g_telemetry_enabled) {
+            FILE *tfp = fopen(BASE_SD_DIR "/live_telemetry.txt", "w");
+            if (tfp != NULL) {
+                fclose(tfp);
+            }
         }
         g_assets_ok = 1;
     } else if (shaders_ok) {
@@ -3053,21 +3084,6 @@ int main(void) {
             g_assets_ok = load_match_assets(&init_cfg);
         } else {
             g_assets_ok = 1;
-        }
-    }
-
-    FILE *cap_fp = fopen(CAP_FLAG_PATH, "rb");
-    if (cap_fp != NULL) {
-        fclose(cap_fp);
-        g_cap_buf = (uint8_t *)linearAlloc(400u * 240u * 3u);
-        g_cap_enabled = (g_cap_buf != NULL);
-        FILE *sfp = fopen(BASE_SD_DIR "/slow_sd.txt", "r");
-        if (sfp != NULL) {
-            unsigned kbps = 0u, open_ms = 0u;
-            if (fscanf(sfp, "%u %u", &kbps, &open_ms) == 2) {
-                sc_vfs_set_slow(kbps, open_ms);
-            }
-            fclose(sfp);
         }
     }
 
