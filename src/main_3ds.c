@@ -136,6 +136,14 @@ static int g_toon_tex_ok = 0;
 static ScStageAsset g_stage;
 static ScFighterAsset g_fighters[2];
 static ScFighterAsset g_tf_cache[2];
+static ScFighterAsset g_partner_fighter;
+static int32_t g_partner_oid = -1;
+static int32_t g_partner_chara = -1;
+static int32_t g_pending_partner_oid = -1;
+static int32_t g_pending_partner_chara = -1;
+static int32_t g_pending_partner_costume = 0;
+static int32_t g_pending_voice_chara[2] = { -1, -1 };
+static uint8_t g_pending_voice_delay[2] = { 0u, 0u };
 static ScTexPack g_portraits[2];
 static ScTexPack g_tf_portraits[2];
 static ScTexPack g_next_portraits[2];
@@ -1243,6 +1251,46 @@ static void draw_bt3_native_hud(void) {
 
 static int load_fighter_with_costume(int32_t chara_id, int32_t costume, ScFighterAsset *out);
 
+void Sc_OnPartnerAttach(int32_t side, int32_t chara, int32_t costume, int32_t obj_id) {
+    (void)side;
+    g_pending_partner_oid = obj_id;
+    g_pending_partner_chara = chara;
+    g_pending_partner_costume = costume;
+}
+
+static void sync_partner_fighter(void) {
+    if (g_partner_oid >= 0 && BtlObj_Get(g_partner_oid) == NULL) {
+        C3D_FrameSync();
+        C3D_TexBind(0, NULL);
+        if (g_partner_chara >= 0) {
+            sc_fighter_free(&g_partner_fighter);
+            g_partner_chara = -1;
+        }
+        g_partner_oid = -1;
+    }
+    if (g_pending_partner_oid >= 0 && g_pending_partner_chara >= 0) {
+        int32_t want_oid = g_pending_partner_oid;
+        int32_t want_c = g_pending_partner_chara;
+        int32_t want_cos = g_pending_partner_costume;
+        g_pending_partner_oid = -1;
+        g_pending_partner_chara = -1;
+        if (BtlObj_Get(want_oid) != NULL) {
+            C3D_FrameSync();
+            C3D_TexBind(0, NULL);
+            ScFighterAsset next_p;
+            memset(&next_p, 0, sizeof(next_p));
+            if (load_fighter_with_costume(want_c, want_cos, &next_p)) {
+                if (g_partner_chara >= 0) {
+                    sc_fighter_free(&g_partner_fighter);
+                }
+                g_partner_fighter = next_p;
+                g_partner_chara = want_c;
+                g_partner_oid = want_oid;
+            }
+        }
+    }
+}
+
 static void maybe_hotswap_fighter(int side, int32_t obj_id) {
     /* Skip fighter swaps while a stage transition (e.g. planet destruction) is loading. */
     if (BtlStage_GetId() < 0) {
@@ -1286,7 +1334,9 @@ static void maybe_hotswap_fighter(int side, int32_t obj_id) {
         g_loaded_chara[side] = want;
         g_loaded_costume[side] = want_costume;
         load_portrait_for_side(side, want);
-        load_voice_bank_for_side(side, want);
+        /* Defer ~1.5 MiB voice bank load (+CRC32) by 2 frames to avoid stacking with model/tex swap. */
+        g_pending_voice_chara[side] = want;
+        g_pending_voice_delay[side] = 2u;
     }
 }
 
@@ -1629,8 +1679,21 @@ static int32_t live_frame_hook(void) {
     maybe_hotswap_stage();
     maybe_hotswap_fighter(0, oid0);
     maybe_hotswap_fighter(1, oid1);
+    sync_partner_fighter();
     sync_next_portrait_for_side(0);
     sync_next_portrait_for_side(1);
+    for (int s = 0; s < 2; ++s) {
+        if (g_pending_voice_chara[s] >= 0) {
+            if (g_pending_voice_delay[s] > 0u) {
+                g_pending_voice_delay[s]--;
+            } else {
+                int32_t vc = g_pending_voice_chara[s];
+                g_pending_voice_chara[s] = -1;
+                load_voice_bank_for_side(s, vc);
+                break; /* At most one deferred voice bank load per frame. */
+            }
+        }
+    }
     if (g_cap_enabled) {
         float hs_ms = (float)(svcGetSystemTick() - hs_t0) / (float)CPU_TICKS_PER_MSEC;
         uint32_t p_ous = 0u, p_ocnt = 0u, p_rus = 0u, p_rkb = 0u;
@@ -1691,6 +1754,9 @@ static int32_t live_frame_hook(void) {
         tris += draw_stage_pass(&mvp_sky, &mvp_world, &view_world);
         tris += draw_fighter_live(&g_fighters[0], oid0, &mvp_world);
         tris += draw_fighter_live(&g_fighters[1], oid1, &mvp_world);
+        if (g_partner_oid >= 0 && g_partner_chara >= 0) {
+            tris += draw_fighter_live(&g_partner_fighter, g_partner_oid, &mvp_world);
+        }
 
         C3D_BindProgram(&g_sh_stage.prog);
         C3D_SetAttrInfo(&g_attr_stage);
@@ -1895,6 +1961,15 @@ static void unload_combat_assets_for_menu(void) {
         g_stage_id = -1;
     }
     g_tried_stage = -1;
+    if (g_partner_chara >= 0) {
+        sc_fighter_free(&g_partner_fighter);
+        g_partner_chara = -1;
+    }
+    g_partner_oid = -1;
+    g_pending_partner_oid = -1;
+    g_pending_partner_chara = -1;
+    g_pending_voice_chara[0] = -1;
+    g_pending_voice_chara[1] = -1;
     for (int s = 0; s < 2; ++s) {
         if (g_loaded_chara[s] >= 0) {
             sc_fighter_free(&g_fighters[s]);
@@ -3100,6 +3175,7 @@ int main(void) {
     if (g_next_portrait_chara[1] >= 0) sc_tex_pack_free(&g_next_portraits[1]);
     if (g_tf_chara[0] >= 0) sc_fighter_free(&g_tf_cache[0]);
     if (g_tf_chara[1] >= 0) sc_fighter_free(&g_tf_cache[1]);
+    if (g_partner_chara >= 0) sc_fighter_free(&g_partner_fighter);
     sc_stage_free(&g_stage);
     free_shaders();
     gfxExit();

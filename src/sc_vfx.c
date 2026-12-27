@@ -21,8 +21,8 @@
 #define OT_LAYER_COUNT  2u
 #define OT_ENTRY_COUNT  (OT_SLOT_COUNT * OT_LAYER_COUNT)
 #define OT_PRIM_BUF_SZ    0x73000u
-#define OT_SOFT_PKT_BYTES (32u * 1024u) /* ~230-260 packets max: caps heavy Ultimates at 30 FPS */
-#define OT_DRAW_BUDGET_TICKS (4500u * 268u) /* ~4.5 ms hard CPU budget for BtlTaskList_Draw */
+#define OT_SOFT_PKT_BYTES (24u * 1024u) /* ~180-200 packets max: smooths 30 FPS frametimes */
+#define OT_DRAW_BUDGET_TICKS (3200u * 268u) /* ~3.2 ms hard CPU budget for BtlTaskList_Draw */
 #define OT_MAX_TRIS       512u
 #define OT_MAX_VERTS      (OT_MAX_TRIS * 3u)
 #define OT_MAX_BATCHES    128u
@@ -412,6 +412,70 @@ uint32_t sc_vfx_draw(const C3D_Mtx *mvp_world, const C3D_Mtx *view_world, int u_
         push_billboard(cx, cy + h * 0.10f, cz, h * 0.78f * pulse, h * 0.22f * pulse, right, up, ar, ag, ab, 125u);
     }
 
+    /* 2a. Active Ki blasts, beams, breaths, and energy projectiles from gEftHitList (universal
+     *     fallback for all 161 fighters, including DMA-direct projectiles like Janemba/Hirudegarn). */
+    if (gEftHitList != NULL) {
+        const uint8_t *hlist = (const uint8_t *)gEftHitList;
+        int32_t hcount = *(const int32_t *)(hlist + 0x6400u);
+        if (hcount > 64) {
+            hcount = 64;
+        }
+        vfx_use_tex(&g_vfx_tex);
+        for (int32_t i = 0; i < hcount; ++i) {
+            const uint8_t *rec = hlist + (size_t)i * 0x190u;
+            int32_t oid = *(const int32_t *)(rec + 0x000u);
+            int32_t htype = *(const int32_t *)(rec + 0x00Cu);
+            const float *orig_p = (const float *)(rec + 0x010u);
+            const float *pos_p  = (const float *)(rec + 0x020u);
+            const float *prev_p = (const float *)(rec + 0x030u);
+            int32_t stype = *(const int32_t *)(rec + 0x070u);
+            const uint8_t *sb = *(const uint8_t *const *)(rec + 0x080u);
+
+            float px = pos_p[0], py = -pos_p[1], pz = -pos_p[2];
+            if (!isfinite(px) || !isfinite(py) || !isfinite(pz)) {
+                continue;
+            }
+            float rad = (htype == 0) ? 3.2f : 6.5f;
+            if (sb != NULL) {
+                float r_raw = (stype == 0) ? *(const float *)(sb + 0x10u) : *(const float *)(sb + 0x20u);
+                if (isfinite(r_raw) && r_raw > 0.5f && r_raw < 80.0f) {
+                    rad = r_raw * 0.85f;
+                }
+            }
+            if (rad < 2.2f) rad = 2.2f;
+            if (rad > 20.0f) rad = 20.0f;
+
+            uint8_t kr = 255u, kg = 220u, kb = 120u;
+            read_bt3_aura_rgb(BtlCharApi_GetAuraType(oid), &kr, &kg, &kb);
+
+            /* Outer colored glow + bright white core */
+            push_billboard(px, py, pz, rad * 1.35f, rad * 1.35f, right, up, kr, kg, kb, 195u);
+            push_billboard(px, py, pz, rad * 0.65f, rad * 0.65f, right, up, 255u, 255u, 255u, 220u);
+
+            /* Trail / beam segment (origin -> pos for beams, or prevPos -> pos for fast blasts) */
+            float tx = prev_p[0], ty = -prev_p[1], tz = -prev_p[2];
+            if (htype == 1 && isfinite(orig_p[0]) && isfinite(orig_p[1]) && isfinite(orig_p[2])) {
+                float odx = px - orig_p[0], ody = py - (-orig_p[1]), odz = pz - (-orig_p[2]);
+                float od2 = odx * odx + ody * ody + odz * odz;
+                if (od2 > 16.0f && od2 < 250000.0f) {
+                    tx = orig_p[0];
+                    ty = -orig_p[1];
+                    tz = -orig_p[2];
+                }
+            }
+            if (isfinite(tx) && isfinite(ty) && isfinite(tz)) {
+                float ddx = px - tx, ddy = py - ty, ddz = pz - tz;
+                float d2 = ddx * ddx + ddy * ddy + ddz * ddz;
+                if (d2 > 4.0f && d2 < 250000.0f) {
+                    float a_pt[3] = { tx, ty, tz };
+                    float b_pt[3] = { px, py, pz };
+                    push_beam_segment(a_pt, b_pt, rad * 0.85f, cam_fwd, kr, kg, kb, 175u);
+                    push_beam_segment(a_pt, b_pt, rad * 0.40f, cam_fwd, 255u, 255u, 255u, 200u);
+                }
+            }
+        }
+    }
+
     /* 2b. Passive/high-Ki fighter aura flames & sparks from gEftAuraPool (authentic BT3 textures).
      * Note: eft_n.c stores EftAuraFlame/EftAuraSpark colors normalized in [0.0, 1.0]. */
     if (gEftAuraPool != NULL) {
@@ -695,11 +759,12 @@ static void ot_decode_packet(const ScOtPrim *pkt, uint32_t layer, uint32_t slot)
                     float px = (float)(ix - 0x7000) * 0.0625f;
                     float py = (float)(iy - 0x7200) * 0.0625f;
                     float pz;
-                    if (slot == 0u || slot >= OT_SLOT_COUNT - 1u || iz == 0u) {
+                    if (slot == 0u || slot >= OT_SLOT_COUNT - 1u) {
                         pz = g_ot_z_front;
                     } else {
-                        /* If BT3 set front=1 (iz=0xFFFFFF), recover real 3D depth from the OT slot index. */
-                        uint32_t eff_iz = (iz >= 0xFFFF00u) ? (((slot - 1u) << 8) + 128u) : iz;
+                        /* If BT3 left iz=0 (e.g. EftSteam/EftWater stage waterfalls) or front=1 (0xFFFFFF),
+                         * recover real 3D depth from the OT slot index so stage effects depth-test properly. */
+                        uint32_t eff_iz = (iz == 0u || iz >= 0xFFFF00u) ? (((slot - 1u) << 8) + 128u) : iz;
                         pz = (float)eff_iz * g_ot_z_scale + g_ot_z_bias;
                         if (pz < g_ot_z_min) pz = g_ot_z_min;
                         if (pz > g_ot_z_max) pz = g_ot_z_max;
@@ -798,10 +863,12 @@ uint32_t sc_vfx_draw_ot(const C3D_Mtx *ortho, int u_mvp_loc) {
     u64 t0 = svcGetSystemTick();
     ((int32_t *)gBtlScene)[0x20 / 4] = 0; /* notFirstView = 0 */
     EftGfx_UpdateClipPlanes();
-    /* Draw BtlScene layers 0..4, skipping L3[1] (gEftAuraMgrClass, ~5.4 ms software clipper)
-     * and enforcing a 4.5 ms / 32 KiB soft budget so extreme Ultimates stay at 30 FPS. */
+    /* Draw combat VFX layers (1..4) BEFORE stage ambient particles (layer 0, e.g. water/steam)
+     * so stage particle storms never starve Ki attacks out of the OT budget. */
+    static const uint32_t k_layer_order[5] = { 1u, 2u, 3u, 4u, 0u };
     void **layers = (void **)((uint8_t *)gBtlScene + 0x08u);
-    for (uint32_t li = 0u; li < 5u; ++li) {
+    for (uint32_t oi = 0u; oi < 5u; ++oi) {
+        uint32_t li = k_layer_order[oi];
         if ((void *)gOtCur >= gScOtSoftLimit || (svcGetSystemTick() - t0) >= OT_DRAW_BUDGET_TICKS) {
             break;
         }

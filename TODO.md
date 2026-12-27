@@ -64,10 +64,10 @@ Milestones follow a strict **kill-gate** discipline: each phase must pass its ob
 - [x] **Bugfix:** Investigate and fix crash reported after leaving a menu screen open for a long time *(verified 180 s continuous idle in Azahar after `C3D_FrameSync` + 256-slot/5 MiB cache fixes with 0 crashes; physical hardware check pending)*
 - [x] *(Low priority)* Skip unused PS2 `HudRes_UploadTex` / `Dma_BeginDirect` under `#ifdef __3DS__` in `third_party/bt3/src/battle/hud_c_c.c` when `Sc_HudQuadHook` handles the quad
 - [x] Fix destructible stage props overlap (`stage_08` Hyperbolic Time Chamber, etc.), add `TeamSel_Run` 5v5 Team Battle, mid-battle stage/costume hotswap, and persistent `DuelMenu` rules (`save.bin`)
-- [ ] **Bugfix (VFX):** Ki attacks / projectiles not rendering for certain characters (observed with *Janemba* and *Hirudegarn*)
-- [ ] **Bugfix (VFX):** Certain stage/water OT effects still overlap and draw on top of everything (observed with *Mount Paozu* waterfalls/water)
-- [ ] **Bugfix (Fusion):** 2nd character is missing during fusion cutscene, and heavy stutter/lag occurs when loading the fused character (observed with *Vegito*)
-- [ ] **Perf:** Investigate and smooth out intermittent frame-time hitches/stutters despite 30 FPS average
+- [x] **Bugfix (VFX):** Ki attacks / projectiles not rendering for certain characters (observed with *Janemba* and *Hirudegarn*)
+- [x] **Bugfix (VFX):** Certain stage/water OT effects still overlap and draw on top of everything (observed with *Mount Paozu* waterfalls/water)
+- [x] **Bugfix (Fusion):** 2nd character is missing during fusion cutscene, and heavy stutter/lag occurs when loading the fused character (observed with *Vegito*)
+- [x] **Perf:** Investigate and smooth out intermittent frame-time hitches/stutters despite 30 FPS average
 
 ## Phase 5 — Local Wireless Multiplayer (`nwm:UDS` 30 Hz Lockstep)
 - [x] Implement ad-hoc `nwm:UDS` host/client lobby and seed/setup handshake (`src/sc_uds.c`, PR `#5` merged; pending integration with `Battle_Loop()`)
