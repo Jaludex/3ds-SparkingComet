@@ -8,6 +8,7 @@ import hashlib
 import os
 import pathlib
 import struct
+import subprocess
 import sys
 import zlib
 
@@ -43,6 +44,20 @@ def clean_subprocess_env() -> dict[str, str]:
         else:
             env.pop("LD_LIBRARY_PATH", None)
     return env
+
+
+def subprocess_hidden_kwargs() -> dict[str, object]:
+    """Return subprocess kwargs that hide console windows on Windows GUI builds.
+
+    Without CREATE_NO_WINDOW, PyInstaller ``--windowed`` builds on Windows flash a
+    console window per child tool invocation (tex3ds/bannertool/makerom) and fail
+    with 0xC000013A (STATUS_CONTROL_C_EXIT) if any console window is closed.
+    """
+    if sys.platform == "win32":
+        flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+        if flags:
+            return {"creationflags": flags}
+    return {}
 
 
 def parse_id(text: str) -> int:
