@@ -19,18 +19,16 @@ class StringTable:
     padding: int
     offset: int
 
-    def __init__(self) -> None:
+    def __init__(self, align: int = 16) -> None:
         self.table = OrderedDict()
+        self.align = align
 
-    @staticmethod
-    def correct(s: bytes | str) -> bytes:
+    def correct(self, s: bytes | str) -> bytes:
         if isinstance(s, str):
             return s.encode() + b"\0"
         else:
-            # textures are aligned to 16 bytes
-            # vertex buffers aren't but aligning everything is easier
-            return s + b"\0" * (-len(s) % 16)
-        return s
+            # PICA200 textures require 0x80-byte alignment on real 3DS hardware
+            return s + b"\0" * (-len(s) % self.align)
 
     def add(self, s: bytes | str):
         s = self.correct(s)
@@ -38,10 +36,13 @@ class StringTable:
             self.table[s] = self.total
             self.total += len(s)
 
-    def prepare(self, offset: int) -> int:
+    def prepare(self, offset: int, header_pad: int = 0) -> int:
         self.offset = offset
-        self.padding = -(offset + self.total) % 16
-        self.padding ^= 8  # align content to 16, aka header to halfway through
+        if header_pad:
+            # Pad so the following section's payload (after header_pad bytes) is aligned
+            self.padding = -(offset + self.total + header_pad) % self.align
+        else:
+            self.padding = -(offset + self.total) % self.align
         self.total += self.padding
         return offset + self.total
 

@@ -59,6 +59,9 @@ static GPU_TEXCOLOR map_tex_fmt(uint16_t fmt) {
 
 int sc_tex_pack_load(const char *path, ScTexPack *out) {
     memset(out, 0, sizeof(*out));
+    for (uint32_t i = 0u; i < 256u; ++i) {
+        out->lut[i] = -1;
+    }
     size_t file_sz = 0;
     uint8_t *buf = read_file_sdmc(path, &file_sz);
     if (buf == NULL) {
@@ -129,6 +132,9 @@ int sc_tex_pack_load(const char *path, ScTexPack *out) {
         C3D_TexSetFilter(&out->textures[i], GPU_LINEAR, GPU_LINEAR);
         C3D_TexSetWrap(&out->textures[i], GPU_REPEAT, GPU_REPEAT);
         out->valid[i] = 1u;
+        if (ent.src_index < 256u && out->lut[ent.src_index] < 0 && i < 32767u) {
+            out->lut[ent.src_index] = (int16_t)i;
+        }
 
         if (in_vram) {
             out->vram_bytes += ent.data_size;
@@ -170,6 +176,15 @@ void sc_tex_pack_set_wrap(ScTexPack *pack, GPU_TEXTURE_WRAP_PARAM wrap_s, GPU_TE
 }
 
 C3D_Tex *sc_tex_pack_find_exact(ScTexPack *pack, uint16_t src_index) {
+    if (pack->count == 0u || pack->textures == NULL || pack->valid == NULL) {
+        return NULL;
+    }
+    if (src_index < 256u) {
+        int16_t idx = pack->lut[src_index];
+        return (idx >= 0 && (uint32_t)idx < pack->count && pack->valid[idx])
+                   ? &pack->textures[idx]
+                   : NULL;
+    }
     for (uint32_t i = 0; i < pack->count; ++i) {
         if (pack->src_indices[i] == src_index && pack->valid[i]) {
             return &pack->textures[i];
@@ -244,6 +259,33 @@ int sc_fighter_load(const char *mdl_path, const char *tex_path, ScFighterAsset *
     }
     if (idx_sz > 0) {
         memcpy(out->ibo, payload + hdr.indices_offset, idx_sz);
+        /* Pre-bake part->vertex_base into IBO when all vertices fit in u16 and part index
+         * slices are disjoint, so draw_fighter_live binds BufInfo once per fighter. */
+        if (hdr.vertex_count <= 65535u && out->part_count > 0u) {
+            int disjoint = 1;
+            uint32_t prev_end = 0u;
+            for (uint32_t i = 0u; i < out->part_count; ++i) {
+                uint32_t iof = out->parts[i].index_offset;
+                uint32_t icnt = out->parts[i].index_count;
+                if (iof < prev_end || iof + icnt > hdr.index_count) {
+                    disjoint = 0;
+                    break;
+                }
+                prev_end = iof + icnt;
+            }
+            if (disjoint) {
+                for (uint32_t i = 0u; i < out->part_count; ++i) {
+                    uint32_t vbase = out->parts[i].vertex_base;
+                    if (vbase == 0u) continue;
+                    uint32_t iof = out->parts[i].index_offset;
+                    uint32_t icnt = out->parts[i].index_count;
+                    for (uint32_t k = 0u; k < icnt; ++k) {
+                        out->ibo[iof + k] = (uint16_t)(out->ibo[iof + k] + vbase);
+                    }
+                }
+                out->ibo_baked = 1u;
+            }
+        }
         GSPGPU_FlushDataCache(out->ibo, idx_sz);
     }
     free(buf);

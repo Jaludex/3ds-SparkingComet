@@ -568,16 +568,18 @@ s32 BtlKiBlast_GetGuardDamageOf(BtlTechBChr *chr, u32 kind) {
 /* Ki the shot costs (record +0x0C, abilities). */
 s32 BtlKiBlast_GetKiCost(BtlTechBChr *chr) {
     s32 kind;
+    BtlKiBlastData *rec = BtlKiBlast_GetCurrent(chr, &kind);
 
-    return BtlKiBlast_ScaleKiByAbility(chr, BtlKiBlast_GetCurrent(chr, &kind)->ki, kind);
+    return BtlKiBlast_ScaleKiByAbility(chr, rec->ki, kind);
 }
 
 /* The same for a hit record (an absorber gains three times this). */
 s32 BtlKiBlast_GetKiCostOfHit(BtlTechBHit *hit) {
     BtlTechBChr *chr;
     s32 kind;
+    BtlKiBlastData *rec = BtlKiBlast_GetOfHit(hit, &chr, &kind);
 
-    return BtlKiBlast_ScaleKiByAbility(chr, BtlKiBlast_GetOfHit(hit, &chr, &kind)->ki, kind);
+    return BtlKiBlast_ScaleKiByAbility(chr, rec->ki, kind);
 }
 
 /* The same for a kind. */
@@ -588,16 +590,18 @@ s32 BtlKiBlast_GetKiCostOf(BtlTechBChr *chr, u32 kind) {
 /* Flight speed per frame (record +0x10 in 10 km/h, abilities). */
 f32 BtlKiBlast_GetSpeed(BtlTechBChr *chr) {
     s32 kind;
+    BtlKiBlastData *rec = BtlKiBlast_GetCurrent(chr, &kind);
 
-    return BtlKiBlast_ScaleSpeedByAbility(chr, kind, BtlKiBlast_GetCurrent(chr, &kind)->speed * 10.0f * BTL_KMH_PER_FRAME);
+    return BtlKiBlast_ScaleSpeedByAbility(chr, kind, rec->speed * 10.0f * BTL_KMH_PER_FRAME);
 }
 
 /* The same for a hit record. */
 f32 BtlKiBlast_GetSpeedOfHit(BtlTechBHit *hit) {
     BtlTechBChr *chr;
     s32 kind;
+    BtlKiBlastData *rec = BtlKiBlast_GetOfHit(hit, &chr, &kind);
 
-    return BtlKiBlast_ScaleSpeedByAbility(chr, kind, BtlKiBlast_GetOfHit(hit, &chr, &kind)->speed * 10.0f * BTL_KMH_PER_FRAME);
+    return BtlKiBlast_ScaleSpeedByAbility(chr, kind, rec->speed * 10.0f * BTL_KMH_PER_FRAME);
 }
 
 /* The same for a kind. */
@@ -653,16 +657,18 @@ s32 BtlKiBlast_GetUnk31Of(BtlTechBChr *chr, u32 kind) {
 /* Reaction id of a hit (record +0x24, BtlKiBlast_MapReact). */
 s32 BtlKiBlast_GetReact(BtlTechBChr *chr) {
     s32 kind;
+    BtlKiBlastData *rec = BtlKiBlast_GetCurrent(chr, &kind);
 
-    return BtlKiBlast_MapReact(chr, BtlKiBlast_GetCurrent(chr, &kind)->react, kind);
+    return BtlKiBlast_MapReact(chr, rec->react, kind);
 }
 
 /* The same for a hit record. */
 s32 BtlKiBlast_GetReactOfHit(BtlTechBHit *hit) {
     BtlTechBChr *chr;
     s32 kind;
+    BtlKiBlastData *rec = BtlKiBlast_GetOfHit(hit, &chr, &kind);
 
-    return BtlKiBlast_MapReact(chr, BtlKiBlast_GetOfHit(hit, &chr, &kind)->react, kind);
+    return BtlKiBlast_MapReact(chr, rec->react, kind);
 }
 
 /* The same for a kind. */

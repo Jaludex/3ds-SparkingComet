@@ -1,6 +1,6 @@
 # Roadmap & TODO — 3ds-SparkingComet
 
-> **Current milestone:** **`v0.2.1` ready** (`2026-12-27`, hotfix for frozen desktop Cooker GUI dispatch & resource paths; `.3dsx` + 3-OS self-contained desktop Cooker bundles generating personalized 3D-banner `.cia`). All verification so far runs in **Azahar**; physical Old 3DS / 2DS kill gates remain open below.
+> **Current milestone:** **`v0.2.2` released; `v0.2.3` hardware-stability & performance candidate ready** (`2026-12-28`). Tested crash-free on physical Old 3DS (`test_F`–`test_I`) and at full speed on physical New 3DS XL (`test_J`). Physical Old 3DS telemetry for `v0.2.3` (`vu0` + `3×4` skinning + PICA200 water) and 2-console UDS tests remain open below.
 
 Milestones follow a strict **kill-gate** discipline: each phase must pass its objective verification criteria (including real Old 3DS hardware checks once rendering begins) before starting the next.
 
@@ -82,3 +82,16 @@ Milestones follow a strict **kill-gate** discipline: each phase must pass its ob
 - [x] Cook and validate **all BT3 battle stages** (including time-of-day variants and destructive/VRAM-budgeted textures)
 - [x] Cook and stream **full BT3 battle BGM** (`PCM16` double-buffered `ndsp` streaming) with per-stage/selectable music tracks
 - [ ] **Kill gate:** Full-roster cooker completes cleanly from a legal USA ISO, any fighter/stage/BGM combination boots and plays at locked 30 FPS on Old 3DS within `< 5.5 MiB` VRAM and `< 52 MiB` FCRAM *(verified in Azahar across all 35 stages, 161 fighters + 188 costumes, 199 audio banks, 16,233 ADX voices, and 84 BGM tracks; worst-case VRAM `2.91 MiB / 5.50 MiB`, heaviest 8 matchups at `28.12–29.27 FPS`, `sim=3.77–8.35 ms`, `lin_free=3.77–4.47 MiB`; physical Old 3DS pass pending)*
+
+## Phase 7 — Real-Hardware Performance, UDS UX & Pending Polish (Prioritized)
+1. **Old 3DS Performance Optimization Pass** *(paused until personal Old 3DS `live_telemetry.txt` is captured on `v0.2.3`; `v0.2.3` already runs at full 30 FPS on physical New 3DS XL)*
+   - [ ] Capture `live_telemetry.txt` on physical Old 3DS (`telemetry.flag`) after `vu0_a`/`vu0_b` IEEE fast paths, `3×4` bone uniforms, `ibo_baked`, and outline removal
+   - [ ] If Old 3DS still dips below 30 FPS: optimize cold VFX texture decode spikes (`dec_us` 10–19 ms in `src/sc_menu_gfx.c` via fast T8/T4 Morton swizzle), profile `BtlChars_UpdateMain()` hotspots, and optionally expose an anime-outline toggle
+2. **Physical Hardware Kill Gates (Old 3DS / 2DS)**
+   - [ ] 10-match stress test + transformations + `.cia` install (FBI) on physical Old 3DS (`< 64 KiB` memory drift, 10 min continuous `ndsp` audio, `< 52 MiB` FCRAM, full-roster check)
+   - [ ] Verify `v0.2.3` multiplicative underwater filter (`GfxWater_Draw`) on physical Old 3DS
+   - [ ] 2-console physical 3DS `nwm:UDS` local wireless match (`0` desyncs)
+3. **Multiplayer & Cooker UX / Tooling**
+   - [ ] Replace the iterative L/R fighter & X/Y stage picker in `run_uds_lobby()` with authentic BT3 `CharSel` / `StageSel` screens once two consoles connect (Host = P1 picks stage)
+   - [ ] Review & integrate Windows Cooker fixes from collaborator PR
+   - [ ] Run local Linux `-m32` ASan/UBSan 1,800-frame real-ISO determinism check (requires `glibc-devel.i686` / `libasan` / `libubsan`)

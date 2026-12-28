@@ -69,7 +69,7 @@ class CookCiaTests(unittest.TestCase):
                 ok = cook_cia.extract_bt3_banner_wav(pathlib.Path(tmp) / "dummy.iso", out_wav, max_seconds=3.0)
             self.assertTrue(ok)
             with wave.open(str(out_wav), "rb") as wf:
-                self.assertEqual(wf.getnchannels(), 1)
+                self.assertEqual(wf.getnchannels(), 2)
                 self.assertEqual(wf.getsampwidth(), 2)
                 self.assertEqual(wf.getframerate(), 22050)
                 self.assertEqual(wf.getnframes(), 22050 * 3)
