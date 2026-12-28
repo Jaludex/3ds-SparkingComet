@@ -193,16 +193,16 @@ def build_bt3_3d_banner_cgfx(
     clouds_vignette = _apply_ellipse_vignette(layers["cloud_front"].resize((256, 64)), rx=0.47, ry=0.46, feather=0.30)
 
     plane_specs = [
-        ("sky_bg", sky_vignette, "BLEND", 0.0, 0.8, -8.5, 44.0, 25.5),
-        ("clouds_front", clouds_vignette, "BLEND", 0.0, -4.4, -4.5, 42.0, 11.5),
-        ("vegeta", _fit_rgba(chars[0], 128, 128), "BLEND", -10.8, 4.2, -1.5, 12.2, 12.2),
-        ("piccolo", _fit_rgba(chars[4], 128, 128), "BLEND", 10.6, 7.6, -1.5, 13.8, 13.8),
-        ("trunks", _fit_rgba(chars[5], 128, 128), "BLEND", -10.0, -2.8, 1.5, 11.5, 11.5),
-        ("goten", _fit_rgba(chars[3], 128, 128), "BLEND", 0.8, -2.6, 1.5, 11.8, 11.8),
-        ("gohan", _fit_rgba(chars[1], 128, 128), "BLEND", -4.4, -3.6, 4.0, 14.2, 14.2),
-        ("bt3_logo", _fit_rgba(layers["logo"], 256, 128), "BLEND", -0.5, 4.2, 6.5, 21.0, 10.5),
-        ("goku", _fit_rgba(chars[2], 128, 128), "BLEND", 6.0, -2.0, 8.5, 16.8, 16.8),
-        ("dragonball", _fit_rgba(layers["orb"], 64, 64), "BLEND", 3.6, -5.8, 11.0, 5.0, 5.0),
+        ("sky_bg", sky_vignette, "BLEND", 0.0, 0.4, -8.5, 40.0, 22.0),
+        ("clouds_front", clouds_vignette, "BLEND", 0.0, -5.8, -4.5, 38.0, 8.5),
+        ("vegeta", _fit_rgba(chars[0], 128, 128), "MASK", -8.8, 3.0, -1.5, 10.6, 10.6),
+        ("piccolo", _fit_rgba(chars[4], 128, 128), "MASK", 8.2, 4.6, -1.5, 11.2, 11.2),
+        ("trunks", _fit_rgba(chars[5], 128, 128), "MASK", -8.6, -2.6, 1.5, 9.8, 9.8),
+        ("goten", _fit_rgba(chars[3], 128, 128), "MASK", 0.6, -2.6, 1.5, 10.0, 10.0),
+        ("gohan", _fit_rgba(chars[1], 128, 128), "MASK", -3.8, -3.2, 4.0, 12.0, 12.0),
+        ("bt3_logo", _fit_rgba(layers["logo"], 256, 128), "MASK", -0.4, 3.2, 6.5, 18.4, 9.2),
+        ("goku", _fit_rgba(chars[2], 128, 128), "MASK", 5.2, -2.0, 8.5, 14.5, 14.5),
+        ("dragonball", _fit_rgba(layers["orb"], 64, 64), "MASK", 3.0, -5.2, 11.0, 4.4, 4.4),
     ]
 
     bin_buf = bytearray()
@@ -211,8 +211,7 @@ def build_bt3_3d_banner_cgfx(
     images: list[gltflib.Image] = []
     textures: list[gltflib.Texture] = []
     materials: list[gltflib.Material] = []
-    meshes: list[gltflib.Mesh] = []
-    nodes: list[gltflib.Node] = []
+    primitives: list[gltflib.Primitive] = []
 
     def _append_bv(raw_bytes: bytes, target: int | None = None) -> int:
         while len(bin_buf) % 4 != 0:
@@ -241,7 +240,8 @@ def build_bt3_3d_banner_cgfx(
                     roughnessFactor=1.0,
                 ),
                 alphaMode=alpha_mode,
-                doubleSided=True,
+                alphaCutoff=0.5 if alpha_mode == "MASK" else None,
+                doubleSided=False,
             )
         )
 
@@ -279,23 +279,20 @@ def build_bt3_3d_banner_cgfx(
         idx_acc = len(accessors)
         accessors.append(gltflib.Accessor(bufferView=idx_bv, componentType=5123, count=6, type="SCALAR"))
 
-        meshes.append(
-            gltflib.Mesh(
-                name=f"mesh_{name}",
-                primitives=[
-                    gltflib.Primitive(
-                        attributes=gltflib.Attributes(POSITION=pos_acc, NORMAL=nrm_acc, TEXCOORD_0=uv_acc),
-                        indices=idx_acc,
-                        material=idx,
-                    )
-                ],
+        primitives.append(
+            gltflib.Primitive(
+                attributes=gltflib.Attributes(POSITION=pos_acc, NORMAL=nrm_acc, TEXCOORD_0=uv_acc),
+                indices=idx_acc,
+                material=idx,
             )
         )
-        nodes.append(gltflib.Node(name=name, mesh=idx))
+
+    meshes = [gltflib.Mesh(name="banner_mesh", primitives=primitives)]
+    nodes = [gltflib.Node(name="banner", mesh=0)]
 
     model = gltflib.GLTFModel(
         asset=gltflib.Asset(version="2.0"),
-        scenes=[gltflib.Scene(nodes=list(range(len(nodes))))],
+        scenes=[gltflib.Scene(nodes=[0])],
         scene=0,
         nodes=nodes,
         meshes=meshes,
@@ -310,6 +307,23 @@ def build_bt3_3d_banner_cgfx(
     gltf = gltflib.GLTF(model=model, resources=[gltflib.FileResource("banner.bin", data=bytes(bin_buf))])
 
     cgfx_obj = pycgfx_main.convert_gltf(gltf)
+    # Match Nintendo/bannertool YAxial billboarding on the single mesh-owning bone so the 3D diorama faces the viewer.
+    cmdl = cgfx_obj.data.models["COMMON"]
+    cmdl.skeleton.flags = pycgfx_main.SkeletonFlag.IsTranslateAnimationEnabled
+    banner_bone = cmdl.skeleton.bones["banner"]
+    banner_bone.billboard_mode = pycgfx_main.BillboardMode.YAxial
+    banner_bone.flags = (
+        pycgfx_main.BoneFlag.IsNeedRendering
+        | pycgfx_main.BoneFlag.IsLocalMatrixCalculate
+        | pycgfx_main.BoneFlag.IsWorldMatrixCalculate
+        | pycgfx_main.BoneFlag.IsRotateZero
+        | pycgfx_main.BoneFlag.IsScaleOne
+        | pycgfx_main.BoneFlag.IsUniformScale
+    )
+    # Enforce explicit back-to-front draw priority and per-shape Z centers so BLEND backdrops never draw over MASK layers.
+    for idx, (_name, _im, _am, cx, cy, z, _pw, _ph) in enumerate(plane_specs):
+        cmdl.meshes.data.contents[idx].priority = idx
+        cmdl.shapes.data.contents[idx].oriented_bounding_box.center_pos = pycgfx_main.Vector3(cx, cy, z)
     cgfx_bytes = pycgfx_main.write(cgfx_obj)
     if len(cgfx_bytes) > 512 * 1024:
         raise RuntimeError(f"Generated 3D banner CGFX exceeds 3DS 512 KiB limit ({len(cgfx_bytes)} bytes)")
@@ -447,6 +461,14 @@ def extract_bt3_banner_wav(
         max_frames = int(rate * max_seconds)
         if len(samples) > max_frames * channels:
             samples = samples[: max_frames * channels]
+        # 3DS HOME Menu BCWAV banner audio requires 2-channel stereo; duplicate mono samples to L+R.
+        if channels == 1:
+            stereo: list[int] = []
+            for s in samples:
+                stereo.append(s)
+                stereo.append(s)
+            samples = stereo
+            channels = 2
         out_wav.parent.mkdir(parents=True, exist_ok=True)
         with wave.open(str(out_wav), "wb") as wf:
             wf.setnchannels(channels)

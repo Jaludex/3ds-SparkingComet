@@ -127,6 +127,9 @@ def to_txob(
     txob.height = txob.pixel_based_image.height = im.height
     im = im.convert("RGBA")
     txob.hw_format = format
+    if format == TextureFormat.RGBA4:
+        txob.gl_format = 0x6752
+        txob.gl_type = 0x8033
     txob.pixel_based_image.data = swizzle(im, format)
     txob.mipmap_level_count = 1
     return txob
