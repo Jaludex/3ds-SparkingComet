@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.2.3] - 2026-12-27
+
+### Fixed
+- **Frozen Windows Cooker (`CREATE_NO_WINDOW`):** added `cooker.subprocess_hidden_kwargs()` and passed `stdin=subprocess.DEVNULL` + `CREATE_NO_WINDOW` on Windows when invoking `tex3ds.exe`, `bannertool.exe`, `makerom.exe`, and `--run-cooker`, preventing console window flashes per texture and `0xC000013A` (`STATUS_CONTROL_C_EXIT`) crashes in `--windowed` PyInstaller bundles.
+- **Frozen GUI error reporting (`--run-cooker`):** caught unhandled exceptions inside `cook_gui.py`'s `--run-cooker` child path so tracebacks stream to the GUI log via `stderr` instead of triggering PyInstaller's modal unhandled-exception dialog.
+
 ## [0.2.2] - 2026-12-27
 
 ### Fixed
@@ -74,7 +80,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Project Infrastructure:**
   - Single-`Makefile` C11 build (`.3dsx`, `.cia`, ARMv6K checks, Linux 64-bit & ILP32 `-m32` ASan/UBSan tests with 0 warnings), bilingual documentation (`README.md`, `README.es.md`, `docs/`), `site/`, `AGPL-3.0-only` licensing, and GitHub Actions CI/Release workflows.
 
-[Unreleased]: https://github.com/Jaludex/3ds-SparkingComet/compare/v0.2.2...develop
+[Unreleased]: https://github.com/Jaludex/3ds-SparkingComet/compare/v0.2.3...develop
+[0.2.3]: https://github.com/Jaludex/3ds-SparkingComet/compare/v0.2.2...v0.2.3
 [0.2.2]: https://github.com/Jaludex/3ds-SparkingComet/compare/v0.2.1...v0.2.2
 [0.2.1]: https://github.com/Jaludex/3ds-SparkingComet/compare/v0.2.0...v0.2.1
 [0.2.0]: https://github.com/Jaludex/3ds-SparkingComet/compare/v0.1.0...v0.2.0

@@ -243,9 +243,11 @@ def _encode_with_tex3ds(tex3ds_exe: str, rgba: bytes, w: int, h: int, fmt_name: 
         subprocess.run(
             cmd,
             check=True,
+            stdin=subprocess.DEVNULL,
             stdout=subprocess.DEVNULL,
             stderr=subprocess.PIPE,
             env=cooker.clean_subprocess_env(),
+            **cooker.subprocess_hidden_kwargs(),
         )
         raw = out_path.read_bytes()
     # tex3ds -r -z none prepends a 4-byte fake compression header (type 0x00 + 24-bit LE size).
