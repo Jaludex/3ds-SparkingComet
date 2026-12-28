@@ -486,7 +486,7 @@ static void free_tex_slot(ScMenuTexSlot *slot) {
     if (g_last_slot == slot) {
         g_last_slot = NULL;
     }
-    if (!g_gpu_synced_frame) {
+    if (!g_gpu_synced_frame && !aptShouldClose()) {
         C3D_FrameSync();
         g_gpu_synced_frame = 1;
     }
@@ -533,7 +533,8 @@ static ScMenuTexSlot *cache_get_or_decode(const Bt3TexEntry *pix_e,
                                           uint32_t cbp_delta,
                                           uint32_t csa_override,
                                           int use_csa_override,
-                                          uint32_t max_dim) {
+                                          uint32_t max_dim,
+                                          int skip_hash) {
     if (pix_e == NULL || pix_e->pix == NULL || pix_e->pix_size <= 0) {
         return NULL;
     }
@@ -565,7 +566,8 @@ static ScMenuTexSlot *cache_get_or_decode(const Bt3TexEntry *pix_e,
         if (s->used) {
             if (s->pix_ptr == pix_e->pix && s->clut_ptr == clut_e->clut &&
                 s->tex0 == pix_e->tex0 && s->cbp_csa == cbp_csa) {
-                if (s->last_frame == g_frame_seq) {
+                if (skip_hash || s->last_frame == g_frame_seq) {
+                    s->last_frame = g_frame_seq;
                     g_last_slot = s;
                     return s;
                 }
@@ -589,7 +591,7 @@ static ScMenuTexSlot *cache_get_or_decode(const Bt3TexEntry *pix_e,
     if (empty == NULL && g_cache_high_water < SC_MGFX_CACHE_SLOTS) {
         empty = &g_tex_cache[g_cache_high_water];
     }
-    if (!have_hash) {
+    if (!skip_hash && !have_hash) {
         hash = hash_tex_content(pix_e, clut_e, cbp_delta, csa);
     }
 
@@ -701,6 +703,9 @@ static ScMenuTexSlot *cache_get_or_decode(const Bt3TexEntry *pix_e,
 
     ScMenuTexSlot *slot = (empty != NULL) ? empty : lru;
     if (slot->used) {
+        if (slot->last_frame == g_frame_seq) {
+            return NULL;
+        }
         free_tex_slot(slot);
     }
 
@@ -843,7 +848,7 @@ static const Bt3TexEntry *gs_reg_find_cbp(int32_t cbp, uint32_t *delta_out) {
 
 /* ---- Per-frame batched PICA200 2D command queue ---- */
 
-#define SC_MGFX_MAX_VERTS   16384u
+#define SC_MGFX_MAX_VERTS   8192u
 #define SC_MGFX_MAX_BATCHES 1024u
 
 typedef enum ScMenuBlendMode {
@@ -875,7 +880,8 @@ static int              g_mgfx_u_mvp    = -1;
 static int              g_mgfx_u_tint   = -1;
 static C3D_Mtx          g_mgfx_ortho;
 static C3D_AttrInfo     g_mgfx_attr;
-static ScStageVertex   *g_mgfx_vbo      = NULL;
+static ScStageVertex   *g_mgfx_vbo[2]   = { NULL, NULL };
+static uint32_t         g_mgfx_vbo_idx  = 0u;
 static uint32_t         g_mgfx_vcount   = 0u;
 static ScMenuBatch      g_mgfx_batches[SC_MGFX_MAX_BATCHES];
 static uint32_t         g_mgfx_nbatches = 0u;
@@ -892,10 +898,14 @@ int sc_menu_gfx_init(shaderProgram_s *stage_prog, int u_mvp_loc, int u_tint_loc)
     if (stage_prog == NULL) {
         return 0;
     }
-    g_mgfx_vbo = (ScStageVertex *)linearAlloc(SC_MGFX_MAX_VERTS * sizeof(ScStageVertex));
-    if (g_mgfx_vbo == NULL) {
+    g_mgfx_vbo[0] = (ScStageVertex *)linearAlloc(SC_MGFX_MAX_VERTS * sizeof(ScStageVertex));
+    g_mgfx_vbo[1] = (ScStageVertex *)linearAlloc(SC_MGFX_MAX_VERTS * sizeof(ScStageVertex));
+    if (g_mgfx_vbo[0] == NULL || g_mgfx_vbo[1] == NULL) {
+        if (g_mgfx_vbo[0] != NULL) { linearFree(g_mgfx_vbo[0]); g_mgfx_vbo[0] = NULL; }
+        if (g_mgfx_vbo[1] != NULL) { linearFree(g_mgfx_vbo[1]); g_mgfx_vbo[1] = NULL; }
         return 0;
     }
+    g_mgfx_vbo_idx = 0u;
     g_mgfx_prog = stage_prog;
     g_mgfx_u_mvp = u_mvp_loc;
     g_mgfx_u_tint = u_tint_loc;
@@ -912,7 +922,9 @@ int sc_menu_gfx_init(shaderProgram_s *stage_prog, int u_mvp_loc, int u_tint_loc)
 }
 
 void sc_menu_gfx_clear_cache(void) {
-    C3D_FrameSync();
+    if (!aptShouldClose()) {
+        C3D_FrameSync();
+    }
     g_gpu_synced_frame = 1;
     for (uint32_t i = 0u; i < SC_MGFX_CACHE_SLOTS; ++i) {
         free_tex_slot(&g_tex_cache[i]);
@@ -929,9 +941,11 @@ void sc_menu_gfx_fini(void) {
     sc_menu_gfx_clear_cache();
     memset(g_tbp_reg, 0, sizeof(g_tbp_reg));
     memset(g_cbp_reg, 0, sizeof(g_cbp_reg));
-    if (g_mgfx_vbo != NULL) {
-        linearFree(g_mgfx_vbo);
-        g_mgfx_vbo = NULL;
+    for (int i = 0; i < 2; ++i) {
+        if (g_mgfx_vbo[i] != NULL) {
+            linearFree(g_mgfx_vbo[i]);
+            g_mgfx_vbo[i] = NULL;
+        }
     }
     g_mgfx_inited = 0;
 }
@@ -985,9 +999,11 @@ C3D_Tex *sc_menu_gfx_get_vfx_tex(const void *pix_entry, const void *clut_entry,
     if (!g_mgfx_inited || pix_entry == NULL) {
         return NULL;
     }
+    /* Cap battle VFX at 128x128 (4x less FCRAM & CPU swizzle) and skip per-frame content hash
+     * since gEftVram textures are immutable during a match. */
     ScMenuTexSlot *slot = cache_get_or_decode((const Bt3TexEntry *)pix_entry,
                                               (const Bt3TexEntry *)clut_entry,
-                                              0u, csa_override, use_csa_override, 256u);
+                                              0u, csa_override, use_csa_override, 128u, 1);
     if (slot == NULL) {
         return NULL;
     }
@@ -996,6 +1012,7 @@ C3D_Tex *sc_menu_gfx_get_vfx_tex(const void *pix_entry, const void *clut_entry,
 }
 
 void sc_menu_gfx_begin_frame(void) {
+    g_mgfx_vbo_idx ^= 1u;
     g_mgfx_vcount = 0u;
     g_mgfx_nbatches = 0u;
     g_cur_has_scissor = 0;
@@ -1003,7 +1020,6 @@ void sc_menu_gfx_begin_frame(void) {
     g_cur_sc[1] = 0;
     g_cur_sc[2] = 512;
     g_cur_sc[3] = 448;
-    g_gpu_synced_frame = 0;
     g_last_slot = NULL;
     g_frame_fade_rgba[0] = 0u;
     g_frame_fade_rgba[1] = 0u;
@@ -1036,7 +1052,8 @@ static void push_quad(C3D_Tex *tex, uint8_t is_tex, uint8_t mode, uint8_t repeat
                       const float px[4], const float py[4],
                       const float tu[4], const float tv[4],
                       uint8_t r, uint8_t g, uint8_t b, uint8_t a) {
-    if (!g_mgfx_active || g_mgfx_vbo == NULL) {
+    ScStageVertex *cur_vbo = g_mgfx_vbo[g_mgfx_vbo_idx];
+    if (!g_mgfx_active || cur_vbo == NULL) {
         return;
     }
     if (g_mgfx_vcount + 6u > SC_MGFX_MAX_VERTS) {
@@ -1072,7 +1089,7 @@ static void push_quad(C3D_Tex *tex, uint8_t is_tex, uint8_t mode, uint8_t repeat
     }
 
     static const uint8_t k_idx[6] = { 0u, 2u, 1u, 1u, 2u, 3u };
-    ScStageVertex *dst = &g_mgfx_vbo[g_mgfx_vcount];
+    ScStageVertex *dst = &cur_vbo[g_mgfx_vcount];
     for (uint32_t k = 0u; k < 6u; ++k) {
         uint8_t i = k_idx[k];
         dst[k].px = px[i];
@@ -1161,7 +1178,7 @@ int32_t Sc_MenuFlashQuadHook(const void *flash_tex, const void *flash_quad) {
     const Bt3TexEntry *base_e = (const Bt3TexEntry *)flash_tex;
     const Bt3TexEntry *clut_e = base_e + (q->uv.tex >= 0 ? q->uv.tex : 0);
     const Bt3TexEntry *pix_e  = (clut_e->pix_size > 0 && clut_e->pix != NULL) ? clut_e : base_e;
-    ScMenuTexSlot *slot = cache_get_or_decode(pix_e, clut_e, 0u, 0u, 0, 256u);
+    ScMenuTexSlot *slot = cache_get_or_decode(pix_e, clut_e, 0u, 0u, 0, 256u, 0);
     if (slot == NULL) {
         return 1;
     }
@@ -1237,7 +1254,7 @@ int32_t Sc_MenuSpritePictureHook(const void *sprite_res, int32_t x, int32_t y, i
     for (int32_t row = 0; row < 2; ++row) {
         for (int32_t col = 0; col < 4; ++col) {
             int32_t idx = col + row * 4;
-            ScMenuTexSlot *slot = cache_get_or_decode(&tf->ent[idx], &tf->ent[idx], 0u, 0u, 0, 256u);
+            ScMenuTexSlot *slot = cache_get_or_decode(&tf->ent[idx], &tf->ent[idx], 0u, 0u, 0, 256u, 0);
             if (slot == NULL) {
                 continue;
             }
@@ -1292,7 +1309,7 @@ int32_t Sc_MenuSpriteListHook(const void *sprite_res, int32_t x, int32_t y, cons
             uint8_t r = ps2_ch_to_u8(spr->r);
             uint8_t g = ps2_ch_to_u8(spr->g);
             uint8_t b = ps2_ch_to_u8(spr->b);
-            ScMenuTexSlot *slot = cache_get_or_decode(&tf->ent[spr->tex], &tf->ent[spr->tex], 0u, 0u, 0, 256u);
+            ScMenuTexSlot *slot = cache_get_or_decode(&tf->ent[spr->tex], &tf->ent[spr->tex], 0u, 0u, 0, 256u, 0);
             if (slot != NULL) {
                 float inv_w = 1.0f / (float)slot->orig_w;
                 float inv_h = 1.0f / (float)slot->orig_h;
@@ -1319,7 +1336,7 @@ int32_t Sc_MenuBtlSpriteHook(const void *pix_entry, const void *clut_entry,
     }
     const Bt3TexEntry *pix_e  = (const Bt3TexEntry *)pix_entry;
     const Bt3TexEntry *clut_e = (clut_entry != NULL) ? (const Bt3TexEntry *)clut_entry : pix_e;
-    ScMenuTexSlot *slot = cache_get_or_decode(pix_e, clut_e, 0u, 0u, 0, 256u);
+    ScMenuTexSlot *slot = cache_get_or_decode(pix_e, clut_e, 0u, 0u, 0, 256u, 0);
     if (slot == NULL) {
         return 1;
     }
@@ -1384,7 +1401,7 @@ int32_t Sc_MenuFontSpriteHook(int32_t x0, int32_t y0, int32_t x1, int32_t y1,
     if (tex == NULL) {
         uint32_t cbp_delta = 0u;
         const Bt3TexEntry *clut_e = gs_reg_find_cbp(cbp, &cbp_delta);
-        ScMenuTexSlot *slot = cache_get_or_decode(pix_e, clut_e, cbp_delta, csa, 1, 512u);
+        ScMenuTexSlot *slot = cache_get_or_decode(pix_e, clut_e, cbp_delta, csa, 1, 512u, 0);
         if (slot == NULL) {
             return 1;
         }
@@ -1481,7 +1498,9 @@ static void sc_menu_gfx_flush_batches(void) {
         return;
     }
 
-    GSPGPU_FlushDataCache(g_mgfx_vbo, g_mgfx_vcount * sizeof(ScStageVertex));
+    ScStageVertex *cur_vbo = g_mgfx_vbo[g_mgfx_vbo_idx];
+    GSPGPU_FlushDataCache(cur_vbo, g_mgfx_vcount * sizeof(ScStageVertex));
+    g_gpu_synced_frame = 0;
 
     C3D_BindProgram(g_mgfx_prog);
     C3D_SetAttrInfo(&g_mgfx_attr);
@@ -1496,7 +1515,7 @@ static void sc_menu_gfx_flush_batches(void) {
 
     C3D_BufInfo buf_info;
     BufInfo_Init(&buf_info);
-    BufInfo_Add(&buf_info, g_mgfx_vbo, sizeof(ScStageVertex), 3, 0x210);
+    BufInfo_Add(&buf_info, cur_vbo, sizeof(ScStageVertex), 3, 0x210);
     C3D_SetBufInfo(&buf_info);
 
     int prev_tex_env = -1;

@@ -14,6 +14,7 @@ typedef struct ScTexPack {
     C3D_Tex *textures;
     uint8_t *valid;
     uint16_t *src_indices;
+    int16_t lut[256]; /* O(1) lookup for src_index < 256 (-1 = absent) */
 } ScTexPack;
 
 typedef struct ScFighterAsset {
@@ -27,6 +28,7 @@ typedef struct ScFighterAsset {
     uint16_t *ibo;
     ScTexPack tex_pack;
     uint16_t mouth_mask; /* bit (s) set when mouthA[s] swap parts (flags == s+1) exist */
+    uint8_t ibo_baked;   /* 1 when part->vertex_base was pre-added into ibo (single BufInfo) */
 } ScFighterAsset;
 
 typedef struct ScStageBounds {

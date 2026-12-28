@@ -1553,6 +1553,17 @@ void Ref_Mtx_SetTrans(RefMtx44 *m, RefVec4 *v) {
 /* 0x120150: dst rows 0-2 = src rows 0-2 (stored before v and src row 3 are read); dst row 3 = (src row 3 xyz + v
  * xyz, src row 3 w). */
 void Ref_Mtx_Translate(RefMtx44 *dst, RefMtx44 *src, RefVec4 *v) {
+#if defined(__3DS__) && defined(SC_VU0_FAST_IEEE)
+    float vx = v->f[0], vy = v->f[1], vz = v->f[2];
+    if (dst != src) {
+        memmove(dst, src, 3u * sizeof(RefVec4));
+    }
+    dst->r[3].f[0] = src->r[3].f[0] + vx;
+    dst->r[3].f[1] = src->r[3].f[1] + vy;
+    dst->r[3].f[2] = src->r[3].f[2] + vz;
+    dst->r[3].u[3] = src->r[3].u[3];
+    return;
+#endif
     ee_lq(T0, src);                        /* 120150  lq t0, 0x0(a1) */
     ee_lq(T1, AT(src, 0x10));              /* 120154  lq t1, 0x10(a1) */
     ee_lq(T2, AT(src, 0x20));              /* 120158  lq t2, 0x20(a1) */
@@ -1568,6 +1579,19 @@ void Ref_Mtx_Translate(RefMtx44 *dst, RefMtx44 *src, RefVec4 *v) {
 /* 0x120180: dst rows 0-2 = src rows 0-2; dst row 3 = ((row0 * v.x + row1 * v.y) + row2 * v.z) + row3 * v.w, four
  * components. Everything is loaded before anything is stored. */
 void Ref_Mtx_TranslateLocal(RefMtx44 *dst, RefMtx44 *src, RefVec4 *v) {
+#if defined(__3DS__) && defined(SC_VU0_FAST_IEEE)
+    float s[4][4];
+    float vx = v->f[0], vy = v->f[1], vz = v->f[2], vw = v->f[3];
+    memcpy(s, src, sizeof(s));
+    if (dst != src) {
+        memcpy(dst, s, 3u * sizeof(RefVec4));
+    }
+    dst->r[3].f[0] = ((s[0][0] * vx + s[1][0] * vy) + s[2][0] * vz) + s[3][0] * vw;
+    dst->r[3].f[1] = ((s[0][1] * vx + s[1][1] * vy) + s[2][1] * vz) + s[3][1] * vw;
+    dst->r[3].f[2] = ((s[0][2] * vx + s[1][2] * vy) + s[2][2] * vz) + s[3][2] * vw;
+    dst->r[3].f[3] = ((s[0][3] * vx + s[1][3] * vy) + s[2][3] * vz) + s[3][3] * vw;
+    return;
+#endif
     op_lqc2(8, v);                         /* 120180  lqc2 vf8, 0x0(a2) */
     op_lqc2(4, src);                       /* 120184  lqc2 vf4, 0x0(a1) */
     op_lqc2(5, AT(src, 0x10));             /* 120188  lqc2 vf5, 0x10(a1) */
@@ -1633,6 +1657,12 @@ void Ref_Mtx_Mul(RefMtx44 *dst, RefMtx44 *a, RefMtx44 *b) {
 
 /* 0x120230: four 128-bit moves, all loaded first. */
 void Ref_Mtx_Copy(RefMtx44 *dst, RefMtx44 *src) {
+#if defined(__3DS__) && defined(SC_VU0_FAST_IEEE)
+    if (dst != src) {
+        memmove(dst, src, sizeof(RefMtx44));
+    }
+    return;
+#endif
     ee_lq(T0, src);                        /* 120230  lq t0, 0x0(a1) */
     ee_lq(T1, AT(src, 0x10));              /* 120234  lq t1, 0x10(a1) */
     ee_lq(T2, AT(src, 0x20));              /* 120238  lq t2, 0x20(a1) */
@@ -1645,6 +1675,18 @@ void Ref_Mtx_Copy(RefMtx44 *dst, RefMtx44 *src) {
 
 /* 0x120258: transpose (bit moves only), all loaded first. */
 void Ref_Mtx_Transpose(RefMtx44 *dst, RefMtx44 *src) {
+#if defined(__3DS__) && defined(SC_VU0_FAST_IEEE)
+    uint32_t s[4][4], d[4][4];
+    int i, j;
+    memcpy(s, src, sizeof(s));
+    for (i = 0; i < 4; i++) {
+        for (j = 0; j < 4; j++) {
+            d[i][j] = s[j][i];
+        }
+    }
+    memcpy(dst, d, sizeof(d));
+    return;
+#endif
     ee_lq(T0, src);                        /* 120258  lq t0, 0x0(a1) */
     ee_lq(T1, AT(src, 0x10));              /* 12025C  lq t1, 0x10(a1) */
     ee_lq(T2, AT(src, 0x20));              /* 120260  lq t2, 0x20(a1) */
@@ -1669,6 +1711,22 @@ void Ref_Mtx_Transpose(RefMtx44 *dst, RefMtx44 *src) {
  *   dst.row3 = (0 - s.x, 0 - s.y, 0 - s.z, t.w)
  * Everything is loaded before anything is stored. */
 void Ref_Mtx_InverseRT(RefMtx44 *dst, RefMtx44 *src) {
+#if defined(__3DS__) && defined(SC_VU0_FAST_IEEE)
+    float s[4][4], d[4][4];
+    memcpy(s, src, sizeof(s));
+    d[0][0] = s[0][0]; d[0][1] = s[1][0]; d[0][2] = s[2][0]; d[0][3] = 0.0f;
+    d[1][0] = s[0][1]; d[1][1] = s[1][1]; d[1][2] = s[2][1]; d[1][3] = 0.0f;
+    d[2][0] = s[0][2]; d[2][1] = s[1][2]; d[2][2] = s[2][2]; d[2][3] = 0.0f;
+    {
+        float tx = s[3][0], ty = s[3][1], tz = s[3][2];
+        d[3][0] = -((d[0][0] * tx + d[1][0] * ty) + d[2][0] * tz);
+        d[3][1] = -((d[0][1] * tx + d[1][1] * ty) + d[2][1] * tz);
+        d[3][2] = -((d[0][2] * tx + d[1][2] * ty) + d[2][2] * tz);
+        d[3][3] = s[3][3];
+    }
+    memcpy(dst, d, sizeof(d));
+    return;
+#endif
     ee_lq(T0, src);                        /* 1202A0  lq t0, 0x0(a1) */
     ee_lq(T1, AT(src, 0x10));              /* 1202A4  lq t1, 0x10(a1) */
     ee_lq(T2, AT(src, 0x20));              /* 1202A8  lq t2, 0x20(a1) */
@@ -1701,6 +1759,20 @@ void Ref_Mtx_InverseRT(RefMtx44 *dst, RefMtx44 *src) {
  * (so x' = x c - y s, y' = x s + y c, z' = z * 1, w' = w * 1, each with its zero terms added in that order).
  * All rows are loaded before any is stored. */
 void Ref_Mtx_RotateZ(RefMtx44 *dst, RefMtx44 *src, float angle) {
+#if defined(__3DS__) && defined(SC_VU0_FAST_IEEE)
+    float sn = sinf(angle), cs = cosf(angle);
+    float s[4][4];
+    int i;
+    memcpy(s, src, sizeof(s));
+    for (i = 0; i < 4; i++) {
+        float x = s[i][0], y = s[i][1];
+        dst->r[i].f[0] = x * cs - y * sn;
+        dst->r[i].f[1] = x * sn + y * cs;
+        dst->r[i].f[2] = s[i][2];
+        dst->r[i].f[3] = s[i][3];
+    }
+    return;
+#endif
     Ref_Vu0_SinCos(angle);                 /* 12030C  jal Vu0_SinCos */
     op_lqc2(4, src);                       /* 120318  lqc2 vf4, 0x0(a1) */
     op_lqc2(5, AT(src, 0x10));             /* 12031C  lqc2 vf5, 0x10(a1) */
@@ -1737,6 +1809,20 @@ void Ref_Mtx_RotateZ(RefMtx44 *dst, RefMtx44 *src, float angle) {
 /* 0x120398: A = (0, 0 + c, 0 + s, 0); B = (0, 0 - s, 0 + c, 0); dst.row = ((vf3 * r.x + A * r.y) + B * r.z) + vf0 * r.w
  * (y' = y c - z s, z' = y s + z c). */
 void Ref_Mtx_RotateX(RefMtx44 *dst, RefMtx44 *src, float angle) {
+#if defined(__3DS__) && defined(SC_VU0_FAST_IEEE)
+    float sn = sinf(angle), cs = cosf(angle);
+    float s[4][4];
+    int i;
+    memcpy(s, src, sizeof(s));
+    for (i = 0; i < 4; i++) {
+        float y = s[i][1], z = s[i][2];
+        dst->r[i].f[0] = s[i][0];
+        dst->r[i].f[1] = y * cs - z * sn;
+        dst->r[i].f[2] = y * sn + z * cs;
+        dst->r[i].f[3] = s[i][3];
+    }
+    return;
+#endif
     Ref_Vu0_SinCos(angle);                 /* 12039C  jal Vu0_SinCos */
     op_lqc2(4, src);                       /* 1203A8  lqc2 vf4, 0x0(a1) */
     op_lqc2(5, AT(src, 0x10));             /* 1203AC  lqc2 vf5, 0x10(a1) */
@@ -1773,6 +1859,20 @@ void Ref_Mtx_RotateX(RefMtx44 *dst, RefMtx44 *src, float angle) {
 /* 0x120428: A = (0 + c, 0, 0 - s, 0); B = (0 + s, 0, 0 + c, 0); dst.row = ((A * r.x + vf2 * r.y) + B * r.z) + vf0 * r.w
  * (x' = x c + z s, z' = z c - x s). */
 void Ref_Mtx_RotateY(RefMtx44 *dst, RefMtx44 *src, float angle) {
+#if defined(__3DS__) && defined(SC_VU0_FAST_IEEE)
+    float sn = sinf(angle), cs = cosf(angle);
+    float s[4][4];
+    int i;
+    memcpy(s, src, sizeof(s));
+    for (i = 0; i < 4; i++) {
+        float x = s[i][0], z = s[i][2];
+        dst->r[i].f[0] = x * cs + z * sn;
+        dst->r[i].f[1] = s[i][1];
+        dst->r[i].f[2] = z * cs - x * sn;
+        dst->r[i].f[3] = s[i][3];
+    }
+    return;
+#endif
     Ref_Vu0_SinCos(angle);                 /* 12042C  jal Vu0_SinCos */
     op_lqc2(4, src);                       /* 120438  lqc2 vf4, 0x0(a1) */
     op_lqc2(5, AT(src, 0x10));             /* 12043C  lqc2 vf5, 0x10(a1) */
@@ -2049,6 +2149,14 @@ void Ref_Vu0Cur_Init(void) {
 
 /* 0x120A98: rows = vf3, vf2, vf1, vf0. */
 void Ref_Vu0Cur_LoadIdentity(void) {
+#if defined(__3DS__) && defined(SC_VU0_FAST_IEEE)
+    static const RefMtx44 id = {{{{0x3F800000u, 0u, 0u, 0u}},
+                                 {{0u, 0x3F800000u, 0u, 0u}},
+                                 {{0u, 0u, 0x3F800000u, 0u}},
+                                 {{0u, 0u, 0u, 0x3F800000u}}}};
+    memcpy(&gRefVu0.vf[16], &id, sizeof(id));
+    return;
+#endif
     op_vmove(M_XYZW, 16, 3);               /* 120A98  vmove.xyzw vf16, vf3 */
     op_vmove(M_XYZW, 17, 2);               /* 120A9C  vmove.xyzw vf17, vf2 */
     op_vmove(M_XYZW, 18, 1);               /* 120AA0  vmove.xyzw vf18, vf1 */
@@ -2058,6 +2166,15 @@ void Ref_Vu0Cur_LoadIdentity(void) {
 /* 0x120AB0: memory[vi15] = row 0, [vi15 + 1] = row 1, [+2] = row 2, [+3] = row 3; vi15 += 4. No overflow check:
  * the address wraps after 64 matrices. */
 void Ref_Vu0Cur_Push(void) {
+#if defined(__3DS__) && defined(SC_VU0_FAST_IEEE)
+    uint32_t sp = (uint32_t)gRefVu0.vi[15];
+    gRefVu0.mem[(sp + 0u) & 0xFFu] = gRefVu0.vf[16];
+    gRefVu0.mem[(sp + 1u) & 0xFFu] = gRefVu0.vf[17];
+    gRefVu0.mem[(sp + 2u) & 0xFFu] = gRefVu0.vf[18];
+    gRefVu0.mem[(sp + 3u) & 0xFFu] = gRefVu0.vf[19];
+    gRefVu0.vi[15] = (uint16_t)(sp + 4u);
+    return;
+#endif
     op_vsqi(16, 15);                       /* 120AB0  vsqi.xyzw vf16, (vi15++) */
     op_vsqi(17, 15);                       /* 120AB4  vsqi.xyzw vf17, (vi15++) */
     op_vsqi(18, 15);                       /* 120AB8  vsqi.xyzw vf18, (vi15++) */
@@ -2066,6 +2183,15 @@ void Ref_Vu0Cur_Push(void) {
 
 /* 0x120AC8: row 3 = memory[--vi15], then rows 2, 1, 0. No underflow check. */
 void Ref_Vu0Cur_Pop(void) {
+#if defined(__3DS__) && defined(SC_VU0_FAST_IEEE)
+    uint32_t sp = (uint32_t)gRefVu0.vi[15] - 4u;
+    gRefVu0.vf[16] = gRefVu0.mem[(sp + 0u) & 0xFFu];
+    gRefVu0.vf[17] = gRefVu0.mem[(sp + 1u) & 0xFFu];
+    gRefVu0.vf[18] = gRefVu0.mem[(sp + 2u) & 0xFFu];
+    gRefVu0.vf[19] = gRefVu0.mem[(sp + 3u) & 0xFFu];
+    gRefVu0.vi[15] = (uint16_t)sp;
+    return;
+#endif
     op_vlqd(19, 15);                       /* 120AC8  vlqd.xyzw vf19, (--vi15) */
     op_vlqd(18, 15);                       /* 120ACC  vlqd.xyzw vf18, (--vi15) */
     op_vlqd(17, 15);                       /* 120AD0  vlqd.xyzw vf17, (--vi15) */
@@ -2110,6 +2236,10 @@ void Ref_Vu0Cur_ClearTrans(void) {
 
 /* 0x120B80: current = m. */
 void Ref_Vu0Cur_LoadMtx(RefMtx44 *m) {
+#if defined(__3DS__) && defined(SC_VU0_FAST_IEEE)
+    memcpy(&gRefVu0.vf[16], m, sizeof(RefMtx44));
+    return;
+#endif
     op_lqc2(16, m);                        /* 120B80  lqc2 vf16, 0x0(a0) */
     op_lqc2(17, AT(m, 0x10));              /* 120B84  lqc2 vf17, 0x10(a0) */
     op_lqc2(18, AT(m, 0x20));              /* 120B88  lqc2 vf18, 0x20(a0) */
@@ -2118,6 +2248,10 @@ void Ref_Vu0Cur_LoadMtx(RefMtx44 *m) {
 
 /* 0x120B98: m = current. */
 void Ref_Vu0Cur_StoreMtx(RefMtx44 *m) {
+#if defined(__3DS__) && defined(SC_VU0_FAST_IEEE)
+    memcpy(m, &gRefVu0.vf[16], sizeof(RefMtx44));
+    return;
+#endif
     op_sqc2(16, m);                        /* 120B98  sqc2 vf16, 0x0(a0) */
     op_sqc2(17, AT(m, 0x10));              /* 120B9C  sqc2 vf17, 0x10(a0) */
     op_sqc2(18, AT(m, 0x20));              /* 120BA0  sqc2 vf18, 0x20(a0) */
@@ -2150,12 +2284,22 @@ void Ref_Vu0Cur_SetTrans(RefVec4 *v) {
 
 /* 0x120C18: row 3 xyz += v xyz; row 3 w untouched. Leaves vf4 = v. */
 void Ref_Vu0Cur_Translate(RefVec4 *v) {
+#if defined(__3DS__) && defined(SC_VU0_FAST_IEEE)
+    gRefVu0.vf[19].f[0] += v->f[0];
+    gRefVu0.vf[19].f[1] += v->f[1];
+    gRefVu0.vf[19].f[2] += v->f[2];
+    return;
+#endif
     op_lqc2(4, v);                         /* 120C18  lqc2 vf4, 0x0(a0) */
     op_vadd(M_XYZ, 19, 19, 4);             /* 120C20  vadd.xyz vf19, vf19, vf4 */
 }
 
 /* 0x120C28: row 3 = ((row0 * v.x + row1 * v.y) + row2 * v.z) + row3 * v.w, four components (v.w is used). */
 void Ref_Vu0Cur_TranslateLocal(RefVec4 *v) {
+#if defined(__3DS__) && defined(SC_VU0_FAST_IEEE)
+    Ref_Mtx_TranslateLocal((RefMtx44 *)&gRefVu0.vf[16], (RefMtx44 *)&gRefVu0.vf[16], v);
+    return;
+#endif
     op_lqc2(4, v);                         /* 120C28  lqc2 vf4, 0x0(a0) */
     op_vmulabc(M_XYZW, 16, 4, X);          /* 120C2C  vmulax.xyzw ACC, vf16, vf4x */
     op_vmaddabc(M_XYZW, 17, 4, Y);         /* 120C30  vmadday.xyzw ACC, vf17, vf4y */
@@ -2166,6 +2310,10 @@ void Ref_Vu0Cur_TranslateLocal(RefVec4 *v) {
 /* 0x120C40: old = current; current.row[i] = ((old.row0 * m[i].x + old.row1 * m[i].y) + old.row2 * m[i].z) +
  * old.row3 * m[i].w: Mtx_Mul(current, current, m). */
 void Ref_Vu0Cur_MulMtx(RefMtx44 *m) {
+#if defined(__3DS__) && defined(SC_VU0_FAST_IEEE)
+    Ref_Mtx_Mul((RefMtx44 *)&gRefVu0.vf[16], (RefMtx44 *)&gRefVu0.vf[16], m);
+    return;
+#endif
     op_lqc2(4, m);                         /* 120C40  lqc2 vf4, 0x0(a0) */
     op_lqc2(5, AT(m, 0x10));               /* 120C44  lqc2 vf5, 0x10(a0) */
     op_lqc2(6, AT(m, 0x20));               /* 120C48  lqc2 vf6, 0x20(a0) */
@@ -2195,6 +2343,10 @@ void Ref_Vu0Cur_MulMtx(RefMtx44 *m) {
 /* 0x120CA8: current.row[i] = ((m.row0 * cur[i].x + m.row1 * cur[i].y) + m.row2 * cur[i].z) + m.row3 * cur[i].w:
  * Mtx_Mul(current, m, current). */
 void Ref_Vu0Cur_MulMtxRev(RefMtx44 *m) {
+#if defined(__3DS__) && defined(SC_VU0_FAST_IEEE)
+    Ref_Mtx_Mul((RefMtx44 *)&gRefVu0.vf[16], m, (RefMtx44 *)&gRefVu0.vf[16]);
+    return;
+#endif
     op_lqc2(4, m);                         /* 120CA8  lqc2 vf4, 0x0(a0) */
     op_lqc2(5, AT(m, 0x10));               /* 120CAC  lqc2 vf5, 0x10(a0) */
     op_lqc2(6, AT(m, 0x20));               /* 120CB0  lqc2 vf6, 0x20(a0) */
@@ -2219,6 +2371,10 @@ void Ref_Vu0Cur_MulMtxRev(RefMtx44 *m) {
 
 /* 0x120D00: transpose in place (bit moves). */
 void Ref_Vu0Cur_Transpose(void) {
+#if defined(__3DS__) && defined(SC_VU0_FAST_IEEE)
+    Ref_Mtx_Transpose((RefMtx44 *)&gRefVu0.vf[16], (RefMtx44 *)&gRefVu0.vf[16]);
+    return;
+#endif
     op_qmfc2(T0, 16);                      /* 120D00  qmfc2.ni t0, vf16 */
     op_qmfc2(T1, 17);                      /* 120D04  qmfc2.ni t1, vf17 */
     op_qmfc2(T2, 18);                      /* 120D08  qmfc2.ni t2, vf18 */
@@ -2239,6 +2395,10 @@ void Ref_Vu0Cur_Transpose(void) {
 
 /* 0x120D48: Mtx_InverseRT in place (same arithmetic). */
 void Ref_Vu0Cur_InverseRT(void) {
+#if defined(__3DS__) && defined(SC_VU0_FAST_IEEE)
+    Ref_Mtx_InverseRT((RefMtx44 *)&gRefVu0.vf[16], (RefMtx44 *)&gRefVu0.vf[16]);
+    return;
+#endif
     op_qmfc2(T0, 16);                      /* 120D48  qmfc2.ni t0, vf16 */
     op_qmfc2(T1, 17);                      /* 120D4C  qmfc2.ni t1, vf17 */
     op_qmfc2(T2, 18);                      /* 120D50  qmfc2.ni t2, vf18 */
@@ -2267,6 +2427,10 @@ void Ref_Vu0Cur_InverseRT(void) {
 
 /* 0x120DB0: Mtx_RotateZ on the current matrix, row by row in place. */
 void Ref_Vu0Cur_RotateZ(float angle) {
+#if defined(__3DS__) && defined(SC_VU0_FAST_IEEE)
+    Ref_Mtx_RotateZ((RefMtx44 *)&gRefVu0.vf[16], (RefMtx44 *)&gRefVu0.vf[16], angle);
+    return;
+#endif
     Ref_Vu0_SinCos(angle);                 /* 120DB4  jal Vu0_SinCos */
     op_vsub(M_ZW, 8, 0, 0);                /* 120DC0  vsub.zw vf8, vf0, vf0 */
     op_vaddbc(M_X, 8, 0, 12, Y);           /* 120DC4  vaddy.x vf8, vf0, vf12y */
@@ -2294,6 +2458,10 @@ void Ref_Vu0Cur_RotateZ(float angle) {
 
 /* 0x120E20: Mtx_RotateX on the current matrix. */
 void Ref_Vu0Cur_RotateX(float angle) {
+#if defined(__3DS__) && defined(SC_VU0_FAST_IEEE)
+    Ref_Mtx_RotateX((RefMtx44 *)&gRefVu0.vf[16], (RefMtx44 *)&gRefVu0.vf[16], angle);
+    return;
+#endif
     Ref_Vu0_SinCos(angle);                 /* 120E24  jal Vu0_SinCos */
     op_vsub(M_XW, 8, 0, 0);                /* 120E30  vsub.xw vf8, vf0, vf0 */
     op_vaddbc(M_Y, 8, 0, 12, Y);           /* 120E34  vaddy.y vf8, vf0, vf12y */
@@ -2321,6 +2489,10 @@ void Ref_Vu0Cur_RotateX(float angle) {
 
 /* 0x120E90: Mtx_RotateY on the current matrix. */
 void Ref_Vu0Cur_RotateY(float angle) {
+#if defined(__3DS__) && defined(SC_VU0_FAST_IEEE)
+    Ref_Mtx_RotateY((RefMtx44 *)&gRefVu0.vf[16], (RefMtx44 *)&gRefVu0.vf[16], angle);
+    return;
+#endif
     Ref_Vu0_SinCos(angle);                 /* 120E94  jal Vu0_SinCos */
     op_vsub(M_YW, 8, 0, 0);                /* 120EA0  vsub.yw vf8, vf0, vf0 */
     op_vaddbc(M_X, 8, 0, 12, Y);           /* 120EA4  vaddy.x vf8, vf0, vf12y */
@@ -2387,6 +2559,17 @@ void Ref_Vu0Cur_RotateZXYTranslate(RefVec4 *angles, RefVec4 *pos) {
 
 /* 0x120FC8: out = ((row0 * v.x + row1 * v.y) + row2 * v.z) + row3 * v.w, four components. */
 void Ref_Vu0Cur_MulVec4(RefVec4 *out, RefVec4 *v) {
+#if defined(__3DS__) && defined(SC_VU0_FAST_IEEE)
+    float vx = v->f[0], vy = v->f[1], vz = v->f[2], vw = v->f[3];
+    const RefVec4 *m = &gRefVu0.vf[16];
+    RefVec4 r;
+    r.f[0] = ((m[0].f[0] * vx + m[1].f[0] * vy) + m[2].f[0] * vz) + m[3].f[0] * vw;
+    r.f[1] = ((m[0].f[1] * vx + m[1].f[1] * vy) + m[2].f[1] * vz) + m[3].f[1] * vw;
+    r.f[2] = ((m[0].f[2] * vx + m[1].f[2] * vy) + m[2].f[2] * vz) + m[3].f[2] * vw;
+    r.f[3] = ((m[0].f[3] * vx + m[1].f[3] * vy) + m[2].f[3] * vz) + m[3].f[3] * vw;
+    *out = r;
+    return;
+#endif
     op_lqc2(4, v);                         /* 120FC8  lqc2 vf4, 0x0(a1) */
     op_vmulabc(M_XYZW, 16, 4, X);          /* 120FCC  vmulax.xyzw ACC, vf16, vf4x */
     op_vmaddabc(M_XYZW, 17, 4, Y);         /* 120FD0  vmadday.xyzw ACC, vf17, vf4y */
@@ -2397,6 +2580,17 @@ void Ref_Vu0Cur_MulVec4(RefVec4 *out, RefVec4 *v) {
 
 /* 0x120FE8: the same sum for x, y, z; out.w = v.w (the register still holds v). */
 void Ref_Vu0Cur_MulVec3(RefVec4 *out, RefVec4 *v) {
+#if defined(__3DS__) && defined(SC_VU0_FAST_IEEE)
+    float vx = v->f[0], vy = v->f[1], vz = v->f[2], vw = v->f[3];
+    const RefVec4 *m = &gRefVu0.vf[16];
+    RefVec4 r;
+    r.f[0] = ((m[0].f[0] * vx + m[1].f[0] * vy) + m[2].f[0] * vz) + m[3].f[0] * vw;
+    r.f[1] = ((m[0].f[1] * vx + m[1].f[1] * vy) + m[2].f[1] * vz) + m[3].f[1] * vw;
+    r.f[2] = ((m[0].f[2] * vx + m[1].f[2] * vy) + m[2].f[2] * vz) + m[3].f[2] * vw;
+    r.u[3] = v->u[3];
+    *out = r;
+    return;
+#endif
     op_lqc2(4, v);                         /* 120FE8  lqc2 vf4, 0x0(a1) */
     op_vmulabc(M_XYZW, 16, 4, X);          /* 120FEC  vmulax.xyzw ACC, vf16, vf4x */
     op_vmaddabc(M_XYZW, 17, 4, Y);         /* 120FF0  vmadday.xyzw ACC, vf17, vf4y */
