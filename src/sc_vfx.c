@@ -21,17 +21,24 @@
 #define OT_SLOT_COUNT   (OT_Z_SLOTS + 2u)
 #define OT_LAYER_COUNT  2u
 #define OT_ENTRY_COUNT  (OT_SLOT_COUNT * OT_LAYER_COUNT)
-#define OT_PRIM_BUF_SZ    0x73000u
-#define OT_SOFT_PKT_BYTES (24u * 1024u) /* ~180-200 packets max: smooths 30 FPS frametimes */
-#define OT_DRAW_BUDGET_TICKS (3200u * 268u) /* ~3.2 ms hard CPU budget for BtlTaskList_Draw */
-#define OT_MAX_TRIS       512u
-#define OT_MAX_VERTS      (OT_MAX_TRIS * 3u)
-#define OT_MAX_BATCHES    128u
+#define OT_PRIM_BUF_SZ         0x73000u
+#define OT_COMBAT_PKT_BYTES    (40u * 1024u) /* Never starve Kamehameha/beams (~350-400 pkts) */
+#define OT_STAGE_PKT_BYTES     (18u * 1024u) /* Tight cap for ambient stage layer 0 */
+#define OT_COMBAT_BUDGET_TICKS (8000u * 268u) /* ~8.0 ms runaway guard for combat layers 1..4 */
+#define OT_STAGE_BUDGET_TICKS  (2000u * 268u) /* ~2.0 ms cumulative ceiling for ambient layer 0 */
+#define OT_MAX_TRIS            768u
+#define OT_MAX_VERTS           (OT_MAX_TRIS * 3u)
+#define OT_MAX_BATCHES         128u
+#define OT_TEX_CACHE_SIZE      32u
+#define SURF_MAX_TRIS          1024u
+#define SURF_MAX_VERTS         (SURF_MAX_TRIS * 3u)
+#define SURF_MAX_BATCHES       32u
 
 enum {
     OT_BLEND_ALPHA = 0,
     OT_BLEND_ADD   = 1,
-    OT_BLEND_SUB   = 2
+    OT_BLEND_SUB   = 2,
+    OT_BLEND_MUL   = 3
 };
 
 typedef struct ScOtPrim {
@@ -73,13 +80,18 @@ extern void *gEftBoltPool;
 extern void *gBtlScene;
 extern void *gBtlCamView;
 extern void *gEftVram;
+extern void *gEftSurf;
 extern uint32_t *gOtCur;
 extern void *gOtFirst;
 extern void *gOtZ;
 extern void *gOtLast;
 extern void *gScOtSoftLimit;
+extern char D_002C35B8[]; /* EftSurf task class (software PS2 water surface projector) */
 extern void EftGfx_UpdateClipPlanes(void);
 extern void BtlTaskList_Draw(void *list);
+extern int32_t BtlStage_GetWaterLevel(float *out);
+extern const void *BtlStage_GetList90(void);
+extern float EftStage_GetTintScale(void);
 extern int32_t BattleSide_GetObjId(int32_t side);
 extern int32_t EftCharge_IsActive(int32_t obj_id);
 extern int32_t BtlCharApi_GetAuraType(int32_t obj_id);
@@ -105,6 +117,18 @@ static ScStageVertex *g_ot_vbo = NULL;
 static ScOtBatch g_ot_batches[OT_MAX_BATCHES];
 static uint32_t g_ot_nbatches = 0u;
 static uint32_t g_ot_vcount = 0u;
+
+static ScStageVertex *g_surf_vbo = NULL;
+static ScOtBatch g_surf_batches[SURF_MAX_BATCHES];
+static const void *g_surf_bat_pix[SURF_MAX_BATCHES];
+static const void *g_surf_bat_clut[SURF_MAX_BATCHES];
+static uint32_t g_surf_nbatches = 0u;
+static uint32_t g_surf_vcount = 0u;
+static const void *g_surf_cached_file = NULL;
+static int g_surf_has_scroll = 0;
+
+static C3D_Tex *vfx_resolve_ot_tex(uint64_t tex0);
+static void vfx_begin_ot_tex_cache_frame(void);
 
 void sc_vfx_get_stats(ScVfxStats *out) {
     if (out != NULL) {
@@ -215,6 +239,13 @@ void sc_vfx_free(void) {
         linearFree(g_ot_vbo);
         g_ot_vbo = NULL;
     }
+    if (g_surf_vbo != NULL) {
+        linearFree(g_surf_vbo);
+        g_surf_vbo = NULL;
+    }
+    g_surf_cached_file = NULL;
+    g_surf_nbatches = 0u;
+    g_surf_vcount = 0u;
     if (g_aura_tex_ok) {
         sc_tex_pack_free(&g_aura_tex);
         g_aura_tex_ok = 0;
@@ -344,10 +375,229 @@ static void read_bt3_aura_rgb(int32_t aura_type, uint8_t *r, uint8_t *g, uint8_t
     }
 }
 
+static uint8_t ps2_surf_ch(float v) {
+    float scaled = v * 2.0f;
+    if (scaled <= 0.0f) return 0u;
+    if (scaled >= 255.0f) return 255u;
+    return (uint8_t)scaled;
+}
+
+/* Hardware PICA200 renderer for BT3 EftSurf water/lake surfaces (~0.05 ms vs ~7 ms PS2 CPU loop). */
+static uint32_t draw_eft_surf_3d(const C3D_Mtx *mvp_world, int u_mvp_loc) {
+    if (gEftSurf == NULL) {
+        g_surf_cached_file = NULL;
+        return 0u;
+    }
+    const uint8_t *surf = (const uint8_t *)gEftSurf;
+    const uint8_t *file = *(const uint8_t *const *)(surf + 0x0004u);
+    if (file == NULL) {
+        g_surf_cached_file = NULL;
+        return 0u;
+    }
+    int32_t version = *(const int32_t *)(file + 0x04u);
+    int32_t tex_count = *(const int32_t *)(file + 0x10u);
+    const uint8_t *file_texs = *(const uint8_t *const *)(file + 0x14u);
+    int32_t mesh_count = *(const int32_t *)(file + 0x18u);
+    const uint8_t *meshes = *(const uint8_t *const *)(file + 0x1Cu);
+    if (version != 4 || mesh_count <= 0 || meshes == NULL) {
+        return 0u;
+    }
+
+    if (g_surf_vbo == NULL) {
+        g_surf_vbo = (ScStageVertex *)linearAlloc(SURF_MAX_VERTS * sizeof(ScStageVertex));
+        if (g_surf_vbo == NULL) {
+            return 0u;
+        }
+    }
+
+    int stage_changed = (g_surf_cached_file != (const void *)file);
+    if (stage_changed) {
+        g_surf_cached_file = (const void *)file;
+        g_surf_has_scroll = 0;
+    }
+
+    int need_rebuild = stage_changed || (g_surf_has_scroll && (g_vfx_anim_frame & 1u) == 0u);
+    if (need_rebuild) {
+        const float *rt_color_a = (const float *)(surf + 0x12C0u);
+        const float *rt_color_b = (const float *)(surf + 0x12D0u);
+        float bright = EftStage_GetTintScale();
+        if (bright <= 0.01f) {
+            bright = 1.0f;
+        }
+
+        g_surf_vcount = 0u;
+        g_surf_nbatches = 0u;
+        int any_scroll = 0;
+
+        for (int32_t mi = 0; mi < mesh_count && g_surf_vcount + 3u <= SURF_MAX_VERTS; ++mi) {
+            const uint8_t *m = meshes + (size_t)mi * 0x60u;
+            int32_t tex_idx = *(const int32_t *)(m + 0x00u);
+            int32_t tri_count = *(const int32_t *)(m + 0x04u);
+            const uint8_t *tris = *(const uint8_t *const *)(m + 0x08u);
+            float du = *(const float *)(m + 0x0Cu);
+            float dv = *(const float *)(m + 0x10u);
+            float mu = *(const float *)(m + 0x14u);
+            float mv = *(const float *)(m + 0x18u);
+            int32_t flags = *(const int32_t *)(m + 0x20u);
+
+            if ((flags & 0x60) != 0 || tri_count <= 0 || tris == NULL) {
+                continue; /* EFT_SURF_HIDDEN */
+            }
+
+            int is_wave = (flags & 0x80) != 0;
+            int is_reflect = (flags & 0x800) != 0;
+            if (is_wave || (!is_reflect && (du != 0.0f || dv != 0.0f))) {
+                any_scroll = 1;
+            }
+
+            /* Reflective ocean surfaces (EFT_SURF_REFLECT) use PS2's custom dynamic normal-map
+             * CLUT packet; shade them directly with the stage's authentic colorB/colorA tint on
+             * PICA200 (zero extra texture RAM, zero per-frame CLUT rebuilds). */
+            const void *pix_def = NULL;
+            const void *clut_def = NULL;
+            if (!is_reflect && file_texs != NULL && tex_idx >= 0 && tex_idx < tex_count) {
+                const void *ft = (const void *)(file_texs + (size_t)tex_idx * 0x40u);
+                pix_def = ft;
+                clut_def = ft;
+            }
+
+            uint8_t blend = (flags & 0x08) ? OT_BLEND_ADD : OT_BLEND_ALPHA;
+            float wave_ofs = is_wave ? (sinf(mu) * 0.05f) : 0.0f;
+
+            if (g_surf_nbatches == 0u ||
+                g_surf_bat_pix[g_surf_nbatches - 1u] != pix_def ||
+                g_surf_bat_clut[g_surf_nbatches - 1u] != clut_def ||
+                g_surf_batches[g_surf_nbatches - 1u].blend != blend) {
+                if (g_surf_nbatches >= SURF_MAX_BATCHES) {
+                    break;
+                }
+                uint32_t bi = g_surf_nbatches++;
+                g_surf_bat_pix[bi] = pix_def;
+                g_surf_bat_clut[bi] = clut_def;
+                g_surf_batches[bi].tex = NULL;
+                g_surf_batches[bi].start = (uint16_t)g_surf_vcount;
+                g_surf_batches[bi].count = 0u;
+                g_surf_batches[bi].blend = blend;
+            }
+            ScOtBatch *cur_bat = &g_surf_batches[g_surf_nbatches - 1u];
+
+            for (int32_t ti = 0; ti < tri_count && g_surf_vcount + 3u <= SURF_MAX_VERTS; ++ti) {
+                const uint8_t *tri = tris + (size_t)ti * 0x90u;
+                for (int k = 0; k < 3; ++k) {
+                    const uint8_t *v = tri + (size_t)k * 0x30u;
+                    const float *pos = (const float *)(v + 0x00u);
+                    const float *st  = (const float *)(v + 0x10u);
+                    const float *col = (const float *)(v + 0x20u);
+
+                    float u = st[0];
+                    float tv = st[1];
+                    if (is_wave) {
+                        u += (tv < 0.5f) ? wave_ofs : -wave_ofs;
+                        tv += mv;
+                    } else if (!is_reflect) {
+                        u += mu;
+                        tv += mv;
+                    }
+
+                    uint8_t cr, cg, cb, ca;
+                    if (is_reflect) {
+                        cr = clamp_u8_f((rt_color_b[0] * 0.85f + rt_color_a[0] * 0.35f) * bright);
+                        cg = clamp_u8_f((rt_color_b[1] * 0.85f + rt_color_a[1] * 0.35f) * bright);
+                        cb = clamp_u8_f((rt_color_b[2] * 0.85f + rt_color_a[2] * 0.35f) * bright);
+                        float a_f = (rt_color_a[3] > 20.0f ? rt_color_a[3] : 80.0f);
+                        if (a_f < 72.0f) a_f = 72.0f;
+                        if (a_f > 112.0f) a_f = 112.0f;
+                        ca = (uint8_t)a_f;
+                    } else {
+                        cr = ps2_surf_ch(col[0] * bright);
+                        cg = ps2_surf_ch(col[1] * bright);
+                        cb = ps2_surf_ch(col[2] * bright);
+                        ca = ps2_surf_ch(col[3]);
+                    }
+
+                    g_surf_vbo[g_surf_vcount++] = (ScStageVertex){
+                        pos[0], -pos[1], -pos[2], u, tv, cr, cg, cb, ca
+                    };
+                }
+                cur_bat->count += 3u;
+            }
+        }
+        g_surf_has_scroll = any_scroll;
+        if (g_surf_vcount > 0u) {
+            GSPGPU_FlushDataCache(g_surf_vbo, g_surf_vcount * sizeof(ScStageVertex));
+        }
+    }
+
+    if (g_surf_vcount == 0u) {
+        return 0u;
+    }
+
+    C3D_FVUnifMtx4x4(GPU_VERTEX_SHADER, u_mvp_loc, mvp_world);
+    C3D_DepthTest(true, GPU_GEQUAL, GPU_WRITE_COLOR);
+    C3D_AlphaTest(false, GPU_ALWAYS, 0);
+    C3D_CullFace(GPU_CULL_NONE);
+
+    C3D_BufInfo *buf = C3D_GetBufInfo();
+    BufInfo_Init(buf);
+    BufInfo_Add(buf, g_surf_vbo, sizeof(ScStageVertex), 3, 0x210);
+
+    C3D_Tex *bound_tex = (C3D_Tex *)1;
+    uint8_t cur_blend = 0xFFu;
+    int cur_textured = -1;
+
+    for (uint32_t i = 0u; i < g_surf_nbatches; ++i) {
+        const ScOtBatch *bat = &g_surf_batches[i];
+        if (bat->count == 0u) {
+            continue;
+        }
+        /* Keep surface texture stamped in cache each frame (O(1) with skip_hash=1). */
+        C3D_Tex *tex = (g_surf_bat_pix[i] != NULL)
+                           ? sc_menu_gfx_get_vfx_tex(g_surf_bat_pix[i], g_surf_bat_clut[i], 0u, 1)
+                           : NULL;
+        int want_tex = (tex != NULL);
+        if (want_tex != cur_textured) {
+            C3D_TexEnv *env = C3D_GetTexEnv(0);
+            C3D_TexEnvInit(env);
+            if (want_tex) {
+                C3D_TexEnvSrc(env, C3D_Both, GPU_TEXTURE0, GPU_PRIMARY_COLOR, 0);
+                C3D_TexEnvFunc(env, C3D_Both, GPU_MODULATE);
+            } else {
+                C3D_TexEnvSrc(env, C3D_Both, GPU_PRIMARY_COLOR, 0, 0);
+                C3D_TexEnvFunc(env, C3D_Both, GPU_REPLACE);
+            }
+            cur_textured = want_tex;
+        }
+        if (want_tex && tex != bound_tex) {
+            C3D_TexBind(0, tex);
+            bound_tex = tex;
+        }
+        if (bat->blend != cur_blend) {
+            if (bat->blend == OT_BLEND_ADD) {
+                C3D_AlphaBlend(GPU_BLEND_ADD, GPU_BLEND_ADD, GPU_SRC_ALPHA, GPU_ONE, GPU_SRC_ALPHA, GPU_ONE);
+            } else {
+                C3D_AlphaBlend(GPU_BLEND_ADD, GPU_BLEND_ADD,
+                               GPU_SRC_ALPHA, GPU_ONE_MINUS_SRC_ALPHA,
+                               GPU_SRC_ALPHA, GPU_ONE_MINUS_SRC_ALPHA);
+            }
+            cur_blend = bat->blend;
+        }
+        C3D_DrawArrays(GPU_TRIANGLES, (int)bat->start, (int)bat->count);
+    }
+
+    C3D_TexEnv *env = C3D_GetTexEnv(0);
+    C3D_TexEnvInit(env);
+    C3D_TexEnvSrc(env, C3D_Both, GPU_TEXTURE0, GPU_PRIMARY_COLOR, 0);
+    C3D_TexEnvFunc(env, C3D_Both, GPU_MODULATE);
+    return g_surf_vcount / 3u;
+}
+
 uint32_t sc_vfx_draw(const C3D_Mtx *mvp_world, const C3D_Mtx *view_world, int u_mvp_loc) {
     if (!g_vfx_tex_ok || g_vfx_vbo == NULL) {
         return 0u;
     }
+    vfx_begin_ot_tex_cache_frame();
+    uint32_t surf_tris = draw_eft_surf_3d(mvp_world, u_mvp_loc);
+
     g_vfx_vcount = 0u;
     g_vfx_nbatches = 0u;
     g_vfx_anim_frame++;
@@ -569,7 +819,7 @@ uint32_t sc_vfx_draw(const C3D_Mtx *mvp_world, const C3D_Mtx *view_world, int u_
     }
 
     if (g_vfx_vcount == 0u) {
-        return 0u;
+        return surf_tris;
     }
 
     GSPGPU_FlushDataCache(g_vfx_vbo, g_vfx_vcount * sizeof(ScStageVertex));
@@ -599,7 +849,7 @@ uint32_t sc_vfx_draw(const C3D_Mtx *mvp_world, const C3D_Mtx *view_world, int u_
                    GPU_SRC_ALPHA, GPU_ONE_MINUS_SRC_ALPHA,
                    GPU_SRC_ALPHA, GPU_ONE_MINUS_SRC_ALPHA);
 
-    return g_vfx_vcount / 3u;
+    return surf_tris + (g_vfx_vcount / 3u);
 }
 
 /* ---- Authentic BT3 OT (BtlTaskList_Draw) 2D screen-space GIF REGLIST decoder ---- */
@@ -701,10 +951,32 @@ static void ot_init_depth_mapping(const C3D_Mtx *ortho) {
     g_ot_z_max = (z0 > z1) ? z0 : z1;
 }
 
+typedef struct ScOtTexCacheEntry {
+    uint64_t tex0;
+    C3D_Tex *tex;
+    uint32_t gen;
+} ScOtTexCacheEntry;
+
+static ScOtTexCacheEntry g_ot_tex_cache[OT_TEX_CACHE_SIZE];
+static uint32_t g_ot_tex_gen = 0u;
+
+static void vfx_begin_ot_tex_cache_frame(void) {
+    g_ot_tex_gen++;
+    if (g_ot_tex_gen == 0u) {
+        memset(g_ot_tex_cache, 0, sizeof(g_ot_tex_cache));
+        g_ot_tex_gen = 1u;
+    }
+}
+
 /* Resolve a BT3 OT packet's GS TEX0_1/TEX0_2 against gEftVram into a real cached PICA200 texture. */
 static C3D_Tex *vfx_resolve_ot_tex(uint64_t tex0) {
     if (gEftVram == NULL || tex0 == 0ull) {
         return NULL;
+    }
+    uint32_t slot = (uint32_t)(tex0 ^ (tex0 >> 17) ^ (tex0 >> 37)) & (OT_TEX_CACHE_SIZE - 1u);
+    ScOtTexCacheEntry *ce = &g_ot_tex_cache[slot];
+    if (ce->gen == g_ot_tex_gen && ce->tex0 == tex0) {
+        return ce->tex;
     }
     const uint8_t *vram = (const uint8_t *)gEftVram;
     uint32_t count = *(const uint32_t *)(vram + 0x800u);
@@ -743,10 +1015,13 @@ static C3D_Tex *vfx_resolve_ot_tex(uint64_t tex0) {
             break;
         }
     }
-    if (pix_img == NULL) {
-        return NULL;
-    }
-    return sc_menu_gfx_get_vfx_tex(pix_img, clut_img != NULL ? clut_img : pix_img, csa, 1);
+    C3D_Tex *res = (pix_img != NULL)
+                       ? sc_menu_gfx_get_vfx_tex(pix_img, clut_img != NULL ? clut_img : pix_img, csa, 1)
+                       : NULL;
+    ce->tex0 = tex0;
+    ce->tex = res;
+    ce->gen = g_ot_tex_gen;
+    return res;
 }
 
 static void ot_decode_packet(const ScOtPrim *pkt, uint32_t layer, uint32_t slot) {
@@ -929,24 +1204,28 @@ uint32_t sc_vfx_draw_ot(const C3D_Mtx *ortho, int u_mvp_loc) {
         return 0u;
     }
 
-    /* Arm compact OT scratch with soft packet budget to prevent 500+ pkt spikes. */
+    /* Arm compact OT scratch: combat layers (1..4) get full budget so beams/Kamehameha never drop;
+     * ambient stage layer (0) gets only leftover headroom and skips EftSurf's software PS2 water mesh. */
     gOtFirst = &g_ot_slots[0];
     gOtZ = &g_ot_slots[1];
     gOtLast = &g_ot_slots[OT_Z_SLOTS + 1u];
     gOtCur = (uint32_t *)g_ot_pkt_buf;
-    gScOtSoftLimit = (void *)(g_ot_pkt_buf + OT_SOFT_PKT_BYTES);
+    gScOtSoftLimit = (void *)(g_ot_pkt_buf + OT_COMBAT_PKT_BYTES);
 
     u64 t0 = svcGetSystemTick();
     ((int32_t *)gBtlScene)[0x20 / 4] = 0; /* notFirstView = 0 */
     EftGfx_UpdateClipPlanes();
-    /* Draw combat VFX layers (1..4) BEFORE stage ambient particles (layer 0, e.g. water/steam)
-     * so stage particle storms never starve Ki attacks out of the OT budget. */
     static const uint32_t k_layer_order[5] = { 1u, 2u, 3u, 4u, 0u };
     void **layers = (void **)((uint8_t *)gBtlScene + 0x08u);
     for (uint32_t oi = 0u; oi < 5u; ++oi) {
         uint32_t li = k_layer_order[oi];
-        if ((void *)gOtCur >= gScOtSoftLimit || (svcGetSystemTick() - t0) >= OT_DRAW_BUDGET_TICKS) {
-            break;
+        u64 budget = (li == 0u) ? OT_STAGE_BUDGET_TICKS : OT_COMBAT_BUDGET_TICKS;
+        gScOtSoftLimit = (void *)(g_ot_pkt_buf + ((li == 0u) ? OT_STAGE_PKT_BYTES : OT_COMBAT_PKT_BYTES));
+        if ((void *)gOtCur >= gScOtSoftLimit || (svcGetSystemTick() - t0) >= budget) {
+            if (li == 0u) {
+                break;
+            }
+            continue;
         }
         uint8_t *t = (uint8_t *)layers[li];
         if (t == NULL) {
@@ -959,17 +1238,19 @@ uint32_t sc_vfx_draw_ot(const C3D_Mtx *ortho, int u_mvp_loc) {
         }
         void *child = *(void **)((uint8_t *)t + 0x24u);
         if (!(bits & 1u) && child != NULL) {
-            if (li == 3u) {
+            if (li == 3u || li == 0u) {
                 uint8_t *sub = *(uint8_t **)((uint8_t *)child + 0x04u); /* list->head */
                 uint32_t sidx = 0u;
                 while (sub != NULL) {
                     uint8_t *snext = *(uint8_t **)((uint8_t *)sub + 0x30u);
-                    if (sidx != 1u) {
-                        if ((void *)gOtCur >= gScOtSoftLimit || (svcGetSystemTick() - t0) >= OT_DRAW_BUDGET_TICKS) {
+                    void **scls = *(void ***)((uint8_t *)sub + 0x28u);
+                    int skip = (li == 3u && sidx == 1u) ||
+                               (li == 0u && scls == (void **)(void *)D_002C35B8);
+                    if (!skip) {
+                        if ((void *)gOtCur >= gScOtSoftLimit || (svcGetSystemTick() - t0) >= budget) {
                             break;
                         }
                         uint8_t sbits = sub[0];
-                        void **scls = *(void ***)((uint8_t *)sub + 0x28u);
                         if (scls != NULL && scls[5] != NULL && (sbits & 2u)) {
                             ((void (*)(void *))scls[5])(sub);
                         }
@@ -994,11 +1275,22 @@ uint32_t sc_vfx_draw_ot(const C3D_Mtx *ortho, int u_mvp_loc) {
     uint32_t pkts = 0u;
     g_ot_vcount = 0u;
     g_ot_nbatches = 0u;
+    int depth_mapped = 0;
     if (gOtCur != (uint32_t *)g_ot_pkt_buf) {
         ot_init_depth_mapping(ortho);
+        depth_mapped = 1;
         for (uint32_t s = 0u; s < OT_SLOT_COUNT; ++s) {
+            if (s + 4u < OT_SLOT_COUNT) {
+                __builtin_prefetch(&g_ot_slots[s + 4u], 0, 0);
+            }
+            ScOtSlot *slot = &g_ot_slots[s];
+            uintptr_t dirty = ((uintptr_t)slot->layer[0].tail ^ (uintptr_t)slot->layer[0].head) |
+                              ((uintptr_t)slot->layer[1].tail ^ (uintptr_t)slot->layer[1].head);
+            if (dirty == 0u) {
+                continue;
+            }
             for (uint32_t l = 0u; l < OT_LAYER_COUNT; ++l) {
-                ScOtEntry *e = &g_ot_slots[s].layer[l];
+                ScOtEntry *e = &slot->layer[l];
                 if (e->tail == e->head) {
                     continue;
                 }
@@ -1022,6 +1314,35 @@ uint32_t sc_vfx_draw_ot(const C3D_Mtx *ortho, int u_mvp_loc) {
     gOtZ = NULL;
     gOtLast = NULL;
     gOtCur = NULL;
+
+    /* Authentic BT3 underwater camera filter (GfxWater_Draw): multiplicative stage-colored
+     * tint (dst * src) so underwater scenes deepen into emerald/blue without washing out blacks. */
+    float water_y = 0.0f;
+    if (gBtlCamView != NULL && BtlStage_GetWaterLevel(&water_y)) {
+        float cam_y = *(const float *)((const uint8_t *)gBtlCamView + 0x224u);
+        if (water_y < cam_y) {
+            const uint8_t *ws = (const uint8_t *)BtlStage_GetList90();
+            uint8_t wr = 110u, wg = 205u, wb = 220u;
+            if (ws != NULL && (*(const uint32_t *)ws & 1u)) {
+                /* PS2 tint channels use 0x80 = 1.0x; scale to 0..225 for rich multiplicative tint. */
+                uint32_t r2 = ((uint32_t)ws[4] * 7u) >> 2;
+                uint32_t g2 = ((uint32_t)ws[5] * 7u) >> 2;
+                uint32_t b2 = ((uint32_t)ws[6] * 7u) >> 2;
+                wr = (uint8_t)(r2 < 56u ? 56u : (r2 > 224u ? 224u : r2));
+                wg = (uint8_t)(g2 < 56u ? 56u : (g2 > 224u ? 224u : g2));
+                wb = (uint8_t)(b2 < 56u ? 56u : (b2 > 224u ? 224u : b2));
+            }
+            if (!depth_mapped) {
+                ot_init_depth_mapping(ortho);
+            }
+            ScStageVertex q0 = {   0.0f,   0.0f, g_ot_z_front, 0.0f, 0.0f, wr, wg, wb, 255u };
+            ScStageVertex q1 = { 512.0f,   0.0f, g_ot_z_front, 0.0f, 0.0f, wr, wg, wb, 255u };
+            ScStageVertex q2 = { 512.0f, 448.0f, g_ot_z_front, 0.0f, 0.0f, wr, wg, wb, 255u };
+            ScStageVertex q3 = {   0.0f, 448.0f, g_ot_z_front, 0.0f, 0.0f, wr, wg, wb, 255u };
+            ot_push_tri(&q0, &q1, &q2, NULL, OT_BLEND_MUL);
+            ot_push_tri(&q0, &q2, &q3, NULL, OT_BLEND_MUL);
+        }
+    }
 
     g_vfx_stats.ot_pkts = pkts;
     g_vfx_stats.ot_tris = g_ot_vcount / 3u;
@@ -1069,6 +1390,8 @@ uint32_t sc_vfx_draw_ot(const C3D_Mtx *ortho, int u_mvp_loc) {
                 C3D_AlphaBlend(GPU_BLEND_ADD, GPU_BLEND_ADD, GPU_SRC_ALPHA, GPU_ONE, GPU_SRC_ALPHA, GPU_ONE);
             } else if (bat->blend == OT_BLEND_SUB) {
                 C3D_AlphaBlend(GPU_BLEND_REVERSE_SUBTRACT, GPU_BLEND_ADD, GPU_SRC_ALPHA, GPU_ONE, GPU_ZERO, GPU_ONE);
+            } else if (bat->blend == OT_BLEND_MUL) {
+                C3D_AlphaBlend(GPU_BLEND_ADD, GPU_BLEND_ADD, GPU_DST_COLOR, GPU_ZERO, GPU_ZERO, GPU_ONE);
             } else {
                 C3D_AlphaBlend(GPU_BLEND_ADD, GPU_BLEND_ADD,
                                GPU_SRC_ALPHA, GPU_ONE_MINUS_SRC_ALPHA,

@@ -303,7 +303,7 @@ typedef struct ChrGridCell {
 
 /* Stage grid: 6 columns of stage ids. */
 #define STGGRID_COLS 6
-#ifdef PORT /* the PC build adds stages from outside the disc, so the "locked"/"empty" markers move past them */
+#if defined(PORT) && !defined(__3DS__) /* the PC build adds stages from outside the disc, so the "locked"/"empty" markers move past them */
 #define STGGRID_ID_LOCKED 0x3E
 #define STGGRID_ID_EMPTY 0x3F
 #else
