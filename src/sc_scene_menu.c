@@ -32,7 +32,9 @@ static int menu_pad_hook(int32_t socket, uint8_t data[18]) {
     /* Dual-screen BT3 menu bottom UI + touch shortcuts matching the active screen. */
     int32_t cur_mode = sc_menu_bridge_get_mode();
     ScMenuBottomScreen bot_scr = SC_MENU_BOT_DUEL;
-    if (cur_mode == 1) {
+    if (gLogo != NULL) {
+        bot_scr = SC_MENU_BOT_PORT_INFO;
+    } else if (cur_mode == 1) {
         bot_scr = g_sc_title_copyright_phase ? SC_MENU_BOT_PORT_INFO : SC_MENU_BOT_TITLE;
     } else if (cur_mode == 39 || cur_mode == 40) {
         bot_scr = SC_MENU_BOT_CHARSEL;
@@ -332,7 +334,20 @@ void sc_scene_game_loop_run(void) {
     uint32_t unlocked_stages = 0u;
     sc_menu_bridge_sync_unlocks(SC_BASE_SD_DIR, &unlocked_fighters, &unlocked_stages);
     (void)sc_menu_bridge_load_save(SC_BASE_SD_DIR);
-    sc_menu_bridge_set_boot_mode(1); /* Boot from authentic BT3 Title Screen (mode 1 -> DuelMenu). */
+    sc_menu_bridge_set_boot_mode(1); /* Boot: FirstRun (6 logos + Opening Movie) -> Title Screen (mode 1). */
+    {
+        FILE *lfp = fopen(SC_SIM_SD_DIR "/pzs3us1/00473.bin", "rb");
+        if (lfp != NULL) {
+            fclose(lfp);
+            sc_menu_bridge_set_first_run(1);
+        } else {
+            FILE *vfp = fopen(SC_BASE_SD_DIR "/intro.scvid", "rb");
+            if (vfp != NULL) {
+                fclose(vfp);
+                sc_menu_bridge_set_boot_mode(2); /* No 0x1DA logos: play Opening Movie -> Title Screen. */
+            }
+        }
+    }
 
     if (g_sc_app.telemetry_enabled) {
         FILE *tfp = fopen(SC_BASE_SD_DIR "/live_telemetry.txt", "a");

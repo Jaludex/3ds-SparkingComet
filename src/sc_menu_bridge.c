@@ -47,6 +47,7 @@ static ScMenuBattleSelection g_sel;
 int32_t Sc_MenuModeEnabled(int32_t mode) {
     switch (mode) {
     case 1:  /* Title Screen (title.c) */
+    case 2:  /* Opening Movie (sc_video.c) */
     case 38: /* DuelMenu (duel_menu.c) */
     case 39: /* CharSel  (char_select.c) */
     case 40: /* TeamSel  (team_select.c) */
@@ -75,6 +76,20 @@ void sc_menu_bridge_set_boot_mode(int32_t mode) {
     flags &= ~SC_MPROG_FIRST_RUN;
     memcpy(gProgress + SC_PROG_OFS_FLAGS, &flags, sizeof(flags));
     memcpy(gProgress + SC_PROG_OFS_MODE, &mode, sizeof(mode));
+}
+
+void sc_menu_bridge_set_first_run(int enable) {
+    if (gProgress == NULL) {
+        return;
+    }
+    int32_t flags = 0;
+    memcpy(&flags, gProgress + SC_PROG_OFS_FLAGS, sizeof(flags));
+    if (enable) {
+        flags |= SC_MPROG_FIRST_RUN;
+    } else {
+        flags &= ~SC_MPROG_FIRST_RUN;
+    }
+    memcpy(gProgress + SC_PROG_OFS_FLAGS, &flags, sizeof(flags));
 }
 
 void sc_menu_bridge_sync_unlocks(const char *base_sd_dir,

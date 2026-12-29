@@ -66,6 +66,7 @@ extern void BattleSetup_Finish(void);
 extern int32_t Battle_Main(void);
 extern int32_t Progress_Main(int32_t arg);
 extern void *gDuelMenu;
+extern void *gLogo;
 extern void DuelMenu_Term(void);
 
 typedef struct ScBtlSeqView {
