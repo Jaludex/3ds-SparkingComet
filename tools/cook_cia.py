@@ -166,6 +166,43 @@ def _fit_rgba(im, w: int, h: int):
     return out
 
 
+def _crop_to_pow2(im, tw: int, th: int):
+    """Crop transparent margins and fill a power-of-2 RGBA texture; returns (tex, native_w, native_h)."""
+    from PIL import Image
+
+    bbox = im.getbbox()
+    if bbox:
+        im = im.crop(bbox)
+    cw, ch = im.size
+    return im.resize((tw, th), Image.Resampling.LANCZOS), cw, ch
+
+
+def _ps2_banner_plane(
+    name: str,
+    im,
+    tw: int,
+    th: int,
+    alpha_mode: str,
+    norm_x: float,
+    norm_y: float,
+    z: float,
+    global_scale: float = 0.84,
+) -> tuple:
+    """Place a PS2 512x448 Title Screen sprite in 3DS HOME 3D space preserving exact 400x240 proportions."""
+    import math
+
+    cam_y, cam_z = 1.0, 44.786
+    dz = cam_z - z
+    view_h = 2.0 * dz * math.tan(math.radians(15.0))
+    view_w = view_h * (400.0 / 240.0)
+    tex, cw, ch = _crop_to_pow2(im, tw, th)
+    pw = global_scale * (cw / 512.0) * view_w
+    ph = global_scale * (ch / 448.0) * view_h
+    cx = norm_x * (view_w * 0.5)
+    cy = cam_y + norm_y * (view_h * 0.5)
+    return (name, tex, alpha_mode, cx, cy, z, pw, ph)
+
+
 def build_bt3_3d_banner_cgfx(
     iso_path: pathlib.Path,
     out_cgfx: pathlib.Path,
@@ -187,22 +224,24 @@ def build_bt3_3d_banner_cgfx(
     layers = _extract_title_layers(iso_path, extracted_dir=extracted_dir, force=force)
     chars = layers["chars"]  # type: ignore[index]
 
-    # Authentic BT3 Title Screen layout in 3D depth (tighter character cluster + elliptical soft vignette on sky/clouds):
-    # Camera: pos=(0, 1, 44.786), yfov=30 deg, aspect=5:3 (at Z=0: X in [-20, 20], Y in [-11, 13]).
-    sky_vignette = _apply_ellipse_vignette(layers["sky"], rx=0.47, ry=0.45, feather=0.26)
-    clouds_vignette = _apply_ellipse_vignette(layers["cloud_front"].resize((256, 64)), rx=0.47, ry=0.46, feather=0.30)
+    # Authentic BT3 Title Screen layout in 3D depth preserving exact PS2 512x448 -> 400x240 proportions:
+    # Camera: pos=(0, 1, 44.786), yfov=30 deg, aspect=5:3.
+    sky_vignette = _apply_ellipse_vignette(layers["sky"], rx=0.48, ry=0.46, feather=0.22)
+    clouds_vignette = _apply_ellipse_vignette(layers["cloud_front"].resize((256, 64)), rx=0.48, ry=0.46, feather=0.26)
 
+    fg_zoom = 0.80
+    scale = 0.84 * fg_zoom
     plane_specs = [
-        ("sky_bg", sky_vignette, "BLEND", 0.0, 0.4, -8.5, 40.0, 22.0),
-        ("clouds_front", clouds_vignette, "BLEND", 0.0, -5.8, -4.5, 38.0, 8.5),
-        ("vegeta", _fit_rgba(chars[0], 128, 128), "MASK", -8.8, 3.0, -1.5, 10.6, 10.6),
-        ("piccolo", _fit_rgba(chars[4], 128, 128), "MASK", 8.2, 4.6, -1.5, 11.2, 11.2),
-        ("trunks", _fit_rgba(chars[5], 128, 128), "MASK", -8.6, -2.6, 1.5, 9.8, 9.8),
-        ("goten", _fit_rgba(chars[3], 128, 128), "MASK", 0.6, -2.6, 1.5, 10.0, 10.0),
-        ("gohan", _fit_rgba(chars[1], 128, 128), "MASK", -3.8, -3.2, 4.0, 12.0, 12.0),
-        ("bt3_logo", _fit_rgba(layers["logo"], 256, 128), "MASK", -0.4, 3.2, 6.5, 18.4, 9.2),
-        ("goku", _fit_rgba(chars[2], 128, 128), "MASK", 5.2, -2.0, 8.5, 14.5, 14.5),
-        ("dragonball", _fit_rgba(layers["orb"], 64, 64), "MASK", 3.0, -5.2, 11.0, 4.4, 4.4),
+        ("sky_bg", sky_vignette, "BLEND", 0.0, 1.0, -8.5, 45.0, 26.0),
+        ("clouds_front", clouds_vignette, "BLEND", 0.0, -4.8, -4.5, 44.0, 11.0),
+        _ps2_banner_plane("vegeta",     chars[0],       128, 128, "MASK", -0.60 * fg_zoom,  0.34 * fg_zoom, -1.5, scale),
+        _ps2_banner_plane("piccolo",    chars[4],       128, 128, "MASK",  0.54 * fg_zoom,  0.64 * fg_zoom, -1.5, scale),
+        _ps2_banner_plane("trunks",     chars[5],       128, 128, "MASK", -0.56 * fg_zoom, -0.22 * fg_zoom,  1.5, scale),
+        _ps2_banner_plane("gohan",      chars[1],       128, 256, "MASK", -0.26 * fg_zoom, -0.30 * fg_zoom,  2.8, scale),
+        _ps2_banner_plane("goten",      chars[3],       128, 128, "MASK",  0.04 * fg_zoom, -0.34 * fg_zoom,  4.5, scale),
+        _ps2_banner_plane("goku",       chars[2],       128, 256, "MASK",  0.48 * fg_zoom, -0.34 * fg_zoom,  6.5, scale),
+        _ps2_banner_plane("dragonball", layers["orb"],   64,  64, "MASK",  0.34 * fg_zoom, -0.66 * fg_zoom,  8.5, scale),
+        _ps2_banner_plane("bt3_logo",   layers["logo"], 256, 128, "MASK", -0.02 * fg_zoom,  0.30 * fg_zoom, 10.5, scale * 0.94),
     ]
 
     bin_buf = bytearray()
