@@ -84,14 +84,20 @@ Milestones follow a strict **kill-gate** discipline: each phase must pass its ob
 - [ ] **Kill gate:** Full-roster cooker completes cleanly from a legal USA ISO, any fighter/stage/BGM combination boots and plays at locked 30 FPS on Old 3DS within `< 5.5 MiB` VRAM and `< 52 MiB` FCRAM *(verified in Azahar across all 35 stages, 161 fighters + 188 costumes, 199 audio banks, 16,233 ADX voices, and 84 BGM tracks; worst-case VRAM `2.91 MiB / 5.50 MiB`, heaviest 8 matchups at `28.12–29.27 FPS`, `sim=3.77–8.35 ms`, `lin_free=3.77–4.47 MiB`; physical Old 3DS pass pending)*
 
 ## Phase 7 — Real-Hardware Performance, UDS UX & Pending Polish (Prioritized)
-1. **Old 3DS Performance Optimization Pass** *(paused until personal Old 3DS `live_telemetry.txt` is captured on `v0.2.3`; `v0.2.3` already runs at full 30 FPS on physical New 3DS XL)*
+1. **Old 3DS Performance Optimization Pass** *(deferred until physical Old 3DS hardware is available again; last Old 3DS test showed water rendering cleanly, with some remaining lag spikes; `v0.2.3` already runs at full 30 FPS on physical New 3DS XL)*
    - [ ] Capture `live_telemetry.txt` on physical Old 3DS (`telemetry.flag`) after `vu0_a`/`vu0_b` IEEE fast paths, `3×4` bone uniforms, `ibo_baked`, and outline removal
-   - [ ] If Old 3DS still dips below 30 FPS: optimize cold VFX texture decode spikes (`dec_us` 10–19 ms in `src/sc_menu_gfx.c` via fast T8/T4 Morton swizzle), profile `BtlChars_UpdateMain()` hotspots, and optionally expose an anime-outline toggle
-2. **Physical Hardware Kill Gates (Old 3DS / 2DS)**
+   - [ ] Optimize remaining lag spikes on Old 3DS (e.g., cold VFX texture decode spikes `dec_us` in `src/sc_menu_gfx.c` via fast T8/T4 Morton swizzle, `BtlChars_UpdateMain()` hotspots, and optional anime-outline toggle)
+2. **Physical Hardware Kill Gates (Old 3DS / 2DS)** *(deferred until hardware is available)*
    - [ ] 10-match stress test + transformations + `.cia` install (FBI) on physical Old 3DS (`< 64 KiB` memory drift, 10 min continuous `ndsp` audio, `< 52 MiB` FCRAM, full-roster check)
-   - [ ] Verify `v0.2.3` multiplicative underwater filter (`GfxWater_Draw`) on physical Old 3DS
+   - [x] Verify `v0.2.3` multiplicative underwater filter (`GfxWater_Draw`) on physical Old 3DS *(confirmed looking good on physical Old 3DS)*
    - [ ] 2-console physical 3DS `nwm:UDS` local wireless match (`0` desyncs)
 3. **Multiplayer & Cooker UX / Tooling**
+   - [ ] **Bugfix (UDS Crash):** Fix `SpuHeap_Alloc` (`fit == NULL`, `far = 0x4`) crash on both consoles when launching battle from `sc_scene_uds_lobby_run()` — `longjmp` out of `Progress_Main(0)` skips `Snd_UnloadBank(2)` and `MENU_ARC_FREE(gMenuArc0..11)` (`progress.c:229-241`)
+   - [ ] Add automated non-hardware UDS integration test coverage (e.g. `sc_scene_menu` UDS transition + `Snd_Init`/`SpuHeap` check in host/Azahar or dual-instance loopback) while physical consoles are unavailable
    - [ ] Replace the iterative L/R fighter & X/Y stage picker in `run_uds_lobby()` with authentic BT3 `CharSel` / `StageSel` screens once two consoles connect (Host = P1 picks stage)
-   - [ ] Review & integrate Windows Cooker fixes from collaborator PR
+   - [x] Review & integrate Windows Cooker fixes from collaborator PR *(merged in PR `#20`, `b6265da`)*
    - [ ] Run local Linux `-m32` ASan/UBSan 1,800-frame real-ISO determinism check (requires `glibc-devel.i686` / `libasan` / `libubsan`)
+4. **Additional Game Modes**
+   - [ ] **Story Mode (*Dragon History*):** Port story mode progression *(currently in progress by Kiwiezz)*
+   - [ ] **World Tournament (*Tenkaichi Budokai*):** Port tournament mode, opening the possibility of `nwm:UDS` multiplayer brackets
+   - [ ] **Ultimate Battle (*Mission 100*):** Port Mission 100 mode
