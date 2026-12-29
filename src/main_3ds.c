@@ -1573,7 +1573,6 @@ static int live_pad_hook(int32_t socket, uint8_t data[18]) {
                                              in3ds.touch_active || (k & SC_3DS_KEY_TOUCH),
                                              in3ds.touch_x, in3ds.touch_y, &btn_mask);
         sc_input_draw_menu_bottom(SC_MENU_BOT_PAUSE, btn_mask, 0);
-        gfxFlushBuffers();
         /* Force full combat-pad redraw once Pause closes. */
         g_drawn_touch_mask = 0xFFFFFFFFu;
         if (k & SC_3DS_KEY_DUP)    held |= SC_PS2_UP;
@@ -1867,6 +1866,7 @@ static int32_t live_frame_hook(void) {
 
     /* Authentic in-battle 2D overlay: Pause Menu, Skill List, Post-Battle Result Menu, and screen fades. */
     sc_menu_gfx_set_font_icons(g_hud_icons.count > 0u ? &g_hud_icons : NULL, 0);
+    sc_menu_gfx_set_vram_cap(0u);
     sc_menu_gfx_set_fcram_cap(1536u * 1024u);
     sc_menu_gfx_set_active(1);
     sc_menu_gfx_begin_frame();
@@ -2314,7 +2314,6 @@ static int menu_pad_hook(int32_t socket, uint8_t data[18]) {
                                          in3ds.touch_active || (k & SC_3DS_KEY_TOUCH),
                                          in3ds.touch_x, in3ds.touch_y, &touch_btn);
     sc_input_draw_menu_bottom(bot_scr, touch_btn, 0);
-    gfxFlushBuffers();
 
     /* Natural Nintendo 3DS menu controls -> PS2 BT3 menu buttons:
      * D-Pad / Circle Pad = cursor, A = Cross (confirm), B = Triangle (back/cancel),
@@ -2597,7 +2596,6 @@ static int loading_pad_hook(int32_t socket, uint8_t data[18]) {
                                          in3ds.touch_active || (k & SC_3DS_KEY_TOUCH),
                                          in3ds.touch_x, in3ds.touch_y, &touch_btn);
     sc_input_draw_menu_bottom(SC_MENU_BOT_LOADING, touch_btn, 0);
-    gfxFlushBuffers();
     /* Any face button or touch tap mashes LOAD_BUTTON (Cross = 0x200) in the interactive loading mini-games. */
     if (k & (SC_3DS_KEY_A | SC_3DS_KEY_B | SC_3DS_KEY_X | SC_3DS_KEY_Y)) {
         held |= SC_PS2_CROSS;
@@ -2630,8 +2628,8 @@ void Sc_LoadingBegin(void) {
     }
     g_loading_active = 1;
     sc_input_draw_menu_bottom(SC_MENU_BOT_LOADING, 0u, 1);
-    gfxFlushBuffers();
     C3D_FrameRate(30.0f);
+    sc_menu_gfx_set_vram_cap(0u);
     sc_menu_gfx_set_fcram_cap(1024u * 1024u);
     sc_menu_gfx_set_active(1);
     sc_menu_gfx_begin_frame();
@@ -2711,7 +2709,7 @@ static void run_bt3_game_loop(void) {
         sc_vfs_set_missing_hook(live_missing_hook);
         sc_bt3_set_frame_limit(0, 0);
         sc_bt3_set_frame_hook(NULL);
-    sc_vfs_set_async(0);
+        sc_vfs_set_async(1);
         sc_bt3_set_menu_frame_hook(menu_frame_hook);
         sc_bt3_set_pad_hook(menu_pad_hook);
         sc_bt3_set_snd_hook(menu_snd_hook);
@@ -2721,6 +2719,7 @@ static void run_bt3_game_loop(void) {
 
         g_menu_frames = 0u;
         sc_menu_gfx_set_font_icons(g_hud_icons.count > 0u ? &g_hud_icons : NULL, 1);
+        sc_menu_gfx_set_vram_cap(3072u * 1024u);
         sc_menu_gfx_set_fcram_cap(5120u * 1024u);
         sc_menu_gfx_set_active(1);
         sc_menu_gfx_begin_frame();
@@ -2758,6 +2757,8 @@ static void run_bt3_game_loop(void) {
         }
 
         /* Free 100% of menu VRAM/FCRAM cache before loading 3D battle assets. */
+        sc_vfs_set_async(0);
+        sc_menu_gfx_set_vram_cap(0u);
         sc_menu_gfx_set_active(0);
         sc_menu_gfx_clear_cache();
         sc_bt3_set_menu_frame_hook(NULL);
