@@ -240,7 +240,7 @@ static void test_scvd_roundtrip_and_errors(void) {
     h.fps_num = 20u;
     h.fps_den = 1u;
     h.frame_count = 10u;
-    h.frame_bytes = 256u * 240u / 2u;
+    h.frame_bytes = 256u * 256u / 2u;
     h.video_offset = 4096u;
     h.audio_offset = 4096u + 10u * h.frame_bytes;
     h.audio_bytes = 44100u;

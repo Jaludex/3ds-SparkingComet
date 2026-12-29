@@ -213,7 +213,7 @@ typedef struct ScScvdHeader {
     uint16_t fps_num;        /* Frame rate numerator (e.g. 20) */
     uint16_t fps_den;        /* Frame rate denominator (e.g. 1) */
     uint32_t frame_count;    /* Total video frames */
-    uint32_t frame_bytes;    /* Bytes per frame: tex_w * active_h / 2 (ETC1 4bpp) */
+    uint32_t frame_bytes;    /* Bytes per frame: tex_w * tex_h / 2 (full ETC1 4bpp texture) */
     uint32_t video_offset;   /* File offset to first ETC1 frame (4-byte aligned) */
     uint32_t audio_offset;   /* File offset to PCM16 audio stream (4-byte aligned) */
     uint32_t audio_bytes;    /* Total PCM16 audio bytes (0 = silent) */

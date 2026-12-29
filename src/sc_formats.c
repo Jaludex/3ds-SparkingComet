@@ -470,7 +470,7 @@ ScStatus sc_scvd_validate(const uint8_t *hdr_buf, size_t hdr_len, uint64_t file_
         return SC_ERR_BAD_SIZE;
     }
 
-    uint32_t expect_fb = ((uint32_t)h.tex_w * (uint32_t)h.active_h) / 2u;
+    uint32_t expect_fb = ((uint32_t)h.tex_w * (uint32_t)h.tex_h) / 2u;
     if (h.frame_bytes != expect_fb || (h.video_offset & 3u) != 0u ||
         h.video_offset < sizeof(ScScvdHeader)) {
         return SC_ERR_BAD_SIZE;
