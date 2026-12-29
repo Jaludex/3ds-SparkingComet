@@ -12,6 +12,18 @@
 #include "sc_menu_gfx.h"
 #include "sc_renderer.h"
 #include "sc_scene_battle.h"
+#include "sc_vfx.h"
+
+static void apply_visuals_profile(void) {
+    int high = sc_menu_bridge_resolve_high_visuals(g_sc_app.is_new_3ds);
+    g_sc_app.high_visuals = high;
+    sc_renderer_set_high_visuals(high);
+    sc_vfx_set_high_visuals(high);
+    sc_menu_gfx_set_vfx_max_dim(high ? 256u : 128u);
+    sc_input_set_visuals_mode_label(high);
+}
+
+static uint32_t g_prev_duel_fx_touch = 0u;
 
 static int menu_pad_hook(int32_t socket, uint8_t data[18]) {
     if (socket != 0) {
@@ -41,7 +53,21 @@ static int menu_pad_hook(int32_t socket, uint8_t data[18]) {
     held |= sc_input_menu_touch_ps2_mask(bot_scr,
                                          in3ds.touch_active || (k & SC_3DS_KEY_TOUCH),
                                          in3ds.touch_x, in3ds.touch_y, &touch_btn);
-    sc_input_draw_menu_bottom(bot_scr, touch_btn, 0);
+    int force_bot_redraw = 0;
+    if (bot_scr == SC_MENU_BOT_DUEL) {
+        uint32_t fx_hit = (touch_btn & (1u << 3)) ? 1u : 0u;
+        if (fx_hit && !g_prev_duel_fx_touch) {
+            int next_high = g_sc_app.high_visuals ? 0 : 1;
+            sc_menu_bridge_set_visuals_pref(next_high ? 2u : 1u);
+            apply_visuals_profile();
+            (void)sc_menu_bridge_save_prefs(SC_BASE_SD_DIR);
+            force_bot_redraw = 1;
+        }
+        g_prev_duel_fx_touch = fx_hit;
+    } else {
+        g_prev_duel_fx_touch = 0u;
+    }
+    sc_input_draw_menu_bottom(bot_scr, touch_btn, force_bot_redraw);
 
     /* Natural Nintendo 3DS menu controls -> PS2 BT3 menu buttons:
      * D-Pad / Circle Pad = cursor, A = Cross (confirm), B = Triangle (back/cancel),
@@ -332,6 +358,7 @@ void sc_scene_game_loop_run(void) {
     uint32_t unlocked_stages = 0u;
     sc_menu_bridge_sync_unlocks(SC_BASE_SD_DIR, &unlocked_fighters, &unlocked_stages);
     (void)sc_menu_bridge_load_save(SC_BASE_SD_DIR);
+    apply_visuals_profile();
     sc_menu_bridge_set_boot_mode(1); /* Boot from authentic BT3 Title Screen (mode 1 -> DuelMenu). */
 
     if (g_sc_app.telemetry_enabled) {
