@@ -34,6 +34,8 @@ int  sc_menu_gfx_is_active(void);
 void sc_menu_gfx_set_fcram_cap(uint32_t max_bytes);
 C3D_Tex *sc_menu_gfx_get_vfx_tex(const void *pix_entry, const void *clut_entry,
                                  uint32_t csa_override, int use_csa_override);
+C3D_Tex *sc_menu_gfx_get_vfx_tex_ex(const void *pix_entry, const void *clut_entry,
+                                    uint32_t max_dim, int scale_rgb);
 /* Bind cooked 3DS FontIcon pack (hud_icons.sctex). menu_mode=1 remaps icons to 3DS menu controls
  * (A=Cross, B=Triangle, X=Square, Y=Circle, L=L1); menu_mode=0 uses combat mapping for Skill List
  * and menu mapping for the bottom navigation footer (y >= 395). */

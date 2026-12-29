@@ -534,7 +534,8 @@ static ScMenuTexSlot *cache_get_or_decode(const Bt3TexEntry *pix_e,
                                           uint32_t csa_override,
                                           int use_csa_override,
                                           uint32_t max_dim,
-                                          int skip_hash) {
+                                          int skip_hash,
+                                          int scale_rgb_override) {
     if (pix_e == NULL || pix_e->pix == NULL || pix_e->pix_size <= 0) {
         return NULL;
     }
@@ -640,7 +641,7 @@ static ScMenuTexSlot *cache_get_or_decode(const Bt3TexEntry *pix_e,
                                           clut_e->clut, (uint32_t)clut_e->clut_size,
                                           0u, clut_dbw, clut_dpsm);
             uint32_t cbp_rel = cbp_delta & 0x3Fu;
-            int scale_rgb = use_csa_override ? 1 : 0;
+            int scale_rgb = (scale_rgb_override >= 0) ? scale_rgb_override : (use_csa_override ? 1 : 0);
             if (bits == 8u) {
                 for (uint32_t idx = 0u; idx < 256u; ++idx) {
                     uint32_t swiz = (idx & 0xE7u) | ((idx & 8u) << 1) | ((idx & 0x10u) >> 1);
@@ -1003,7 +1004,23 @@ C3D_Tex *sc_menu_gfx_get_vfx_tex(const void *pix_entry, const void *clut_entry,
      * since gEftVram textures are immutable during a match. */
     ScMenuTexSlot *slot = cache_get_or_decode((const Bt3TexEntry *)pix_entry,
                                               (const Bt3TexEntry *)clut_entry,
-                                              0u, csa_override, use_csa_override, 128u, 1);
+                                              0u, csa_override, use_csa_override, 128u, 1, -1);
+    if (slot == NULL) {
+        return NULL;
+    }
+    C3D_TexSetWrap(&slot->tex, GPU_REPEAT, GPU_REPEAT);
+    return &slot->tex;
+}
+
+C3D_Tex *sc_menu_gfx_get_vfx_tex_ex(const void *pix_entry, const void *clut_entry,
+                                    uint32_t max_dim, int scale_rgb) {
+    if (!g_mgfx_inited || pix_entry == NULL) {
+        return NULL;
+    }
+    /* Hash once per frame (skip_hash=0) so heap-reused transition archives (Earth vs Namek) never alias. */
+    ScMenuTexSlot *slot = cache_get_or_decode((const Bt3TexEntry *)pix_entry,
+                                              (const Bt3TexEntry *)clut_entry,
+                                              0u, 0u, 0, max_dim, 0, scale_rgb);
     if (slot == NULL) {
         return NULL;
     }
@@ -1178,7 +1195,7 @@ int32_t Sc_MenuFlashQuadHook(const void *flash_tex, const void *flash_quad) {
     const Bt3TexEntry *base_e = (const Bt3TexEntry *)flash_tex;
     const Bt3TexEntry *clut_e = base_e + (q->uv.tex >= 0 ? q->uv.tex : 0);
     const Bt3TexEntry *pix_e  = (clut_e->pix_size > 0 && clut_e->pix != NULL) ? clut_e : base_e;
-    ScMenuTexSlot *slot = cache_get_or_decode(pix_e, clut_e, 0u, 0u, 0, 256u, 0);
+    ScMenuTexSlot *slot = cache_get_or_decode(pix_e, clut_e, 0u, 0u, 0, 256u, 0, -1);
     if (slot == NULL) {
         return 1;
     }
@@ -1254,7 +1271,7 @@ int32_t Sc_MenuSpritePictureHook(const void *sprite_res, int32_t x, int32_t y, i
     for (int32_t row = 0; row < 2; ++row) {
         for (int32_t col = 0; col < 4; ++col) {
             int32_t idx = col + row * 4;
-            ScMenuTexSlot *slot = cache_get_or_decode(&tf->ent[idx], &tf->ent[idx], 0u, 0u, 0, 256u, 0);
+            ScMenuTexSlot *slot = cache_get_or_decode(&tf->ent[idx], &tf->ent[idx], 0u, 0u, 0, 256u, 0, -1);
             if (slot == NULL) {
                 continue;
             }
@@ -1309,7 +1326,7 @@ int32_t Sc_MenuSpriteListHook(const void *sprite_res, int32_t x, int32_t y, cons
             uint8_t r = ps2_ch_to_u8(spr->r);
             uint8_t g = ps2_ch_to_u8(spr->g);
             uint8_t b = ps2_ch_to_u8(spr->b);
-            ScMenuTexSlot *slot = cache_get_or_decode(&tf->ent[spr->tex], &tf->ent[spr->tex], 0u, 0u, 0, 256u, 0);
+            ScMenuTexSlot *slot = cache_get_or_decode(&tf->ent[spr->tex], &tf->ent[spr->tex], 0u, 0u, 0, 256u, 0, -1);
             if (slot != NULL) {
                 float inv_w = 1.0f / (float)slot->orig_w;
                 float inv_h = 1.0f / (float)slot->orig_h;
@@ -1336,7 +1353,7 @@ int32_t Sc_MenuBtlSpriteHook(const void *pix_entry, const void *clut_entry,
     }
     const Bt3TexEntry *pix_e  = (const Bt3TexEntry *)pix_entry;
     const Bt3TexEntry *clut_e = (clut_entry != NULL) ? (const Bt3TexEntry *)clut_entry : pix_e;
-    ScMenuTexSlot *slot = cache_get_or_decode(pix_e, clut_e, 0u, 0u, 0, 256u, 0);
+    ScMenuTexSlot *slot = cache_get_or_decode(pix_e, clut_e, 0u, 0u, 0, 256u, 0, -1);
     if (slot == NULL) {
         return 1;
     }
@@ -1401,7 +1418,7 @@ int32_t Sc_MenuFontSpriteHook(int32_t x0, int32_t y0, int32_t x1, int32_t y1,
     if (tex == NULL) {
         uint32_t cbp_delta = 0u;
         const Bt3TexEntry *clut_e = gs_reg_find_cbp(cbp, &cbp_delta);
-        ScMenuTexSlot *slot = cache_get_or_decode(pix_e, clut_e, cbp_delta, csa, 1, 512u, 0);
+        ScMenuTexSlot *slot = cache_get_or_decode(pix_e, clut_e, cbp_delta, csa, 1, 512u, 0, -1);
         if (slot == NULL) {
             return 1;
         }
