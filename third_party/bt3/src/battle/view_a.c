@@ -269,6 +269,10 @@ s32 GetWin_IsAnimating(void) {
     return 0;
 }
 
+s32 GetWin_IsAnimDone(void) {
+    return GetWin_IsAnimating();
+}
+
 /* Chooses what the window announces: the kind and a line number, item index or amount. */
 void GetWin_Setup(s32 kind, s32 value) {
     gGetWin->line1 = -1;
