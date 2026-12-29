@@ -182,11 +182,13 @@ void sc_input_map_3ds_to_ps2(const ScInput3dsState *in,
     if (k & SC_3DS_KEY_A)      held |= SC_PS2_CIRCLE;
     if (k & SC_3DS_KEY_B)      held |= SC_PS2_CROSS;
 
-    // D-Pad (Old 3DS hybrid shortcuts; Circle Pad handles movement):
-    // Up -> L1 (Lock-On / Dragon Dash), Down -> R2 (Descend).
-    // Left/Right -> Right Stick Up/Down (Prev/Next teammate in 5v5 Team Battle).
-    if (k & SC_3DS_KEY_DUP)    held |= SC_PS2_L1;
-    if (k & SC_3DS_KEY_DDOWN)  held |= SC_PS2_R2;
+    // D-Pad (1:1 PS2 directional pad: movement, directional combos & Blast/Ultimate inputs,
+    // working alongside the Circle Pad via BT3 BtlInput_MergeStick).
+    // Descend (R2) and Z-Search (L1) remain accessible on the bottom Combat Pad and New 3DS ZL/ZR.
+    if (k & SC_3DS_KEY_DUP)    held |= SC_PS2_UP;
+    if (k & SC_3DS_KEY_DDOWN)  held |= SC_PS2_DOWN;
+    if (k & SC_3DS_KEY_DLEFT)  held |= SC_PS2_LEFT;
+    if (k & SC_3DS_KEY_DRIGHT) held |= SC_PS2_RIGHT;
     if (k & SC_3DS_KEY_START)  held |= SC_PS2_START;
     if (k & SC_3DS_KEY_SELECT) held |= SC_PS2_SELECT;
 
@@ -213,13 +215,6 @@ void sc_input_map_3ds_to_ps2(const ScInput3dsState *in,
     normalize_stick(in->cstick_x, in->cstick_y,
                     cfg->cstick_deadzone, cfg->cstick_max,
                     &out->right_x, &out->right_y);
-    if (out->right_y == 0.0f) {
-        if (k & SC_3DS_KEY_DLEFT) {
-            out->right_y = -1.0f; /* PS2 R-Stick Up -> Prev 5v5 teammate */
-        } else if (k & SC_3DS_KEY_DRIGHT) {
-            out->right_y = 1.0f;  /* PS2 R-Stick Down -> Next 5v5 teammate */
-        }
-    }
 
     out->lx = stick_float_to_u8(out->left_x);
     out->ly = stick_float_to_u8(out->left_y);
@@ -629,7 +624,7 @@ static void draw_touch_card(uint8_t *fb, GSPGPU_FramebufferFormat fmt,
                             uint32_t i, const ScTouchZone *z,
                             int active, int ready) {
     static const char *const k_sublabels[SC_TOUCH_ZONE_COUNT] = {
-        "FORM / FUSE", "5V5 TAG", "DIVE / D-DN", "LOCK / D-UP"
+        "FORM / FUSE", "5V5 TAG", "DIVE / ZR", "LOCK / ZL"
     };
     int is_top = (i < 2u);
     uint16_t press = active ? 1u : 0u;
