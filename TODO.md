@@ -99,5 +99,13 @@ Milestones follow a strict **kill-gate** discipline: each phase must pass its ob
    - [ ] Run local Linux `-m32` ASan/UBSan 1,800-frame real-ISO determinism check (requires `glibc-devel.i686` / `libasan` / `libubsan`)
 4. **Additional Game Modes**
    - [ ] **Story Mode (*Dragon History*):** Port story mode progression *(currently in progress by Kiwiezz)*
-   - [ ] **World Tournament (*Tenkaichi Budokai*):** Port tournament mode, opening the possibility of `nwm:UDS` multiplayer brackets
-   - [ ] **Ultimate Battle (*Mission 100*):** Port Mission 100 mode
+   - [ ] **Main Menu (`MainMenu_Run`, mode `4`):** Connect Title Screen to the authentic main mode selector *(currently in progress by Kiwiezz; temporary Title bottom-touch shortcuts auto-hide once enabled)*
+   - [ ] **World Tournament (*Tenkaichi Budokai*, modes `33–35`):** Port `Tour_Main`, opening the possibility of `nwm:UDS` multiplayer brackets *(PR `#30` open)*
+   - [ ] **Ultimate Battle (*Mission 100*, *Sim Dragon*, *Survival*, *UBZ*, modes `13–30`):** Port `Ub_Main` *(PR `#31` open)*
+   - [ ] **Training Mode (`TrainMode_Main`, modes `44–45`):** Port practice mode (`training.c`) reusing `CharSel`
+   - [ ] **Options (`OptMode_Main`, mode `62`):** Port audio/control options (`option.c` / `option_mode.c`) persisted in `save.bin`
+   - [ ] **Evolution Z & Item Shop (`EvoMode_Main`, modes `48–50`):** Port Z-Item shop, fusion, and custom equipping (`evo_mode.c`, `evo_top.c`, `evo_z_1..3.c`, `shop.c`)
+   - [ ] **Data Center & Replays (`Dc_Main`, modes `53–56`):** Port custom character passwords and battle replay menu (`dc*.c`, `replay_menu.c`)
+   - [ ] **Character Reference (`CharRefMode_Main`, mode `60`):** Port character encyclopedia/showcase (`char_reference.c`)
+   - [ ] **Dragon Balls / Shenron (`Shen_Main`, mode `70`):** Port Shenron wish screen
+   - [ ] **World Tournament `nwm:UDS` Multiplayer Brackets:** Wire `Sc_TourOnPvpMatchSetup` to `sc_uds` for multi-console wireless tournament play
