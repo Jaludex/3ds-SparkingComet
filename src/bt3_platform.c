@@ -543,6 +543,11 @@ int32_t ADXF_GetStat(void *hn) {
     if (h == NULL) {
         return SC_ADXF_STAT_END;
     }
+#ifdef __3DS__
+    if (h->stat == SC_ADXF_STAT_READING) {
+        svcSleepThread(0); /* Cooperative yield so worker thread advances even under tight poll loops. */
+    }
+#endif
     return h->stat;
 }
 

@@ -1167,6 +1167,8 @@ void sc_input_draw_menu_bottom(ScMenuBottomScreen screen, uint32_t pressed_btn_m
                                       (uint8_t)((g_prev_fade_key >> 16u) & 0xFFu),
                                       (uint8_t)((g_prev_fade_key >> 8u) & 0xFFu),
                                       (uint8_t)(g_prev_fade_key & 0xFFu));
+    } else {
+        gfxFlushBuffers();
     }
 }
 

@@ -356,62 +356,155 @@ static int gs_upload_packet_to_buf(uint8_t *mem, uint32_t mem_bytes,
     }
     const uint8_t *raw = pkt + (uint32_t)data_ofs;
     uint32_t mem_mask = mem_bytes - 1u;
-    uint32_t bits = gs_psm_bits(dpsm);
+    uint32_t bw = (dbw == 0u) ? 1u : dbw;
+    uint32_t zx = ((dpsm & 0x30u) == 0x30u) ? 0x18u : 0u;
+    uint32_t base = zx ? (dpsm & 0x0Fu) : dpsm;
 
-    if (bits == 32u) {
+    /* Specialized per-format row-hoisted upload loops (4-6x faster than per-pixel gs_write_pixel). */
+    if (base == GS_PSM_CT32) {
+        uint32_t *mem32 = (uint32_t *)mem;
+        uint32_t mask32 = mem_mask >> 2;
         uint32_t idx = 0u;
         for (uint32_t y = 0u; y < rrh; ++y) {
+            uint32_t yy = dsay + y;
+            uint32_t y_base = dbp + (yy & ~0x1Fu) * bw;
+            const uint8_t *blk_row = k_blk32[(yy >> 3) & 3u];
+            const uint8_t *col_row = k_col32[yy & 7u];
             for (uint32_t x = 0u; x < rrw; ++x) {
                 if (idx + 4u <= raw_bytes) {
+                    uint32_t xx = dsax + x;
                     uint32_t v;
                     memcpy(&v, raw + idx, 4u);
-                    gs_write_pixel(mem, mem_mask, dbp, dbw, dpsm, dsax + x, dsay + y, v);
+                    uint32_t a = ((y_base + ((xx >> 1) & ~0x1Fu) + (blk_row[(xx >> 3) & 7u] ^ zx)) << 6) +
+                                 col_row[xx & 7u];
+                    mem32[a & mask32] = v;
                 }
                 idx += 4u;
             }
         }
-    } else if (bits == 16u) {
+    } else if (base == GS_PSM_T8) {
+        uint32_t bw_half = bw >> 1;
         uint32_t idx = 0u;
         for (uint32_t y = 0u; y < rrh; ++y) {
-            for (uint32_t x = 0u; x < rrw; ++x) {
-                if (idx + 2u <= raw_bytes) {
-                    uint16_t v;
-                    memcpy(&v, raw + idx, 2u);
-                    gs_write_pixel(mem, mem_mask, dbp, dbw, dpsm, dsax + x, dsay + y, v);
-                }
-                idx += 2u;
-            }
-        }
-    } else if (bits == 8u) {
-        uint32_t idx = 0u;
-        for (uint32_t y = 0u; y < rrh; ++y) {
+            uint32_t yy = dsay + y;
+            uint32_t y_base = dbp + ((yy >> 1) & ~0x1Fu) * bw_half;
+            const uint8_t *blk_row = k_blk32[(yy >> 4) & 3u];
+            const uint8_t *col_row = g_col8[yy & 15u];
             for (uint32_t x = 0u; x < rrw; ++x) {
                 if (idx < raw_bytes) {
-                    gs_write_pixel(mem, mem_mask, dbp, dbw, dpsm, dsax + x, dsay + y, raw[idx]);
+                    uint32_t xx = dsax + x;
+                    uint32_t a = ((y_base + ((xx >> 2) & ~0x1Fu) + blk_row[(xx >> 4) & 7u]) << 8) +
+                                 col_row[xx & 15u];
+                    mem[a & mem_mask] = raw[idx];
                 }
                 idx++;
             }
         }
-    } else {
+    } else if (base == GS_PSM_T4) {
+        uint32_t bw_half = bw >> 1;
         uint32_t bit_idx = 0u;
         for (uint32_t y = 0u; y < rrh; ++y) {
+            uint32_t yy = dsay + y;
+            uint32_t y_base = dbp + ((yy >> 2) & ~0x1Fu) * bw_half;
+            const uint8_t *blk_row = k_blk16[(yy >> 4) & 7u];
+            const uint16_t *col_row = g_col4[yy & 15u];
             for (uint32_t x = 0u; x < rrw; ++x) {
                 uint32_t bi = bit_idx >> 1;
                 if (bi < raw_bytes) {
+                    uint32_t xx = dsax + x;
                     uint32_t v = (bit_idx & 1u) ? (uint32_t)(raw[bi] >> 4) : (uint32_t)(raw[bi] & 0x0Fu);
-                    gs_write_pixel(mem, mem_mask, dbp, dbw, dpsm, dsax + x, dsay + y, v);
+                    uint32_t a = ((y_base + ((xx >> 2) & ~0x1Fu) + blk_row[(xx >> 5) & 3u]) << 9) +
+                                 col_row[xx & 31u];
+                    uint32_t bofs = (a >> 1) & mem_mask;
+                    if (a & 1u) {
+                        mem[bofs] = (uint8_t)((mem[bofs] & 0x0Fu) | (v << 4));
+                    } else {
+                        mem[bofs] = (uint8_t)((mem[bofs] & 0xF0u) | v);
+                    }
                 }
                 bit_idx++;
+            }
+        }
+    } else if (base == GS_PSM_CT16 || base == GS_PSM_CT16S) {
+        uint16_t *mem16 = (uint16_t *)mem;
+        uint32_t mask16 = mem_mask >> 1;
+        const uint8_t (*bt)[4] = (base == GS_PSM_CT16S) ? k_blk16s : k_blk16;
+        uint32_t idx = 0u;
+        for (uint32_t y = 0u; y < rrh; ++y) {
+            uint32_t yy = dsay + y;
+            uint32_t y_base = dbp + ((yy >> 1) & ~0x1Fu) * bw;
+            const uint8_t *blk_row = bt[(yy >> 3) & 7u];
+            const uint8_t *col_row = k_col16[yy & 7u];
+            for (uint32_t x = 0u; x < rrw; ++x) {
+                if (idx + 2u <= raw_bytes) {
+                    uint32_t xx = dsax + x;
+                    uint16_t v;
+                    memcpy(&v, raw + idx, 2u);
+                    uint32_t a = ((y_base + ((xx >> 1) & ~0x1Fu) + (blk_row[(xx >> 4) & 3u] ^ zx)) << 7) +
+                                 col_row[xx & 15u];
+                    mem16[a & mask16] = v;
+                }
+                idx += 2u;
+            }
+        }
+    } else {
+        uint32_t bits = gs_psm_bits(dpsm);
+        if (bits == 32u || bits == 24u) {
+            uint32_t idx = 0u;
+            for (uint32_t y = 0u; y < rrh; ++y) {
+                for (uint32_t x = 0u; x < rrw; ++x) {
+                    if (idx + 4u <= raw_bytes) {
+                        uint32_t v;
+                        memcpy(&v, raw + idx, 4u);
+                        gs_write_pixel(mem, mem_mask, dbp, dbw, dpsm, dsax + x, dsay + y, v);
+                    }
+                    idx += 4u;
+                }
+            }
+        } else if (bits == 16u) {
+            uint32_t idx = 0u;
+            for (uint32_t y = 0u; y < rrh; ++y) {
+                for (uint32_t x = 0u; x < rrw; ++x) {
+                    if (idx + 2u <= raw_bytes) {
+                        uint16_t v;
+                        memcpy(&v, raw + idx, 2u);
+                        gs_write_pixel(mem, mem_mask, dbp, dbw, dpsm, dsax + x, dsay + y, v);
+                    }
+                    idx += 2u;
+                }
+            }
+        } else if (bits == 8u) {
+            uint32_t idx = 0u;
+            for (uint32_t y = 0u; y < rrh; ++y) {
+                for (uint32_t x = 0u; x < rrw; ++x) {
+                    if (idx < raw_bytes) {
+                        gs_write_pixel(mem, mem_mask, dbp, dbw, dpsm, dsax + x, dsay + y, raw[idx]);
+                    }
+                    idx++;
+                }
+            }
+        } else {
+            uint32_t bit_idx = 0u;
+            for (uint32_t y = 0u; y < rrh; ++y) {
+                for (uint32_t x = 0u; x < rrw; ++x) {
+                    uint32_t bi = bit_idx >> 1;
+                    if (bi < raw_bytes) {
+                        uint32_t v = (bit_idx & 1u) ? (uint32_t)(raw[bi] >> 4) : (uint32_t)(raw[bi] & 0x0Fu);
+                        gs_write_pixel(mem, mem_mask, dbp, dbw, dpsm, dsax + x, dsay + y, v);
+                    }
+                    bit_idx++;
+                }
             }
         }
     }
     return 1;
 }
 
-/* ---- Dynamic LRU texture cache (RGBA4444 PICA200 textures, freed before battle) ---- */
+/* ---- Dynamic LRU texture cache (RGBA4444 PICA200 textures, VRAM-first in menus, freed before battle) ---- */
 
 #define SC_MGFX_CACHE_SLOTS 256u
-#define SC_MGFX_VRAM_CAP    (3u * 1024u * 1024u) /* Keep VRAM usage well under 3.5 MiB */
+#define SC_MGFX_HT_SIZE     512u /* Power-of-two open-addressing hash table (load factor <= 0.5) */
+#define SC_MGFX_STAGING_MAX (256u * 256u * 2u) /* 128 KiB reusable linear staging buffer for VRAM uploads */
 
 typedef struct ScMenuTexSlot {
     int            used;
@@ -431,13 +524,90 @@ typedef struct ScMenuTexSlot {
 } ScMenuTexSlot;
 
 static ScMenuTexSlot  g_tex_cache[SC_MGFX_CACHE_SLOTS];
-static ScMenuTexSlot *g_last_slot        = NULL;
+static int16_t        g_tex_ht[SC_MGFX_HT_SIZE]; /* -1 = empty, -2 = tombstone, >=0 = slot idx */
+static uint16_t      *g_tex_staging       = NULL;
+static ScMenuTexSlot *g_last_slot         = NULL;
 static uint32_t       g_cache_vram_bytes  = 0u;
+static uint32_t       g_cache_vram_cap    = 0u; /* Enabled in menus (3 MiB), 0 in battle */
 static uint32_t       g_cache_fcram_bytes = 0u;
 static uint32_t       g_cache_fcram_cap   = 5120u * 1024u; /* 5.0 MiB default in menus */
 static uint32_t       g_cache_high_water  = 0u;
-static uint32_t      g_frame_seq         = 1u;
-static int           g_gpu_synced_frame  = 0;
+static uint32_t       g_frame_seq         = 1u;
+static int            g_gpu_synced_frame  = 0;
+
+static inline uint32_t tex_key_hash(const void *pix_ptr, const void *clut_ptr,
+                                    uint64_t tex0, uint32_t cbp_csa) {
+    uint32_t h = (uint32_t)(uintptr_t)pix_ptr ^ ((uint32_t)(uintptr_t)clut_ptr * 0x9E3779B1u);
+    h ^= (uint32_t)tex0 ^ (uint32_t)(tex0 >> 32) ^ (cbp_csa * 0x85EBCA6Bu);
+    h ^= h >> 16;
+    h *= 0x7FEB352Du;
+    h ^= h >> 15;
+    return h & (SC_MGFX_HT_SIZE - 1u);
+}
+
+static void tex_ht_reset(void) {
+    for (uint32_t i = 0u; i < SC_MGFX_HT_SIZE; ++i) {
+        g_tex_ht[i] = -1;
+    }
+}
+
+static ScMenuTexSlot *tex_ht_find(const void *pix_ptr, const void *clut_ptr,
+                                  uint64_t tex0, uint32_t cbp_csa) {
+    uint32_t pos = tex_key_hash(pix_ptr, clut_ptr, tex0, cbp_csa);
+    for (uint32_t step = 0u; step < SC_MGFX_HT_SIZE; ++step) {
+        int16_t idx = g_tex_ht[pos];
+        if (idx == -1) {
+            return NULL;
+        }
+        if (idx >= 0) {
+            ScMenuTexSlot *s = &g_tex_cache[idx];
+            if (s->used && s->pix_ptr == pix_ptr && s->clut_ptr == clut_ptr &&
+                s->tex0 == tex0 && s->cbp_csa == cbp_csa) {
+                return s;
+            }
+        }
+        pos = (pos + 1u) & (SC_MGFX_HT_SIZE - 1u);
+    }
+    return NULL;
+}
+
+static void tex_ht_insert(int16_t slot_idx) {
+    const ScMenuTexSlot *s = &g_tex_cache[slot_idx];
+    uint32_t pos = tex_key_hash(s->pix_ptr, s->clut_ptr, s->tex0, s->cbp_csa);
+    int32_t first_tomb = -1;
+    for (uint32_t step = 0u; step < SC_MGFX_HT_SIZE; ++step) {
+        int16_t idx = g_tex_ht[pos];
+        if (idx == slot_idx) {
+            return;
+        }
+        if (idx == -1) {
+            g_tex_ht[(first_tomb >= 0) ? (uint32_t)first_tomb : pos] = slot_idx;
+            return;
+        }
+        if (idx == -2 && first_tomb < 0) {
+            first_tomb = (int32_t)pos;
+        }
+        pos = (pos + 1u) & (SC_MGFX_HT_SIZE - 1u);
+    }
+    if (first_tomb >= 0) {
+        g_tex_ht[(uint32_t)first_tomb] = slot_idx;
+    }
+}
+
+static void tex_ht_remove(const ScMenuTexSlot *s, int16_t slot_idx) {
+    uint32_t pos = tex_key_hash(s->pix_ptr, s->clut_ptr, s->tex0, s->cbp_csa);
+    for (uint32_t step = 0u; step < SC_MGFX_HT_SIZE; ++step) {
+        int16_t idx = g_tex_ht[pos];
+        if (idx == -1) {
+            return;
+        }
+        if (idx == slot_idx) {
+            g_tex_ht[pos] = -2;
+            return;
+        }
+        pos = (pos + 1u) & (SC_MGFX_HT_SIZE - 1u);
+    }
+}
 
 /* Fast content fingerprint so overwritten portrait/stage buffers invalidate cache immediately. */
 static uint64_t hash_tex_content(const Bt3TexEntry *pix_e, const Bt3TexEntry *clut_e,
@@ -483,6 +653,7 @@ static void free_tex_slot(ScMenuTexSlot *slot) {
     if (!slot->used) {
         return;
     }
+    tex_ht_remove(slot, (int16_t)(slot - g_tex_cache));
     if (g_last_slot == slot) {
         g_last_slot = NULL;
     }
@@ -555,41 +726,44 @@ static ScMenuTexSlot *cache_get_or_decode(const Bt3TexEntry *pix_e,
         return g_last_slot;
     }
 
-    /* Fast pointer/key lookup: only hash pixel/CLUT bytes once per frame per slot. */
+    /* O(1) hash-table lookup; only hash pixel/CLUT bytes once per frame per slot. */
     uint64_t hash = 0ull;
     int have_hash = 0;
-    ScMenuTexSlot *empty = NULL;
+    ScMenuTexSlot *hit = tex_ht_find(pix_e->pix, clut_e->clut, pix_e->tex0, cbp_csa);
+    if (hit != NULL) {
+        if (skip_hash || hit->last_frame == g_frame_seq) {
+            hit->last_frame = g_frame_seq;
+            g_last_slot = hit;
+            return hit;
+        }
+        hash = hash_tex_content(pix_e, clut_e, cbp_delta, csa);
+        have_hash = 1;
+        if (hit->content_hash == hash) {
+            hit->last_frame = g_frame_seq;
+            g_last_slot = hit;
+            return hit;
+        }
+        /* Same pointer/key with overwritten contents (e.g. CharSel portrait swap): replace in place. */
+        free_tex_slot(hit);
+    }
+
+    ScMenuTexSlot *empty = hit;
     ScMenuTexSlot *lru = &g_tex_cache[0];
-    uint32_t scan_end = g_cache_high_water < SC_MGFX_CACHE_SLOTS ? g_cache_high_water : SC_MGFX_CACHE_SLOTS;
-    for (uint32_t i = 0u; i < scan_end; ++i) {
-        ScMenuTexSlot *s = &g_tex_cache[i];
-        if (s->used) {
-            if (s->pix_ptr == pix_e->pix && s->clut_ptr == clut_e->clut &&
-                s->tex0 == pix_e->tex0 && s->cbp_csa == cbp_csa) {
-                if (skip_hash || s->last_frame == g_frame_seq) {
-                    s->last_frame = g_frame_seq;
-                    g_last_slot = s;
-                    return s;
-                }
-                if (!have_hash) {
-                    hash = hash_tex_content(pix_e, clut_e, cbp_delta, csa);
-                    have_hash = 1;
-                }
-                if (s->content_hash == hash) {
-                    s->last_frame = g_frame_seq;
-                    g_last_slot = s;
-                    return s;
-                }
+    if (empty == NULL) {
+        uint32_t scan_end = g_cache_high_water < SC_MGFX_CACHE_SLOTS ? g_cache_high_water : SC_MGFX_CACHE_SLOTS;
+        for (uint32_t i = 0u; i < scan_end; ++i) {
+            ScMenuTexSlot *s = &g_tex_cache[i];
+            if (!s->used) {
+                empty = s;
+                break;
             }
             if (s->last_frame < lru->last_frame) {
                 lru = s;
             }
-        } else if (empty == NULL) {
-            empty = s;
         }
-    }
-    if (empty == NULL && g_cache_high_water < SC_MGFX_CACHE_SLOTS) {
-        empty = &g_tex_cache[g_cache_high_water];
+        if (empty == NULL && g_cache_high_water < SC_MGFX_CACHE_SLOTS) {
+            empty = &g_tex_cache[g_cache_high_water];
+        }
     }
     if (!skip_hash && !have_hash) {
         hash = hash_tex_content(pix_e, clut_e, cbp_delta, csa);
@@ -679,25 +853,52 @@ static ScMenuTexSlot *cache_get_or_decode(const Bt3TexEntry *pix_e,
 
     uint32_t tex_bytes = (uint32_t)dst_w * (uint32_t)dst_h * 2u;
 
-    /* Proactively evict oldest non-current-frame textures to stay within FCRAM cap
-     * and guarantee headroom in linear heap (prevents Battle Settings right half drop). */
-    while ((g_cache_fcram_bytes + tex_bytes > g_cache_fcram_cap) ||
-           (linearSpaceFree() < tex_bytes + (256u * 1024u))) {
-        ScMenuTexSlot *victim = NULL;
-        for (uint32_t i = 0u; i < SC_MGFX_CACHE_SLOTS; ++i) {
-            ScMenuTexSlot *cand = &g_tex_cache[i];
-            if (cand->used && cand->last_frame < g_frame_seq) {
-                if (victim == NULL || cand->last_frame < victim->last_frame) {
-                    victim = cand;
+    /* Try VRAM first during menus (when vram_cap > 0 and texture fits in 128 KiB staging buffer)
+     * so high-overdraw BT3 Flash layers sample from fast on-chip VRAM instead of FCRAM. */
+    int want_vram = (g_cache_vram_cap > 0u && tex_bytes <= SC_MGFX_STAGING_MAX) ? 1 : 0;
+    if (want_vram) {
+        while (g_cache_vram_bytes + tex_bytes > g_cache_vram_cap) {
+            ScMenuTexSlot *victim = NULL;
+            for (uint32_t i = 0u; i < g_cache_high_water; ++i) {
+                ScMenuTexSlot *cand = &g_tex_cache[i];
+                if (cand->used && cand->in_vram && cand->last_frame < g_frame_seq) {
+                    if (victim == NULL || cand->last_frame < victim->last_frame) {
+                        victim = cand;
+                    }
                 }
             }
+            if (victim == NULL) {
+                want_vram = 0;
+                break;
+            }
+            free_tex_slot(victim);
+            if (empty == NULL) {
+                empty = victim;
+            }
         }
-        if (victim == NULL) {
-            break;
-        }
-        free_tex_slot(victim);
-        if (empty == NULL) {
-            empty = victim;
+    }
+
+    if (!want_vram) {
+        /* Proactively evict oldest non-current-frame FCRAM textures to stay within FCRAM cap
+         * and guarantee headroom in linear heap (prevents Battle Settings right half drop). */
+        while ((g_cache_fcram_bytes + tex_bytes > g_cache_fcram_cap) ||
+               (linearSpaceFree() < tex_bytes + (256u * 1024u))) {
+            ScMenuTexSlot *victim = NULL;
+            for (uint32_t i = 0u; i < g_cache_high_water; ++i) {
+                ScMenuTexSlot *cand = &g_tex_cache[i];
+                if (cand->used && !cand->in_vram && cand->last_frame < g_frame_seq) {
+                    if (victim == NULL || cand->last_frame < victim->last_frame) {
+                        victim = cand;
+                    }
+                }
+            }
+            if (victim == NULL) {
+                break;
+            }
+            free_tex_slot(victim);
+            if (empty == NULL) {
+                empty = victim;
+            }
         }
     }
 
@@ -709,10 +910,25 @@ static ScMenuTexSlot *cache_get_or_decode(const Bt3TexEntry *pix_e,
         free_tex_slot(slot);
     }
 
-    bool ok = C3D_TexInit(&slot->tex, dst_w, dst_h, GPU_RGBA4);
+    int in_vram = 0;
+    bool ok = false;
+    if (want_vram) {
+        if (g_tex_staging == NULL) {
+            g_tex_staging = (uint16_t *)linearAlloc(SC_MGFX_STAGING_MAX);
+        }
+        if (g_tex_staging != NULL) {
+            ok = C3D_TexInitVRAM(&slot->tex, dst_w, dst_h, GPU_RGBA4);
+            if (ok) {
+                in_vram = 1;
+            }
+        }
+    }
+    if (!ok) {
+        ok = C3D_TexInit(&slot->tex, dst_w, dst_h, GPU_RGBA4);
+    }
     if (!ok) {
         /* Evict any remaining non-current-frame entries and retry. */
-        for (uint32_t i = 0u; i < SC_MGFX_CACHE_SLOTS; ++i) {
+        for (uint32_t i = 0u; i < g_cache_high_water; ++i) {
             if (g_tex_cache[i].used && g_tex_cache[i].last_frame < g_frame_seq) {
                 free_tex_slot(&g_tex_cache[i]);
             }
@@ -730,29 +946,103 @@ static ScMenuTexSlot *cache_get_or_decode(const Bt3TexEntry *pix_e,
         return NULL;
     }
 
-    /* Decode directly into the texture's linear FCRAM buffer (8x8 Morton-swizzled RGBA4444). */
-    uint16_t *dst_px = (uint16_t *)slot->tex.data;
+    /* Decode directly into 8x8 Morton-swizzled RGBA4444 (staging buffer for VRAM, or slot->tex.data for FCRAM). */
+    uint16_t *dst_px = in_vram ? g_tex_staging : (uint16_t *)slot->tex.data;
     uint32_t out_pos = 0u;
-    for (uint32_t ty = 0u; ty < dst_h; ty += 8u) {
-        for (uint32_t tx = 0u; tx < dst_w; tx += 8u) {
-            for (uint32_t m = 0u; m < 64u; ++m) {
-                uint32_t mx = g_morton_lut[m] & 7u;
-                uint32_t my = g_morton_lut[m] >> 3;
-                uint32_t sy = (dst_h - 1u - (ty + my)) << sy_shift;
-                uint32_t sx = (tx + mx) << sx_shift;
-                if (sx >= orig_w) sx = orig_w - 1u;
-                if (sy >= orig_h) sy = orig_h - 1u;
-                uint32_t c = gs_read_pixel(g_gs_pix_buf, GS_PIX_BUF_BYTES - 1u,
-                                           0u, tbw, psm, sx, sy);
-                uint16_t px = (bits == 8u || bits == 4u)
-                                  ? pal[c & 0xFFu]
-                                  : expand_gs_color_rgba4(c, psm, 0);
-                dst_px[out_pos++] = px;
+    uint32_t pix_mask = GS_PIX_BUF_BYTES - 1u;
+    uint32_t eff_bw = (tbw == 0u) ? 1u : tbw;
+    uint32_t psm_zx = ((psm & 0x30u) == 0x30u) ? 0x18u : 0u;
+    uint32_t psm_base = psm_zx ? (psm & 0x0Fu) : psm;
+
+    if (psm_base == GS_PSM_T8) {
+        uint32_t bw_half = eff_bw >> 1;
+        for (uint32_t ty = 0u; ty < dst_h; ty += 8u) {
+            for (uint32_t tx = 0u; tx < dst_w; tx += 8u) {
+                for (uint32_t m = 0u; m < 64u; ++m) {
+                    uint32_t mx = g_morton_lut[m] & 7u;
+                    uint32_t my = g_morton_lut[m] >> 3;
+                    uint32_t sy = (dst_h - 1u - (ty + my)) << sy_shift;
+                    uint32_t sx = (tx + mx) << sx_shift;
+                    if (sx >= orig_w) sx = orig_w - 1u;
+                    if (sy >= orig_h) sy = orig_h - 1u;
+                    uint32_t a = ((((sy >> 1) & ~0x1Fu) * bw_half + ((sx >> 2) & ~0x1Fu) +
+                                   k_blk32[(sy >> 4) & 3u][(sx >> 4) & 7u]) << 8) +
+                                 g_col8[sy & 15u][sx & 15u];
+                    dst_px[out_pos++] = pal[g_gs_pix_buf[a & pix_mask]];
+                }
+            }
+        }
+    } else if (psm_base == GS_PSM_T4) {
+        uint32_t bw_half = eff_bw >> 1;
+        for (uint32_t ty = 0u; ty < dst_h; ty += 8u) {
+            for (uint32_t tx = 0u; tx < dst_w; tx += 8u) {
+                for (uint32_t m = 0u; m < 64u; ++m) {
+                    uint32_t mx = g_morton_lut[m] & 7u;
+                    uint32_t my = g_morton_lut[m] >> 3;
+                    uint32_t sy = (dst_h - 1u - (ty + my)) << sy_shift;
+                    uint32_t sx = (tx + mx) << sx_shift;
+                    if (sx >= orig_w) sx = orig_w - 1u;
+                    if (sy >= orig_h) sy = orig_h - 1u;
+                    uint32_t a = ((((sy >> 2) & ~0x1Fu) * bw_half + ((sx >> 2) & ~0x1Fu) +
+                                   k_blk16[(sy >> 4) & 7u][(sx >> 5) & 3u]) << 9) +
+                                 g_col4[sy & 15u][sx & 31u];
+                    uint8_t b = g_gs_pix_buf[(a >> 1) & pix_mask];
+                    dst_px[out_pos++] = pal[(a & 1u) ? (b >> 4) : (b & 0x0Fu)];
+                }
+            }
+        }
+    } else if (psm_base == GS_PSM_CT32) {
+        const uint32_t *pix32 = (const uint32_t *)g_gs_pix_buf;
+        uint32_t mask32 = pix_mask >> 2;
+        for (uint32_t ty = 0u; ty < dst_h; ty += 8u) {
+            for (uint32_t tx = 0u; tx < dst_w; tx += 8u) {
+                for (uint32_t m = 0u; m < 64u; ++m) {
+                    uint32_t mx = g_morton_lut[m] & 7u;
+                    uint32_t my = g_morton_lut[m] >> 3;
+                    uint32_t sy = (dst_h - 1u - (ty + my)) << sy_shift;
+                    uint32_t sx = (tx + mx) << sx_shift;
+                    if (sx >= orig_w) sx = orig_w - 1u;
+                    if (sy >= orig_h) sy = orig_h - 1u;
+                    uint32_t a = (((sy & ~0x1Fu) * eff_bw + ((sx >> 1) & ~0x1Fu) +
+                                   (k_blk32[(sy >> 3) & 3u][(sx >> 3) & 7u] ^ psm_zx)) << 6) +
+                                 k_col32[sy & 7u][sx & 7u];
+                    uint32_t v = pix32[a & mask32];
+                    uint32_t r = v & 0xFFu;
+                    uint32_t g = (v >> 8) & 0xFFu;
+                    uint32_t b = (v >> 16) & 0xFFu;
+                    uint32_t al = (v >> 24) & 0xFFu;
+                    al = (al >= 0x80u) ? 255u : ((al * 255u + 64u) >> 7);
+                    dst_px[out_pos++] = (uint16_t)(((r >> 4) << 12) | ((g >> 4) << 8) | ((b >> 4) << 4) | (al >> 4));
+                }
+            }
+        }
+    } else {
+        for (uint32_t ty = 0u; ty < dst_h; ty += 8u) {
+            for (uint32_t tx = 0u; tx < dst_w; tx += 8u) {
+                for (uint32_t m = 0u; m < 64u; ++m) {
+                    uint32_t mx = g_morton_lut[m] & 7u;
+                    uint32_t my = g_morton_lut[m] >> 3;
+                    uint32_t sy = (dst_h - 1u - (ty + my)) << sy_shift;
+                    uint32_t sx = (tx + mx) << sx_shift;
+                    if (sx >= orig_w) sx = orig_w - 1u;
+                    if (sy >= orig_h) sy = orig_h - 1u;
+                    uint32_t c = gs_read_pixel(g_gs_pix_buf, pix_mask,
+                                               0u, tbw, psm, sx, sy);
+                    uint16_t px = (bits == 8u || bits == 4u)
+                                      ? pal[c & 0xFFu]
+                                      : expand_gs_color_rgba4(c, psm, 0);
+                    dst_px[out_pos++] = px;
+                }
             }
         }
     }
 
-    GSPGPU_FlushDataCache(slot->tex.data, tex_bytes);
+    if (in_vram) {
+        GSPGPU_FlushDataCache(g_tex_staging, tex_bytes);
+        C3D_TexLoadImage(&slot->tex, g_tex_staging, GPU_TEXFACE_2D, 0);
+    } else {
+        GSPGPU_FlushDataCache(slot->tex.data, tex_bytes);
+    }
     C3D_TexSetFilter(&slot->tex, GPU_LINEAR, GPU_LINEAR);
     C3D_TexSetWrap(&slot->tex, GPU_CLAMP_TO_EDGE, GPU_CLAMP_TO_EDGE);
 
@@ -768,14 +1058,19 @@ static ScMenuTexSlot *cache_get_or_decode(const Bt3TexEntry *pix_e,
     slot->tex_w = dst_w;
     slot->tex_h = dst_h;
     slot->bytes = tex_bytes;
-    slot->in_vram = 0u;
+    slot->in_vram = (uint8_t)in_vram;
     {
         uint32_t idx = (uint32_t)(slot - g_tex_cache);
         if (idx + 1u > g_cache_high_water) {
             g_cache_high_water = idx + 1u;
         }
+        tex_ht_insert((int16_t)idx);
     }
-    g_cache_fcram_bytes += tex_bytes;
+    if (in_vram) {
+        g_cache_vram_bytes += tex_bytes;
+    } else {
+        g_cache_fcram_bytes += tex_bytes;
+    }
     g_last_slot = slot;
     return slot;
 }
@@ -791,12 +1086,15 @@ typedef struct ScGsRegBinding {
 
 static ScGsRegBinding g_tbp_reg[SC_GS_REG_SLOTS];
 static ScGsRegBinding g_cbp_reg[SC_GS_REG_SLOTS];
+static uint32_t       g_tbp_high = 0u;
+static uint32_t       g_cbp_high = 0u;
 
-static void gs_reg_set(ScGsRegBinding *tbl, int32_t bp, const Bt3TexEntry *e, int32_t clear_span) {
+static void gs_reg_set(ScGsRegBinding *tbl, uint32_t *high, int32_t bp, const Bt3TexEntry *e, int32_t clear_span) {
     /* Clear any stale sub-block bindings overwritten by a multi-block upload (e.g. Font CLUT at 0x2A00..0x2A03
      * overwriting BtlMenu CLUTs previously uploaded at 0x2A01..0x2A03). */
+    uint32_t limit = *high;
     if (clear_span > 1) {
-        for (uint32_t i = 0u; i < SC_GS_REG_SLOTS; ++i) {
+        for (uint32_t i = 0u; i < limit; ++i) {
             if (tbl[i].entry != NULL && tbl[i].bp > bp && tbl[i].bp < bp + clear_span) {
                 tbl[i].entry = NULL;
                 tbl[i].bp = 0;
@@ -804,7 +1102,7 @@ static void gs_reg_set(ScGsRegBinding *tbl, int32_t bp, const Bt3TexEntry *e, in
         }
     }
     int32_t free_i = -1;
-    for (uint32_t i = 0u; i < SC_GS_REG_SLOTS; ++i) {
+    for (uint32_t i = 0u; i < limit; ++i) {
         if (tbl[i].entry != NULL && tbl[i].bp == bp) {
             tbl[i].entry = e;
             return;
@@ -813,13 +1111,21 @@ static void gs_reg_set(ScGsRegBinding *tbl, int32_t bp, const Bt3TexEntry *e, in
             free_i = (int32_t)i;
         }
     }
-    uint32_t idx = (free_i >= 0) ? (uint32_t)free_i : ((uint32_t)bp % SC_GS_REG_SLOTS);
+    uint32_t idx;
+    if (free_i >= 0) {
+        idx = (uint32_t)free_i;
+    } else if (limit < SC_GS_REG_SLOTS) {
+        idx = limit;
+        *high = limit + 1u;
+    } else {
+        idx = (uint32_t)bp % SC_GS_REG_SLOTS;
+    }
     tbl[idx].bp = bp;
     tbl[idx].entry = e;
 }
 
 static const Bt3TexEntry *gs_reg_find_tbp(int32_t tbp) {
-    for (uint32_t i = 0u; i < SC_GS_REG_SLOTS; ++i) {
+    for (uint32_t i = 0u; i < g_tbp_high; ++i) {
         if (g_tbp_reg[i].entry != NULL && g_tbp_reg[i].bp == tbp) {
             return g_tbp_reg[i].entry;
         }
@@ -831,7 +1137,7 @@ static const Bt3TexEntry *gs_reg_find_tbp(int32_t tbp) {
 static const Bt3TexEntry *gs_reg_find_cbp(int32_t cbp, uint32_t *delta_out) {
     const Bt3TexEntry *best = NULL;
     int32_t best_delta = 1000;
-    for (uint32_t i = 0u; i < SC_GS_REG_SLOTS; ++i) {
+    for (uint32_t i = 0u; i < g_cbp_high; ++i) {
         if (g_cbp_reg[i].entry != NULL) {
             int32_t d = cbp - g_cbp_reg[i].bp;
             if (d >= 0 && d < 8 && d < best_delta) {
@@ -915,8 +1221,11 @@ int sc_menu_gfx_init(shaderProgram_s *stage_prog, int u_mvp_loc, int u_tint_loc)
     AttrInfo_AddLoader(&g_mgfx_attr, 1, GPU_FLOAT, 2);
     AttrInfo_AddLoader(&g_mgfx_attr, 2, GPU_UNSIGNED_BYTE, 4);
     memset(g_tex_cache, 0, sizeof(g_tex_cache));
+    tex_ht_reset();
     memset(g_tbp_reg, 0, sizeof(g_tbp_reg));
     memset(g_cbp_reg, 0, sizeof(g_cbp_reg));
+    g_tbp_high = 0u;
+    g_cbp_high = 0u;
     g_mgfx_inited = 1;
     return 1;
 }
@@ -928,6 +1237,11 @@ void sc_menu_gfx_clear_cache(void) {
     g_gpu_synced_frame = 1;
     for (uint32_t i = 0u; i < SC_MGFX_CACHE_SLOTS; ++i) {
         free_tex_slot(&g_tex_cache[i]);
+    }
+    tex_ht_reset();
+    if (g_tex_staging != NULL) {
+        linearFree(g_tex_staging);
+        g_tex_staging = NULL;
     }
     g_cache_vram_bytes = 0u;
     g_cache_fcram_bytes = 0u;
@@ -941,6 +1255,8 @@ void sc_menu_gfx_fini(void) {
     sc_menu_gfx_clear_cache();
     memset(g_tbp_reg, 0, sizeof(g_tbp_reg));
     memset(g_cbp_reg, 0, sizeof(g_cbp_reg));
+    g_tbp_high = 0u;
+    g_cbp_high = 0u;
     for (int i = 0; i < 2; ++i) {
         if (g_mgfx_vbo[i] != NULL) {
             linearFree(g_mgfx_vbo[i]);
@@ -992,6 +1308,10 @@ static uint16_t remap_font_icon_for_menu(uint16_t idx) {
 
 void sc_menu_gfx_set_fcram_cap(uint32_t max_bytes) {
     g_cache_fcram_cap = (max_bytes >= (256u * 1024u)) ? max_bytes : (256u * 1024u);
+}
+
+void sc_menu_gfx_set_vram_cap(uint32_t max_bytes) {
+    g_cache_vram_cap = max_bytes;
 }
 
 C3D_Tex *sc_menu_gfx_get_vfx_tex(const void *pix_entry, const void *clut_entry,
@@ -1119,7 +1439,7 @@ void Sc_MenuTexUploadPixelsHook(const void *tex_entry, int32_t tbp) {
     if (!g_mgfx_inited || tex_entry == NULL || tbp < 0) {
         return;
     }
-    gs_reg_set(g_tbp_reg, tbp, (const Bt3TexEntry *)tex_entry, 1);
+    gs_reg_set(g_tbp_reg, &g_tbp_high, tbp, (const Bt3TexEntry *)tex_entry, 1);
 }
 
 void Sc_MenuTexUploadClutHook(const void *tex_entry, int32_t cbp) {
@@ -1128,7 +1448,7 @@ void Sc_MenuTexUploadClutHook(const void *tex_entry, int32_t cbp) {
     }
     const Bt3TexEntry *e = (const Bt3TexEntry *)tex_entry;
     int32_t span = (e->cbp_step > 1) ? e->cbp_step : ((e->clut_size >= 512) ? 4 : 1);
-    gs_reg_set(g_cbp_reg, cbp, e, span);
+    gs_reg_set(g_cbp_reg, &g_cbp_high, cbp, e, span);
 }
 
 void Sc_MenuScissorHook(int32_t x0, int32_t y0, int32_t x1, int32_t y1) {
@@ -1521,6 +1841,8 @@ static void sc_menu_gfx_flush_batches(void) {
     int prev_tex_env = -1;
     uint8_t prev_mode = 0xFFu;
     int prev_scissor = 0;
+    C3D_Tex *prev_tex = NULL;
+    uint8_t prev_repeat = 0xFFu;
 
     for (uint32_t i = 0u; i < g_mgfx_nbatches; ++i) {
         const ScMenuBatch *b = &g_mgfx_batches[i];
@@ -1627,9 +1949,15 @@ static void sc_menu_gfx_flush_batches(void) {
         }
 
         if (b->is_tex && b->tex != NULL) {
-            GPU_TEXTURE_WRAP_PARAM wrap = b->repeat ? GPU_REPEAT : GPU_CLAMP_TO_EDGE;
-            C3D_TexSetWrap(b->tex, wrap, wrap);
-            C3D_TexBind(0, b->tex);
+            if (b->tex != prev_tex || b->repeat != prev_repeat) {
+                GPU_TEXTURE_WRAP_PARAM wrap = b->repeat ? GPU_REPEAT : GPU_CLAMP_TO_EDGE;
+                C3D_TexSetWrap(b->tex, wrap, wrap);
+                prev_repeat = b->repeat;
+            }
+            if (b->tex != prev_tex) {
+                C3D_TexBind(0, b->tex);
+                prev_tex = b->tex;
+            }
         }
         C3D_DrawArrays(GPU_TRIANGLES, (int)b->start, (int)b->count);
     }
