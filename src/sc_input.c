@@ -236,6 +236,53 @@ void sc_input_map_3ds_to_ps2(const ScInput3dsState *in,
     out->held = held;
 }
 
+void sc_input_clash_mash_reset(ScClashMashState *st) {
+    if (st != NULL) {
+        memset(st, 0, sizeof(*st));
+    }
+}
+
+void sc_input_apply_clash_mash(ScClashMashState *st,
+                               int clash_active,
+                               int btn_down,
+                               ScInputPs2 *ps2) {
+    if (st == NULL || ps2 == NULL) {
+        return;
+    }
+    int down = (btn_down != 0) ? 1 : 0;
+    if (!clash_active) {
+        st->pending_steps = 0u;
+        st->prev_btn_down = (uint8_t)down;
+        return;
+    }
+    /* Each fresh rapid press of A queues 2 distinct directional edges (~half a PS2 stick rotation),
+     * matching rapid DualShock 2 stick spinning (~14-16 BTLC_DIR_P/sec at 7-8 taps/sec) while
+     * still requiring continuous rapid presses (holding A never auto-mashes). */
+    if (down && !st->prev_btn_down) {
+        st->pending_steps = 2u;
+    }
+    st->prev_btn_down = (uint8_t)down;
+
+    /* Suppress Circle (Guard) during active clash so mashing A has no unintended post-clash side effects. */
+    ps2->held &= ~SC_PS2_CIRCLE;
+
+    if (st->pending_steps > 0u) {
+        static const uint32_t k_dirs[4] = {
+            SC_PS2_UP, SC_PS2_RIGHT, SC_PS2_DOWN, SC_PS2_LEFT
+        };
+        st->pending_steps--;
+        st->dir_phase = (uint8_t)((st->dir_phase + 1u) & 3u);
+        ps2->held &= ~(SC_PS2_UP | SC_PS2_RIGHT | SC_PS2_DOWN | SC_PS2_LEFT |
+                       SC_PS2_LSTICK_UP | SC_PS2_LSTICK_RIGHT |
+                       SC_PS2_LSTICK_DOWN | SC_PS2_LSTICK_LEFT);
+        ps2->left_x = 0.0f;
+        ps2->left_y = 0.0f;
+        ps2->lx = SC_PS2_STICK_CENTER;
+        ps2->ly = SC_PS2_STICK_CENTER;
+        ps2->held |= k_dirs[st->dir_phase];
+    }
+}
+
 // ---- DualShock 2 18-byte report encoder (compatible with sc_bt3_set_pad_hook) ----
 
 void sc_input_to_ps2_report(const ScInputPs2 *in, uint8_t out_data[18]) {
@@ -617,7 +664,10 @@ static void draw_header_bar(uint8_t *fb, GSPGPU_FramebufferFormat fmt, int max_p
     fill_rect_bottom(fb, fmt, 315u, 0u, 5u, 17u, 0x2884ECu);
     draw_text_bottom(fb, fmt, 11u, 6u, "SPARKING COMET", 0x050810u, 1u);
     draw_text_bottom(fb, fmt, 10u, 5u, "SPARKING COMET", 0xF6F9FFu, 1u);
-    if (max_power) {
+    if (max_power == 2) {
+        draw_text_bottom(fb, fmt, 251u, 6u, "CLASH: A!", 0x1A0600u, 1u);
+        draw_text_bottom(fb, fmt, 250u, 5u, "CLASH: A!", 0xFFE840u, 1u);
+    } else if (max_power) {
         draw_text_bottom(fb, fmt, 241u, 6u, "MAX POWER!", 0x1A0C00u, 1u);
         draw_text_bottom(fb, fmt, 240u, 5u, "MAX POWER!", 0xFFE250u, 1u);
     } else {

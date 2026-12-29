@@ -176,11 +176,59 @@ static void test_ps2_report_encoding(void) {
     assert(report[10] == 0x00u);             // TRIANGLE not pressed
 }
 
+static void test_clash_a_mash_helper(void) {
+    ScClashMashState st;
+    sc_input_clash_mash_reset(&st);
+
+    ScInputPs2 ps2;
+    const uint32_t dir_mask = SC_PS2_UP | SC_PS2_RIGHT | SC_PS2_DOWN | SC_PS2_LEFT;
+
+    // Inactive clash must not modify PS2 buttons.
+    memset(&ps2, 0, sizeof(ps2));
+    ps2.held = SC_PS2_CIRCLE;
+    ps2.lx = SC_PS2_STICK_CENTER;
+    ps2.ly = SC_PS2_STICK_CENTER;
+    sc_input_apply_clash_mash(&st, 0, 1, &ps2);
+    assert(ps2.held == SC_PS2_CIRCLE);
+
+    // Release A, then tap A during active clash: queues 2 frames with distinct directional bits.
+    sc_input_apply_clash_mash(&st, 1, 0, &ps2);
+    memset(&ps2, 0, sizeof(ps2));
+    ps2.held = SC_PS2_CIRCLE;
+    sc_input_apply_clash_mash(&st, 1, 1, &ps2);
+    uint32_t dir1 = ps2.held & dir_mask;
+    assert(dir1 != 0u);
+    assert((ps2.held & SC_PS2_CIRCLE) == 0u);
+
+    // Holding A on frame 2 emits second distinct directional bit.
+    memset(&ps2, 0, sizeof(ps2));
+    ps2.held = SC_PS2_CIRCLE;
+    sc_input_apply_clash_mash(&st, 1, 1, &ps2);
+    uint32_t dir2 = ps2.held & dir_mask;
+    assert(dir2 != 0u && dir2 != dir1);
+
+    // Continuing to hold A without releasing must NOT auto-mash on frame 3.
+    memset(&ps2, 0, sizeof(ps2));
+    ps2.held = SC_PS2_CIRCLE;
+    sc_input_apply_clash_mash(&st, 1, 1, &ps2);
+    assert((ps2.held & dir_mask) == 0u);
+
+    // Releasing and pressing A again emits a fresh distinct direction.
+    memset(&ps2, 0, sizeof(ps2));
+    sc_input_apply_clash_mash(&st, 1, 0, &ps2);
+    memset(&ps2, 0, sizeof(ps2));
+    ps2.held = SC_PS2_CIRCLE;
+    sc_input_apply_clash_mash(&st, 1, 1, &ps2);
+    uint32_t dir3 = ps2.held & dir_mask;
+    assert(dir3 != 0u && dir3 != dir2);
+}
+
 int main(void) {
     test_default_layout_bounds_and_non_overlap();
     test_deadzone_and_circle_pad_axes();
     test_physical_and_touch_combinations();
     test_ps2_report_encoding();
+    test_clash_a_mash_helper();
     printf("test_input: PASS\n");
     return 0;
 }

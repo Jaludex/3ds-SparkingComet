@@ -135,6 +135,25 @@ void sc_input_map_3ds_to_ps2(const ScInput3dsState *in,
  */
 void sc_input_to_ps2_report(const ScInputPs2 *in, uint8_t out_data[18]);
 
+/*
+ * 3DS Circle Pad-safe Clash (Beam Struggle / Blow Clash) helper:
+ * Translates rapid physical A-button taps into rotating PS2 directional edges
+ * (UP -> RIGHT -> DOWN -> LEFT) that satisfy BT3's BTLC_DIR_P clash counter
+ * without abusing the 3DS Circle Pad.
+ */
+typedef struct ScClashMashState {
+    uint8_t prev_btn_down;
+    uint8_t pending_steps;
+    uint8_t dir_phase;
+    uint8_t _pad;
+} ScClashMashState;
+
+void sc_input_clash_mash_reset(ScClashMashState *st);
+void sc_input_apply_clash_mash(ScClashMashState *st,
+                               int clash_active,
+                               int btn_down,
+                               ScInputPs2 *ps2);
+
 #ifdef __3DS__
 /* Poll libctru HID (keys, Circle Pad, C-Stick, touch screen) into ScInput3dsState. */
 void sc_input_poll_3ds(ScInput3dsState *out);
