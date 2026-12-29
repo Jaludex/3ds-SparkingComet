@@ -33,6 +33,10 @@
 #define SURF_MAX_TRIS          1024u
 #define SURF_MAX_VERTS         (SURF_MAX_TRIS * 3u)
 #define SURF_MAX_BATCHES       32u
+#define BURST_MAX_VERTS        12288u
+#define BURST_FALLBACK_VERTS   6144u
+#define BURST_MAX_BATCHES      64u
+#define BURST_PTCL_MAX         350u
 
 enum {
     OT_BLEND_ALPHA = 0,
@@ -81,6 +85,11 @@ extern void *gBtlScene;
 extern void *gBtlCamView;
 extern void *gEftVram;
 extern void *gEftSurf;
+extern void *gEftBurst;
+extern uint8_t gEftBurstRes[];
+extern void EftBurst_DrawQuad(void *p);
+extern void EftBurst_DrawQuadRot(void *p);
+extern void EftBurst_DrawSprite(void *p);
 extern uint32_t *gOtCur;
 extern void *gOtFirst;
 extern void *gOtZ;
@@ -126,6 +135,20 @@ static uint32_t g_surf_nbatches = 0u;
 static uint32_t g_surf_vcount = 0u;
 static const void *g_surf_cached_file = NULL;
 static int g_surf_has_scroll = 0;
+
+typedef struct ScBurstBatch {
+    C3D_Tex *tex;
+    uint16_t start;
+    uint16_t count;
+    uint8_t blend;
+    uint8_t zwrite;
+} ScBurstBatch;
+
+static ScStageVertex *g_burst_vbo = NULL;
+static uint32_t g_burst_vbo_cap = 0u;
+static ScBurstBatch g_burst_batches[BURST_MAX_BATCHES];
+static uint32_t g_burst_nbatches = 0u;
+static uint32_t g_burst_vcount = 0u;
 
 static C3D_Tex *vfx_resolve_ot_tex(uint64_t tex0);
 static void vfx_begin_ot_tex_cache_frame(void);
@@ -242,6 +265,11 @@ void sc_vfx_free(void) {
     if (g_surf_vbo != NULL) {
         linearFree(g_surf_vbo);
         g_surf_vbo = NULL;
+    }
+    if (g_burst_vbo != NULL) {
+        linearFree(g_burst_vbo);
+        g_burst_vbo = NULL;
+        g_burst_vbo_cap = 0u;
     }
     g_surf_cached_file = NULL;
     g_surf_nbatches = 0u;
@@ -589,6 +617,433 @@ static uint32_t draw_eft_surf_3d(const C3D_Mtx *mvp_world, int u_mvp_loc) {
     C3D_TexEnvSrc(env, C3D_Both, GPU_TEXTURE0, GPU_PRIMARY_COLOR, 0);
     C3D_TexEnvFunc(env, C3D_Both, GPU_MODULATE);
     return g_surf_vcount / 3u;
+}
+
+/* ---- Hardware PICA200 renderer for BT3 EftBurst planet-destruction sequence ---- */
+
+typedef void (*ScBurstDrawFn)(void *);
+
+static inline uint8_t burst_ps2_u8(int32_t v) {
+    if (v <= 0) return 0u;
+    int32_t s = v * 2;
+    return (s >= 255) ? 255u : (uint8_t)s;
+}
+
+static inline uint8_t burst_clamp_u8(float v) {
+    if (v <= 0.0f) return 0u;
+    if (v >= 255.0f) return 255u;
+    return (uint8_t)v;
+}
+
+static ScBurstBatch *burst_begin_batch(C3D_Tex *tex, uint8_t blend, uint8_t zwrite) {
+    if (g_burst_nbatches > 0u) {
+        ScBurstBatch *prev = &g_burst_batches[g_burst_nbatches - 1u];
+        if (prev->tex == tex && prev->blend == blend && prev->zwrite == zwrite) {
+            return prev;
+        }
+    }
+    if (g_burst_nbatches >= BURST_MAX_BATCHES) {
+        return NULL;
+    }
+    ScBurstBatch *bat = &g_burst_batches[g_burst_nbatches++];
+    bat->tex = tex;
+    bat->start = (uint16_t)g_burst_vcount;
+    bat->count = 0u;
+    bat->blend = blend;
+    bat->zwrite = zwrite;
+    return bat;
+}
+
+static void burst_push_quad(C3D_Tex *tex, uint8_t blend,
+                            const float p0[3], const float p1[3],
+                            const float p2[3], const float p3[3],
+                            uint8_t r, uint8_t g, uint8_t b, uint8_t a) {
+    if (g_burst_vcount + 6u > g_burst_vbo_cap) {
+        return;
+    }
+    ScBurstBatch *bat = burst_begin_batch(tex, blend, 0u);
+    if (bat == NULL) {
+        return;
+    }
+    ScStageVertex *v = &g_burst_vbo[g_burst_vcount];
+    v[0] = (ScStageVertex){ p0[0], p0[1], p0[2], 0.0f, 0.0f, r, g, b, a };
+    v[1] = (ScStageVertex){ p1[0], p1[1], p1[2], 1.0f, 0.0f, r, g, b, a };
+    v[2] = (ScStageVertex){ p2[0], p2[1], p2[2], 1.0f, 1.0f, r, g, b, a };
+    v[3] = (ScStageVertex){ p0[0], p0[1], p0[2], 0.0f, 0.0f, r, g, b, a };
+    v[4] = (ScStageVertex){ p2[0], p2[1], p2[2], 1.0f, 1.0f, r, g, b, a };
+    v[5] = (ScStageVertex){ p3[0], p3[1], p3[2], 0.0f, 1.0f, r, g, b, a };
+    g_burst_vcount += 6u;
+    bat->count += 6u;
+}
+
+int sc_vfx_burst_active(void) {
+    if (gEftBurst == NULL) {
+        return 0;
+    }
+    int32_t end_req = *(const int32_t *)(gEftBurstRes + 0x14u);
+    const void *model = *(const void *const *)(gEftBurstRes + 0x0Cu);
+    const void *tpack = *(const void *const *)(gEftBurstRes + 0x04u);
+    return (end_req == 0 && model != NULL && tpack != NULL) ? 1 : 0;
+}
+
+void sc_vfx_burst_release_idle(void) {
+    if (g_burst_vbo != NULL && !sc_vfx_burst_active()) {
+        C3D_FrameSync();
+        linearFree(g_burst_vbo);
+        g_burst_vbo = NULL;
+        g_burst_vbo_cap = 0u;
+    }
+}
+
+uint32_t sc_vfx_draw_burst(const C3D_Mtx *mvp_world, const C3D_Mtx *view_world, int u_mvp_loc) {
+    if (!sc_vfx_burst_active() || mvp_world == NULL || view_world == NULL) {
+        return 0u;
+    }
+    if (g_burst_vbo == NULL) {
+        g_burst_vbo = (ScStageVertex *)linearAlloc(BURST_MAX_VERTS * sizeof(ScStageVertex));
+        if (g_burst_vbo != NULL) {
+            g_burst_vbo_cap = BURST_MAX_VERTS;
+        } else {
+            g_burst_vbo = (ScStageVertex *)linearAlloc(BURST_FALLBACK_VERTS * sizeof(ScStageVertex));
+            if (g_burst_vbo == NULL) {
+                return 0u;
+            }
+            g_burst_vbo_cap = BURST_FALLBACK_VERTS;
+        }
+    }
+
+    const uint8_t *burst = (const uint8_t *)gEftBurst;
+    const uint8_t *model = *(const uint8_t *const *)(gEftBurstRes + 0x0Cu);
+    const uint8_t *tpack = *(const uint8_t *const *)(gEftBurstRes + 0x04u);
+    int32_t group_count = *(const int32_t *)(model + 0x04u);
+    const uint8_t *groups = *(const uint8_t *const *)(model + 0x08u);
+    int32_t tex_count = *(const int32_t *)(model + 0x0Cu);
+    const uint8_t *mtexs = *(const uint8_t *const *)(model + 0x10u);
+    int32_t relocated = *(const int32_t *)(model + 0x14u);
+    const uint8_t *ptexs = *(const uint8_t *const *)(tpack + 0x10u);
+    if (relocated != 1 || groups == NULL || group_count <= 0) {
+        return 0u;
+    }
+
+    int32_t frame = *(const int32_t *)(burst + 0x04u);
+    float fade_dist = *(const float *)(burst + 0x08u);
+    float inv_dist = (fade_dist > 0.001f) ? (1.0f / fade_dist) : 0.0f;
+    float fade = (float)frame * (1.0f / 60.0f);
+    if (fade > 1.0f) {
+        fade = 1.0f;
+    }
+    const float inv4096 = 1.0f / 4096.0f;
+
+    g_burst_vcount = 0u;
+    g_burst_nbatches = 0u;
+
+    /* 1. Planet + space starfield model (EftBurst_DrawModel, eft_d_b.c:562). */
+    const void *env_tex_entry = (ptexs != NULL) ? (const void *)(ptexs + 6u * 0x40u) : NULL;
+    for (int32_t gi = 0; gi < group_count; ++gi) {
+        const uint8_t *grp = groups + (size_t)gi * 0x18u;
+        int32_t gflags = *(const int32_t *)(grp + 0x00u);
+        int32_t tex_idx = *(const int32_t *)(grp + 0x04u);
+        const int16_t *verts = *(const int16_t *const *)(grp + 0x08u);
+        const uint8_t *tris = *(const uint8_t *const *)(grp + 0x0Cu);
+        float scale = *(const float *)(grp + 0x10u);
+        int32_t tri_count = (int32_t)(*(const int16_t *)(grp + 0x14u));
+        if (verts == NULL || tris == NULL || tri_count <= 0) {
+            continue;
+        }
+
+        C3D_Tex *mtex = NULL;
+        if (mtexs != NULL && tex_idx >= 0 && tex_idx < tex_count) {
+            const void *entry = (const void *)(mtexs + (size_t)tex_idx * 0x40u);
+            mtex = sc_menu_gfx_get_vfx_tex_ex(entry, entry, 256u, 1);
+        }
+        int has_env = (gflags & 0x800) != 0;
+        float pos_scale = scale * inv4096;
+
+        ScBurstBatch *base_bat = burst_begin_batch(mtex, OT_BLEND_ALPHA, 1u);
+        if (base_bat != NULL) {
+            for (int32_t ti = 0; ti < tri_count && g_burst_vcount + 3u <= g_burst_vbo_cap; ++ti) {
+                const uint8_t *tri = tris + (size_t)ti * 0x1Eu;
+                int16_t vi[3];
+                int16_t uv_raw[6];
+                memcpy(vi, tri + 0x00u, sizeof(vi));
+                memcpy(uv_raw, tri + 0x06u, sizeof(uv_raw));
+                const uint8_t *cols = tri + 0x12u;
+
+                for (int k = 0; k < 3; ++k) {
+                    const int16_t *vp = &verts[(int32_t)vi[k] * 3];
+                    float px = (float)vp[0] * pos_scale;
+                    float py = (float)vp[1] * pos_scale;
+                    float pz = (float)vp[2] * pos_scale;
+                    float u = (float)uv_raw[k * 2 + 0] * inv4096;
+                    float tv = (float)uv_raw[k * 2 + 1] * inv4096;
+
+                    float cr = (float)cols[k * 4 + 0];
+                    float cg = (float)cols[k * 4 + 1];
+                    float cb = (float)cols[k * 4 + 2];
+                    uint8_t ca = burst_ps2_u8((int32_t)cols[k * 4 + 3]);
+
+                    if (has_env && frame >= 11 && inv_dist > 0.0f) {
+                        float dx = -px;
+                        float dy = -py;
+                        float dz = -50.0f - pz;
+                        float len = sqrtf(dx * dx + dy * dy + dz * dz);
+                        if (len < fade_dist) {
+                            float lit = 255.0f - len * inv_dist * 255.0f;
+                            if (lit > 255.0f) lit = 255.0f;
+                            if (lit > 0.0f) {
+                                cr += lit;
+                                cg -= 0.2f * lit;
+                                cb -= 0.8f * lit;
+                            }
+                        }
+                    }
+
+                    g_burst_vbo[g_burst_vcount++] = (ScStageVertex){
+                        px, -py, -pz, u, tv,
+                        burst_clamp_u8(cr), burst_clamp_u8(cg), burst_clamp_u8(cb), ca
+                    };
+                }
+                base_bat->count += 3u;
+            }
+        }
+
+        /* Second pass: incandescent lava cracks (envTex = texPack->tex[6], UV * 8.0, ALPHA_2 = 0x44). */
+        if (has_env && frame >= 11 && inv_dist > 0.0f && env_tex_entry != NULL) {
+            C3D_Tex *env_tex = sc_menu_gfx_get_vfx_tex_ex(env_tex_entry, env_tex_entry, 256u, 0);
+            ScBurstBatch *env_bat = burst_begin_batch(env_tex, OT_BLEND_ALPHA, 0u);
+            if (env_bat != NULL) {
+                float alpha_k = fade * 0.6f * 2.0f; /* PS2 alpha 0..128 -> 3DS 0..255 */
+                for (int32_t ti = 0; ti < tri_count && g_burst_vcount + 3u <= g_burst_vbo_cap; ++ti) {
+                    const uint8_t *tri = tris + (size_t)ti * 0x1Eu;
+                    int16_t vi[3];
+                    int16_t uv_raw[6];
+                    memcpy(vi, tri + 0x00u, sizeof(vi));
+                    memcpy(uv_raw, tri + 0x06u, sizeof(uv_raw));
+
+                    float px[3], py[3], pz[3];
+                    uint8_t ea[3];
+                    int any_lit = 0;
+                    for (int k = 0; k < 3; ++k) {
+                        const int16_t *vp = &verts[(int32_t)vi[k] * 3];
+                        px[k] = (float)vp[0] * pos_scale;
+                        py[k] = (float)vp[1] * pos_scale;
+                        pz[k] = (float)vp[2] * pos_scale;
+                        float dx = -px[k];
+                        float dy = -py[k];
+                        float dz = -50.0f - pz[k];
+                        float len = sqrtf(dx * dx + dy * dy + dz * dz);
+                        float lit = 255.0f - len * inv_dist * 255.0f;
+                        if (lit > 255.0f) lit = 255.0f;
+                        if (lit > 0.0f) {
+                            ea[k] = burst_clamp_u8(lit * alpha_k);
+                            if (ea[k] > 2u) {
+                                any_lit = 1;
+                            }
+                        } else {
+                            ea[k] = 0u;
+                        }
+                    }
+                    if (!any_lit) {
+                        continue;
+                    }
+                    for (int k = 0; k < 3; ++k) {
+                        float u = (float)uv_raw[k * 2 + 0] * inv4096 * 8.0f;
+                        float tv = (float)uv_raw[k * 2 + 1] * inv4096 * 8.0f;
+                        g_burst_vbo[g_burst_vcount++] = (ScStageVertex){
+                            px[k], -py[k], -pz[k], u, tv, 255u, 255u, 255u, ea[k]
+                        };
+                    }
+                    env_bat->count += 3u;
+                }
+            }
+        }
+    }
+
+    /* 2. Explosion particles (rings, flashes, 240 streaks, glows, sparks, debris). */
+    float right[3] = { view_world->r[0].x, view_world->r[0].y, view_world->r[0].z };
+    float up[3]    = { view_world->r[1].x, view_world->r[1].y, view_world->r[1].z };
+    const uint8_t *ptcl_base = burst + 0x240u;
+
+    for (uint32_t i = 0u; i < BURST_PTCL_MAX; ++i) {
+        const uint8_t *p = ptcl_base + (size_t)i * 0x70u;
+        int32_t visible = *(const int32_t *)(p + 0x64u);
+        if (visible == 0) {
+            continue;
+        }
+        const void *ptex_entry = *(const void *const *)(p + 0x48u);
+        if (ptex_entry == NULL) {
+            continue;
+        }
+        ScBurstDrawFn draw_fn;
+        memcpy(&draw_fn, p + 0x58u, sizeof(draw_fn));
+
+        C3D_Tex *ptex = sc_menu_gfx_get_vfx_tex_ex(ptex_entry, ptex_entry, 128u, 0);
+        if (ptex == NULL) {
+            ptex = &g_vfx_tex;
+        }
+
+        const float *pos = (const float *)(p + 0x00u);
+        const float *rot = (const float *)(p + 0x20u);
+        int32_t life = *(const int32_t *)(p + 0x40u);
+        int32_t life_max = *(const int32_t *)(p + 0x44u);
+        if (life_max <= 0) {
+            life_max = 1;
+        }
+        float scale = *(const float *)(p + 0x4Cu);
+        int32_t flags = *(const int32_t *)(p + 0x50u);
+        uint32_t color = *(const uint32_t *)(p + 0x5Cu);
+        int32_t alpha = *(const int32_t *)(p + 0x60u);
+
+        float cx = pos[0], cy = -pos[1], cz = -pos[2];
+
+        if (draw_fn == EftBurst_DrawQuad) {
+            int32_t a_ps2 = (life_max < life * 2)
+                                ? ((life_max - life) * 16 / life_max)
+                                : (life * 16 / life_max);
+            uint8_t ca = burst_ps2_u8(a_ps2);
+            if (ca > 1u) {
+                float q0[3] = { cx - scale, cy + scale, cz };
+                float q1[3] = { cx + scale, cy + scale, cz };
+                float q2[3] = { cx + scale, cy - scale, cz };
+                float q3[3] = { cx - scale, cy - scale, cz };
+                burst_push_quad(ptex, OT_BLEND_ADD, q0, q1, q2, q3, 255u, 255u, 255u, ca);
+            }
+        } else if (draw_fn == EftBurst_DrawQuadRot) {
+            float sx = (flags & 0x10) ? scale : 1.0f;
+            float sy = (flags & 0x20) ? scale : 1.0f;
+            float ex[3], ey[3];
+            if (flags & 0x80) {
+                float ay = rot[1] + rot[0];
+                float az = rot[2];
+                float ca_y = cosf(ay), sa_y = sinf(ay);
+                float ca_z = cosf(az), sa_z = sinf(az);
+                /* Exact collapse of Rz(rot.z) * Ry(rot.y) * Ry(rot.x), converted to 3DS (x, -y, -z). */
+                ex[0] =  ca_y * ca_z * sx;
+                ex[1] = -ca_y * sa_z * sx;
+                ex[2] =  sa_y * sx;
+                ey[0] = -sa_z * sy;
+                ey[1] = -ca_z * sy;
+                ey[2] =  0.0f;
+            } else {
+                ex[0] = sx; ex[1] = 0.0f; ex[2] = 0.0f;
+                ey[0] = 0.0f; ey[1] = -sy; ey[2] = 0.0f;
+            }
+            uint8_t cr, cg, cb;
+            if (flags & 0x40) {
+                cr = burst_ps2_u8((int32_t)(color & 0xFFu));
+                cg = burst_ps2_u8((int32_t)((color >> 8) & 0xFFu));
+                cb = burst_ps2_u8((int32_t)((color >> 16) & 0xFFu));
+            } else {
+                cr = 255u; cg = 160u; cb = 160u;
+            }
+            uint8_t ca = burst_ps2_u8(alpha * life / life_max);
+            /* PS2 ALPHA_1: flags & 0x08 -> 0x44 (normal alpha), else 0x48 (additive). */
+            uint8_t blend = (flags & 0x08) ? OT_BLEND_ALPHA : OT_BLEND_ADD;
+            if (ca > 1u) {
+                float q0[3] = { cx - ex[0] - ey[0], cy - ex[1] - ey[1], cz - ex[2] - ey[2] };
+                float q1[3] = { cx + ex[0] - ey[0], cy + ex[1] - ey[1], cz + ex[2] - ey[2] };
+                float q2[3] = { cx + ex[0] + ey[0], cy + ex[1] + ey[1], cz + ex[2] + ey[2] };
+                float q3[3] = { cx - ex[0] + ey[0], cy - ex[1] + ey[1], cz - ex[2] + ey[2] };
+                burst_push_quad(ptex, blend, q0, q1, q2, q3, cr, cg, cb, ca);
+            }
+        } else if (draw_fn == EftBurst_DrawSprite) {
+            uint8_t cr, cg, cb, ca;
+            if (flags & 0x40) {
+                cr = burst_ps2_u8((int32_t)(color & 0xFFu));
+                cg = burst_ps2_u8((int32_t)((color >> 8) & 0xFFu));
+                cb = burst_ps2_u8((int32_t)((color >> 16) & 0xFFu));
+                ca = burst_ps2_u8(alpha);
+            } else {
+                cr = 160u; cg = 160u; cb = 160u;
+                ca = burst_ps2_u8(life * 80 / life_max);
+            }
+            /* PS2 ALPHA_1: flags & 0x08 -> 0x44 (alpha), 0x100 -> 0x42 (sub), else 0x48 (add). */
+            uint8_t blend = (flags & 0x08) ? OT_BLEND_ALPHA
+                                           : ((flags & 0x100) ? OT_BLEND_SUB : OT_BLEND_ADD);
+            if (ca > 1u && scale > 0.01f) {
+                float rx = right[0] * scale, ry = right[1] * scale, rz = right[2] * scale;
+                float ux = up[0] * scale,    uy = up[1] * scale,    uz = up[2] * scale;
+                float q0[3] = { cx - rx + ux, cy - ry + uy, cz - rz + uz };
+                float q1[3] = { cx + rx + ux, cy + ry + uy, cz + rz + uz };
+                float q2[3] = { cx + rx - ux, cy + ry - uy, cz + rz - uz };
+                float q3[3] = { cx - rx - ux, cy - ry - uy, cz - rz - uz };
+                burst_push_quad(ptex, blend, q0, q1, q2, q3, cr, cg, cb, ca);
+            }
+        }
+    }
+
+    if (g_burst_vcount == 0u) {
+        return 0u;
+    }
+
+    GSPGPU_FlushDataCache(g_burst_vbo, g_burst_vcount * sizeof(ScStageVertex));
+
+    C3D_FVUnifMtx4x4(GPU_VERTEX_SHADER, u_mvp_loc, mvp_world);
+    C3D_AlphaTest(true, GPU_GREATER, 2);
+    C3D_CullFace(GPU_CULL_NONE);
+
+    C3D_BufInfo *buf = C3D_GetBufInfo();
+    BufInfo_Init(buf);
+    BufInfo_Add(buf, g_burst_vbo, sizeof(ScStageVertex), 3, 0x210);
+
+    C3D_Tex *bound_tex = (C3D_Tex *)1;
+    uint8_t cur_blend = 0xFFu;
+    uint8_t cur_zwrite = 0xFFu;
+    int cur_textured = -1;
+
+    for (uint32_t i = 0u; i < g_burst_nbatches; ++i) {
+        const ScBurstBatch *bat = &g_burst_batches[i];
+        if (bat->count == 0u) {
+            continue;
+        }
+        int want_tex = (bat->tex != NULL);
+        if (want_tex != cur_textured) {
+            C3D_TexEnv *env = C3D_GetTexEnv(0);
+            C3D_TexEnvInit(env);
+            if (want_tex) {
+                C3D_TexEnvSrc(env, C3D_Both, GPU_TEXTURE0, GPU_PRIMARY_COLOR, 0);
+                C3D_TexEnvFunc(env, C3D_Both, GPU_MODULATE);
+            } else {
+                C3D_TexEnvSrc(env, C3D_Both, GPU_PRIMARY_COLOR, 0, 0);
+                C3D_TexEnvFunc(env, C3D_Both, GPU_REPLACE);
+            }
+            cur_textured = want_tex;
+        }
+        if (want_tex && bat->tex != bound_tex) {
+            C3D_TexBind(0, bat->tex);
+            bound_tex = bat->tex;
+        }
+        if (bat->zwrite != cur_zwrite) {
+            C3D_DepthTest(true, GPU_GEQUAL, bat->zwrite ? GPU_WRITE_ALL : GPU_WRITE_COLOR);
+            cur_zwrite = bat->zwrite;
+        }
+        if (bat->blend != cur_blend) {
+            if (bat->blend == OT_BLEND_ADD) {
+                C3D_AlphaBlend(GPU_BLEND_ADD, GPU_BLEND_ADD, GPU_SRC_ALPHA, GPU_ONE, GPU_SRC_ALPHA, GPU_ONE);
+            } else if (bat->blend == OT_BLEND_SUB) {
+                C3D_AlphaBlend(GPU_BLEND_REVERSE_SUBTRACT, GPU_BLEND_ADD, GPU_SRC_ALPHA, GPU_ONE, GPU_ZERO, GPU_ONE);
+            } else {
+                C3D_AlphaBlend(GPU_BLEND_ADD, GPU_BLEND_ADD,
+                               GPU_SRC_ALPHA, GPU_ONE_MINUS_SRC_ALPHA,
+                               GPU_SRC_ALPHA, GPU_ONE_MINUS_SRC_ALPHA);
+            }
+            cur_blend = bat->blend;
+        }
+        C3D_DrawArrays(GPU_TRIANGLES, (int)bat->start, (int)bat->count);
+    }
+
+    /* Restore default PICA200 state for subsequent passes. */
+    C3D_TexEnv *env = C3D_GetTexEnv(0);
+    C3D_TexEnvInit(env);
+    C3D_TexEnvSrc(env, C3D_Both, GPU_TEXTURE0, GPU_PRIMARY_COLOR, 0);
+    C3D_TexEnvFunc(env, C3D_Both, GPU_MODULATE);
+    C3D_AlphaTest(false, GPU_ALWAYS, 0);
+    C3D_DepthTest(true, GPU_GEQUAL, GPU_WRITE_ALL);
+    C3D_AlphaBlend(GPU_BLEND_ADD, GPU_BLEND_ADD,
+                   GPU_SRC_ALPHA, GPU_ONE_MINUS_SRC_ALPHA,
+                   GPU_SRC_ALPHA, GPU_ONE_MINUS_SRC_ALPHA);
+
+    return g_burst_vcount / 3u;
 }
 
 uint32_t sc_vfx_draw(const C3D_Mtx *mvp_world, const C3D_Mtx *view_world, int u_mvp_loc) {

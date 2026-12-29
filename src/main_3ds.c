@@ -110,6 +110,7 @@ extern int32_t BtlObj_IsNodeShown(void *obj, int32_t node);
 extern int32_t BtlObj_GetSubState(void *obj);
 extern int32_t BtlCharApi_GetCostume(int32_t obj_id);
 extern int32_t BtlStage_GetId(void);
+extern int32_t BtlStage_IsReady(void);
 extern int32_t Sc_StgObjIsBroken(uint32_t obj_idx);
 extern int32_t BtlSide_GetSwitchTarget(int32_t side);
 extern const void *BattleSide_GetMember(int32_t side, int32_t idx);
@@ -1708,8 +1709,14 @@ static int32_t live_frame_hook(void) {
         }
     }
 
+    int burst_active = sc_vfx_burst_active();
+    int stage_ready = BtlStage_IsReady();
+    if (!burst_active) {
+        sc_vfx_burst_release_idle();
+    }
+
     C3D_FrameBegin(C3D_FRAME_SYNCDRAW);
-    C3D_RenderTargetClear(g_top, C3D_CLEAR_ALL, CLEAR_COLOR, 0);
+    C3D_RenderTargetClear(g_top, C3D_CLEAR_ALL, (burst_active || !stage_ready) ? 0x000000FFu : CLEAR_COLOR, 0);
     C3D_FrameDrawOn(g_top);
 
     /* In 2P Local Wireless (UDS) mode, render full-screen from each console's own fighter view
@@ -1749,27 +1756,46 @@ static int32_t live_frame_hook(void) {
         Mtx_Multiply(&mvp_sky, &proj_sky, &view_sky);
         Mtx_Multiply(&mvp_world, &proj_world, &view_world);
 
-        tris += draw_stage_pass(&mvp_sky, &mvp_world, &view_world, 0);
-        tris += draw_fighter_live(&g_fighters[0], oid0, &mvp_world);
-        tris += draw_fighter_live(&g_fighters[1], oid1, &mvp_world);
-        if (g_partner_oid >= 0 && g_partner_chara >= 0) {
-            tris += draw_fighter_live(&g_partner_fighter, g_partner_oid, &mvp_world);
-        }
-        /* Translucent stage pass (water/waterfalls/haze) draws after fighters so it depth-tests
-         * cleanly against fighters, and before VFX so attacks are never washed out by stage blend. */
-        tris += draw_stage_pass(&mvp_sky, &mvp_world, &view_world, 1);
+        if (burst_active) {
+            /* Planet-destruction transition (EftBurst): matches BT3 StgModel_Draw skipping stage
+             * under BATTLE_FLAG_LOADING while DemoCam frames the exploding planet in space. */
+            C3D_BindProgram(&g_sh_stage.prog);
+            C3D_SetAttrInfo(&g_attr_stage);
+            C3D_TexEnv *env = C3D_GetTexEnv(0);
+            C3D_TexEnvInit(env);
+            C3D_TexEnvSrc(env, C3D_Both, GPU_TEXTURE0, GPU_PRIMARY_COLOR, 0);
+            C3D_TexEnvFunc(env, C3D_Both, GPU_MODULATE);
+            u64 vfx_t0 = svcGetSystemTick();
+            vfx_tris = sc_vfx_draw_burst(&mvp_world, &view_world, g_sh_stage.u_mvp);
+            g_live_vfx_us = (u32)(((svcGetSystemTick() - vfx_t0) * 1000u) / (u64)CPU_TICKS_PER_MSEC);
+            tris += vfx_tris;
+        } else {
+            if (stage_ready) {
+                tris += draw_stage_pass(&mvp_sky, &mvp_world, &view_world, 0);
+            }
+            tris += draw_fighter_live(&g_fighters[0], oid0, &mvp_world);
+            tris += draw_fighter_live(&g_fighters[1], oid1, &mvp_world);
+            if (g_partner_oid >= 0 && g_partner_chara >= 0) {
+                tris += draw_fighter_live(&g_partner_fighter, g_partner_oid, &mvp_world);
+            }
+            /* Translucent stage pass (water/waterfalls/haze) draws after fighters so it depth-tests
+             * cleanly against fighters, and before VFX so attacks are never washed out by stage blend. */
+            if (stage_ready) {
+                tris += draw_stage_pass(&mvp_sky, &mvp_world, &view_world, 1);
+            }
 
-        C3D_BindProgram(&g_sh_stage.prog);
-        C3D_SetAttrInfo(&g_attr_stage);
-        C3D_TexEnv *env = C3D_GetTexEnv(0);
-        C3D_TexEnvInit(env);
-        C3D_TexEnvSrc(env, C3D_Both, GPU_TEXTURE0, GPU_PRIMARY_COLOR, 0);
-        C3D_TexEnvFunc(env, C3D_Both, GPU_MODULATE);
-        u64 vfx_t0 = svcGetSystemTick();
-        vfx_tris = sc_vfx_draw(&mvp_world, &view_world, g_sh_stage.u_mvp);
-        vfx_tris += sc_vfx_draw_ot(&g_bt3_hud_ortho, g_sh_stage.u_mvp);
-        g_live_vfx_us = (u32)(((svcGetSystemTick() - vfx_t0) * 1000u) / (u64)CPU_TICKS_PER_MSEC);
-        tris += vfx_tris;
+            C3D_BindProgram(&g_sh_stage.prog);
+            C3D_SetAttrInfo(&g_attr_stage);
+            C3D_TexEnv *env = C3D_GetTexEnv(0);
+            C3D_TexEnvInit(env);
+            C3D_TexEnvSrc(env, C3D_Both, GPU_TEXTURE0, GPU_PRIMARY_COLOR, 0);
+            C3D_TexEnvFunc(env, C3D_Both, GPU_MODULATE);
+            u64 vfx_t0 = svcGetSystemTick();
+            vfx_tris = sc_vfx_draw(&mvp_world, &view_world, g_sh_stage.u_mvp);
+            vfx_tris += sc_vfx_draw_ot(&g_bt3_hud_ortho, g_sh_stage.u_mvp);
+            g_live_vfx_us = (u32)(((svcGetSystemTick() - vfx_t0) * 1000u) / (u64)CPU_TICKS_PER_MSEC);
+            tris += vfx_tris;
+        }
     }
     if (switched_p2_cam) {
         BtlCam_SelectView(0);
@@ -1793,9 +1819,10 @@ static int32_t live_frame_hook(void) {
     }
 
     int32_t seq_now = (gBtlSeq != NULL) ? gBtlSeq->state : -1;
-    if (g_bt3_hud_ready && gHud != NULL && seq_now >= 2) {
-        draw_bt3_native_hud();
-    } else if (g_hud_ok && seq_now >= 2 && seq_now <= 4) {
+    if (!burst_active && stage_ready) {
+        if (g_bt3_hud_ready && gHud != NULL && seq_now >= 2) {
+            draw_bt3_native_hud();
+        } else if (g_hud_ok && seq_now >= 2 && seq_now <= 4) {
         ScHudState hud;
         memset(&hud, 0, sizeof(hud));
         hud.visible = 1u;
@@ -1833,8 +1860,9 @@ static int32_t live_frame_hook(void) {
             hud.infinite_time = 0u;
             hud.timer_seconds = tleft;
         }
-        sc_hud_draw(&hud);
-        draw_hud_portraits();
+            sc_hud_draw(&hud);
+            draw_hud_portraits();
+        }
     }
 
     /* Authentic in-battle 2D overlay: Pause Menu, Skill List, Post-Battle Result Menu, and screen fades. */
@@ -1961,6 +1989,7 @@ static int32_t default_transform_target(int32_t chara_id) {
 static void unload_combat_assets_for_menu(void) {
     C3D_FrameSync();
     C3D_TexBind(0, NULL);
+    sc_vfx_burst_release_idle();
     if (g_stage_id >= 0) {
         sc_stage_free(&g_stage);
         g_stage_id = -1;
