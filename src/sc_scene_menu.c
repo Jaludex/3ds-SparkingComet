@@ -1,0 +1,631 @@
+#include "sc_scene_menu.h"
+
+#include <math.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include "sc_app_state.h"
+#include "sc_asset_mgr.h"
+#include "sc_input.h"
+#include "sc_menu_bridge.h"
+#include "sc_menu_gfx.h"
+#include "sc_renderer.h"
+#include "sc_scene_battle.h"
+
+static int menu_pad_hook(int32_t socket, uint8_t data[18]) {
+    if (socket != 0) {
+        return 0;
+    }
+    ScInput3dsState in3ds;
+    ScInputPs2 ps2;
+    memset(&ps2, 0, sizeof(ps2));
+    ps2.lx = SC_PS2_STICK_CENTER;
+    ps2.ly = SC_PS2_STICK_CENTER;
+    ps2.rx = SC_PS2_STICK_CENTER;
+    ps2.ry = SC_PS2_STICK_CENTER;
+
+    sc_input_poll_3ds(&in3ds);
+    uint32_t k = in3ds.keys_held;
+    uint32_t held = 0u;
+
+    /* Dual-screen BT3 menu bottom UI + touch shortcuts matching the active screen. */
+    int32_t cur_mode = sc_menu_bridge_get_mode();
+    ScMenuBottomScreen bot_scr = SC_MENU_BOT_DUEL;
+    if (cur_mode == 1) {
+        bot_scr = g_sc_title_copyright_phase ? SC_MENU_BOT_PORT_INFO : SC_MENU_BOT_TITLE;
+    } else if (cur_mode == 39 || cur_mode == 40) {
+        bot_scr = SC_MENU_BOT_CHARSEL;
+    }
+    uint32_t touch_btn = 0u;
+    held |= sc_input_menu_touch_ps2_mask(bot_scr,
+                                         in3ds.touch_active || (k & SC_3DS_KEY_TOUCH),
+                                         in3ds.touch_x, in3ds.touch_y, &touch_btn);
+    sc_input_draw_menu_bottom(bot_scr, touch_btn, 0);
+
+    /* Natural Nintendo 3DS menu controls -> PS2 BT3 menu buttons:
+     * D-Pad / Circle Pad = cursor, A = Cross (confirm), B = Triangle (back/cancel),
+     * X = Square, Y = Circle, L/R = L1/R1 (page/row), START/SELECT = START/SELECT. */
+    if (k & SC_3DS_KEY_DUP)    held |= SC_PS2_UP;
+    if (k & SC_3DS_KEY_DDOWN)  held |= SC_PS2_DOWN;
+    if (k & SC_3DS_KEY_DLEFT)  held |= SC_PS2_LEFT;
+    if (k & SC_3DS_KEY_DRIGHT) held |= SC_PS2_RIGHT;
+    if (k & SC_3DS_KEY_A)      held |= SC_PS2_CROSS;
+    if (k & SC_3DS_KEY_B)      held |= SC_PS2_TRIANGLE;
+    if (k & SC_3DS_KEY_X)      held |= SC_PS2_SQUARE;
+    if (k & SC_3DS_KEY_Y)      held |= SC_PS2_CIRCLE;
+    if (k & SC_3DS_KEY_L)      held |= SC_PS2_L1;
+    if (k & SC_3DS_KEY_R)      held |= SC_PS2_R1;
+    if (k & SC_3DS_KEY_START)  held |= SC_PS2_START;
+    if (k & SC_3DS_KEY_SELECT) held |= SC_PS2_SELECT;
+
+    if (in3ds.cpad_x < -45)      held |= SC_PS2_LEFT;
+    else if (in3ds.cpad_x > 45)  held |= SC_PS2_RIGHT;
+    if (in3ds.cpad_y > 45)       held |= SC_PS2_UP;
+    else if (in3ds.cpad_y < -45) held |= SC_PS2_DOWN;
+
+    if (cur_mode == 38 && ((held & SC_PS2_SELECT) != 0u || (in3ds.keys_down & SC_3DS_KEY_SELECT) != 0u)) {
+        g_sc_app.uds_lobby_requested = 1;
+        longjmp(g_sc_app.menu_exit_jmp, 1);
+    }
+
+    ps2.held = held;
+    sc_input_to_ps2_report(&ps2, data);
+    return 1;
+}
+
+static int32_t menu_frame_hook(int32_t vsyncs) {
+    (void)vsyncs;
+    sc_menu_gfx_render(g_sc_app.top_target);
+    g_sc_app.menu_frames++;
+
+    sc_menu_gfx_begin_frame();
+    Dma_ResetBuffers();
+    sc_assets_audio_tick();
+    hidScanInput();
+    if (!aptMainLoop()) {
+        g_sc_app.menu_user_quit = 1;
+        longjmp(g_sc_app.menu_exit_jmp, 1);
+    }
+    return 1;
+}
+
+/* DS/3DS-style Local Wireless (nwm:UDS) lobby: discover nearby 3DS rooms, confirm, exchange setup & start. */
+int sc_scene_uds_lobby_run(ScMatchConfig *out_cfg, ScNetHandshake *out_hs) {
+    size_t nf = 0u, ns = 0u;
+    const ScMenuEntry *fighters = sc_menu_fighters(&nf);
+    const ScMenuEntry *stages = sc_menu_stages(&ns);
+    int f_idx = 0;
+    int s_idx = 0;
+    int mode = 0;   /* 0=role select, 1=hosting, 2=scanning/join list, 3=client connected */
+    int cursor = 0;
+    int client_ready = 0;
+    uint16_t peer_chara_p2 = (nf > 1u) ? fighters[1].id : 1u;
+    ScUdsRoomInfo rooms[SC_UDS_MAX_ROOMS];
+    uint32_t room_count = 0u;
+    const char *status_line = "CHOOSE HOST OR FIND NEARBY 3DS";
+    int needs_scan = 0;
+    u32 frame_cnt = 0u;
+
+    memset(&g_sc_app.uds_ctx, 0, sizeof(g_sc_app.uds_ctx));
+    g_sc_app.uds_is_host = 0;
+
+    while (aptMainLoop()) {
+        hidScanInput();
+        u32 down = hidKeysDown();
+        u32 held = hidKeysHeld();
+        touchPosition touch;
+        hidTouchRead(&touch);
+        int touched = (down & KEY_TOUCH) != 0u;
+
+        if ((held & (KEY_START | KEY_SELECT)) == (KEY_START | KEY_SELECT)) {
+            sc_uds_fini(&g_sc_app.uds_ctx);
+            return 0;
+        }
+
+        /* Fighter & Stage quick cycling */
+        if (down & KEY_L) { f_idx = (f_idx + (int)nf - 1) % (int)nf; }
+        if (down & KEY_R) { f_idx = (f_idx + 1) % (int)nf; }
+        if (mode == 0 || mode == 1) {
+            if (down & KEY_X) { s_idx = (s_idx + (int)ns - 1) % (int)ns; }
+            if (down & KEY_Y) { s_idx = (s_idx + 1) % (int)ns; }
+        }
+
+        if (mode == 0) {
+            if (down & (KEY_DUP | KEY_DDOWN)) {
+                cursor ^= 1;
+            }
+            int pick = -1;
+            if (down & KEY_A) {
+                pick = cursor;
+            } else if (touched) {
+                if (touch.px >= 24 && touch.px < 296 && touch.py >= 80 && touch.py < 122) {
+                    pick = 0;
+                } else if (touch.px >= 24 && touch.px < 296 && touch.py >= 130 && touch.py < 172) {
+                    pick = 1;
+                }
+            }
+            if (down & KEY_B) {
+                sc_uds_fini(&g_sc_app.uds_ctx);
+                return 0;
+            }
+            if (pick == 0) {
+                if (sc_uds_init_host(&g_sc_app.uds_ctx, "SparkingP1", SC_UDS_PASSPHRASE)) {
+                    g_sc_app.uds_is_host = 1;
+                    mode = 1;
+                    client_ready = 0;
+                    status_line = "ROOM OPEN - WAITING FOR PEER";
+                } else {
+                    status_line = "WIFI OFF OR UDS INIT FAILED";
+                }
+            } else if (pick == 1) {
+                g_sc_app.uds_is_host = 0;
+                mode = 2;
+                cursor = 0;
+                needs_scan = 1;
+                status_line = "SCANNING NEARBY 3DS CONSOLES...";
+            }
+        } else if (mode == 1) {
+            /* Host waiting for a nearby client to join and send ScNetClientReady */
+            if (down & KEY_B) {
+                sc_uds_fini(&g_sc_app.uds_ctx);
+                mode = 0;
+                cursor = 0;
+                status_line = "ROOM CLOSED";
+            } else {
+                uint8_t buf[32];
+                size_t got = 0u;
+                while (sc_uds_recv_raw(&g_sc_app.uds_ctx, buf, sizeof(buf), &got)) {
+                    ScNetClientReady rd;
+                    if (sc_net_unpack_ready(buf, got, &rd) && rd.ready) {
+                        peer_chara_p2 = rd.chara_p2;
+                        client_ready = 1;
+                        status_line = "RIVAL READY! PRESS A TO FIGHT";
+                    }
+                }
+                if (!client_ready && sc_uds_host_peer_count(&g_sc_app.uds_ctx) >= 2) {
+                    client_ready = 1;
+                    status_line = "RIVAL CONNECTED! PRESS A TO FIGHT";
+                }
+                if (client_ready && (down & KEY_A)) {
+                    ScNetHandshake hs;
+                    memset(&hs, 0, sizeof(hs));
+                    hs.magic = SC_NET_HANDSHAKE_MAGIC;
+                    hs.rng_seed = (uint32_t)(svcGetSystemTick() ^ 0x53433031u);
+                    if (hs.rng_seed == 0u) hs.rng_seed = 0x12345678u;
+                    hs.stage_id = stages[s_idx].id;
+                    hs.chara[0] = fighters[f_idx].id;
+                    hs.chara[1] = peer_chara_p2;
+                    hs.frame_delay = SC_NET_DEFAULT_DELAY;
+                    hs.protocol_ver = SC_NET_PROTOCOL_VER;
+                    uint8_t wire[16];
+                    sc_net_pack_handshake(&hs, wire);
+                    for (int rep = 0; rep < 6; ++rep) {
+                        sc_uds_send_raw(&g_sc_app.uds_ctx, wire, sizeof(wire));
+                        svcSleepThread(15000000LL);
+                    }
+                    memset(out_cfg, 0, sizeof(*out_cfg));
+                    out_cfg->stage_id = hs.stage_id;
+                    out_cfg->chara[0] = hs.chara[0];
+                    out_cfg->chara[1] = hs.chara[1];
+                    *out_hs = hs;
+                    return 1;
+                }
+            }
+        } else if (mode == 2) {
+            /* Client scanning nearby 3DS consoles */
+            if (needs_scan || (down & KEY_Y)) {
+                needs_scan = 0;
+                room_count = 0u;
+                if (sc_uds_scan_rooms(rooms, SC_UDS_MAX_ROOMS, &room_count)) {
+                    status_line = (room_count > 0u) ? "SELECT A ROOM AND PRESS A" : "NO NEARBY ROOMS - Y TO RESCAN";
+                } else {
+                    status_line = "WIFI OFF OR UDS SCAN FAILED";
+                }
+                if (cursor >= (int)room_count) {
+                    cursor = 0;
+                }
+            }
+            if (down & KEY_B) {
+                mode = 0;
+                cursor = 1;
+                status_line = "CHOOSE HOST OR FIND NEARBY 3DS";
+            } else if (room_count > 0u) {
+                if (down & KEY_DUP)   { cursor = (cursor + (int)room_count - 1) % (int)room_count; }
+                if (down & KEY_DDOWN) { cursor = (cursor + 1) % (int)room_count; }
+                if (down & KEY_A) {
+                    if (sc_uds_connect_room(&g_sc_app.uds_ctx, &rooms[cursor].network, "SparkingP2", SC_UDS_PASSPHRASE)) {
+                        mode = 3;
+                        status_line = "JOINED! WAITING FOR HOST START...";
+                    } else {
+                        status_line = "FAILED TO JOIN - TRY RESCAN (Y)";
+                    }
+                }
+            }
+        } else {
+            /* Client connected: send ScNetClientReady periodically and wait for ScNetHandshake */
+            if (down & KEY_B) {
+                sc_uds_fini(&g_sc_app.uds_ctx);
+                mode = 2;
+                needs_scan = 1;
+                status_line = "DISCONNECTED";
+            } else {
+                if ((frame_cnt % 15u) == 0u) {
+                    ScNetClientReady rd;
+                    rd.magic = SC_NET_READY_MAGIC;
+                    rd.chara_p2 = fighters[f_idx].id;
+                    rd.ready = 1u;
+                    rd.protocol_ver = SC_NET_PROTOCOL_VER;
+                    uint8_t wire[8];
+                    sc_net_pack_ready(&rd, wire);
+                    sc_uds_send_raw(&g_sc_app.uds_ctx, wire, sizeof(wire));
+                }
+                uint8_t buf[32];
+                size_t got = 0u;
+                while (sc_uds_recv_raw(&g_sc_app.uds_ctx, buf, sizeof(buf), &got)) {
+                    ScNetHandshake hs;
+                    if (sc_net_unpack_handshake(buf, got, &hs)) {
+                        memset(out_cfg, 0, sizeof(*out_cfg));
+                        out_cfg->stage_id = hs.stage_id;
+                        out_cfg->chara[0] = hs.chara[0];
+                        out_cfg->chara[1] = hs.chara[1];
+                        *out_hs = hs;
+                        return 1;
+                    }
+                }
+            }
+        }
+
+        ScUdsLobbyView v;
+        memset(&v, 0, sizeof(v));
+        v.mode = mode;
+        v.cursor = cursor;
+        v.room_count = (int)room_count;
+        for (uint32_t i = 0u; i < room_count && i < SC_UDS_MAX_ROOMS; ++i) {
+            v.room_names[i] = rooms[i].host_name;
+        }
+        v.fighter_name = fighters[f_idx].name;
+        v.stage_name = stages[s_idx].name;
+        v.status_line = status_line;
+        v.can_start = client_ready;
+        sc_input_draw_uds_lobby(&v);
+
+        C3D_FrameBegin(C3D_FRAME_SYNCDRAW);
+        C3D_RenderTargetClear(g_sc_app.top_target, C3D_CLEAR_ALL, 0x0A1C46FFu, 0);
+        C3D_FrameDrawOn(g_sc_app.top_target);
+        C3D_FrameEnd(0);
+        frame_cnt++;
+    }
+    sc_uds_fini(&g_sc_app.uds_ctx);
+    return 0;
+}
+
+void sc_scene_game_loop_run(void) {
+    sc_vfs_clear_missing();
+    sc_vfs_set_root(SC_SIM_SD_DIR);
+    sc_bt3_set_wide_factor(1.25f);
+    sc_bt3_set_heap_size(20u * 1024u * 1024u);
+    sc_bt3_set_seed(0x12345678u);
+
+    Heap_Init();
+    Gfx_Init();
+    Snd_Init();
+    File_Init();
+    Common_Init();
+    Common_LoadBoot();
+    Common_Reload();
+    Progress_Init();
+    Save_Init();
+    Job_Init();
+    Vu0_Init();
+    Rand_SeedFloat(0.1234141f);
+    Rand_Init();
+    Dma_InitBuffers();
+    Dbg_Init();
+    Pad_Init();
+    Font_Init(1);
+    FontIcon_Init();
+    Fade_Init();
+    PadWatch_Init();
+
+    uint32_t unlocked_fighters = 0u;
+    uint32_t unlocked_stages = 0u;
+    sc_menu_bridge_sync_unlocks(SC_BASE_SD_DIR, &unlocked_fighters, &unlocked_stages);
+    (void)sc_menu_bridge_load_save(SC_BASE_SD_DIR);
+    sc_menu_bridge_set_boot_mode(1); /* Boot from authentic BT3 Title Screen (mode 1 -> DuelMenu). */
+
+    if (g_sc_app.telemetry_enabled) {
+        FILE *tfp = fopen(SC_BASE_SD_DIR "/live_telemetry.txt", "a");
+        if (tfp != NULL) {
+            fprintf(tfp, "BOOT_MENU mode=38 fighters=%lu stages=%lu\n",
+                    (unsigned long)unlocked_fighters, (unsigned long)unlocked_stages);
+            fclose(tfp);
+        }
+    }
+
+    g_sc_app.menu_user_quit = 0;
+    while (aptMainLoop() && !g_sc_app.menu_user_quit) {
+        /* 1. Authentic BT3 Menu phase on top screen + BT3 menu-styled touch UI on bottom screen. */
+        sc_input_draw_menu_bottom(SC_MENU_BOT_NONE, 0u, 0);
+        sc_assets_unload_combat_for_menu();
+        C3D_FrameRate(60.0f);
+
+        sc_vfs_clear_missing();
+        sc_vfs_set_missing_hook(sc_scene_battle_missing_hook);
+        sc_bt3_set_frame_limit(0, 0);
+        sc_bt3_set_frame_hook(NULL);
+        sc_vfs_set_async(1);
+        sc_bt3_set_menu_frame_hook(menu_frame_hook);
+        sc_bt3_set_pad_hook(menu_pad_hook);
+        sc_bt3_set_snd_hook(sc_assets_menu_snd_hook);
+        sc_bt3_set_snd_ctrl_hook(sc_assets_snd_ctrl_hook);
+        sc_bt3_set_adx_hook(sc_assets_adx_hook);
+        sc_menu_bridge_clear_selection();
+
+        g_sc_app.menu_frames = 0u;
+        ScTexPack *icons = sc_renderer_hud_icons();
+        sc_menu_gfx_set_font_icons((icons != NULL && icons->count > 0u) ? icons : NULL, 1);
+        sc_menu_gfx_set_vram_cap(3072u * 1024u);
+        sc_menu_gfx_set_fcram_cap(5120u * 1024u);
+        sc_menu_gfx_set_active(1);
+        sc_menu_gfx_begin_frame();
+
+        if (setjmp(g_sc_app.live_missing_jmp) != 0) {
+            if (g_sc_app.telemetry_enabled) {
+                FILE *tfp = fopen(SC_BASE_SD_DIR "/live_telemetry.txt", "a");
+                if (tfp != NULL) {
+                    fprintf(tfp, "MENU_MISSING pt=%d id=%d\n",
+                            (int)g_sc_app.live_missing_pt, (int)g_sc_app.live_missing_id);
+                    fclose(tfp);
+                }
+            }
+            sc_menu_gfx_set_active(0);
+            sc_menu_gfx_clear_cache();
+            sc_bt3_set_menu_frame_hook(NULL);
+            sc_vfs_set_missing_hook(NULL);
+            break;
+        }
+        g_sc_app.uds_lobby_requested = 0;
+        if (setjmp(g_sc_app.menu_exit_jmp) != 0) {
+            if (g_sc_app.uds_lobby_requested) {
+                if (gDuelMenu != NULL) {
+                    DuelMenu_Term();
+                }
+            } else {
+                sc_menu_gfx_set_active(0);
+                sc_menu_gfx_clear_cache();
+                sc_bt3_set_menu_frame_hook(NULL);
+                sc_vfs_set_missing_hook(NULL);
+                break;
+            }
+        } else {
+            Progress_Main(0);
+        }
+
+        /* Free 100% of menu VRAM/FCRAM cache before loading 3D battle assets. */
+        sc_vfs_set_async(0);
+        sc_menu_gfx_set_vram_cap(0u);
+        sc_menu_gfx_set_active(0);
+        sc_menu_gfx_clear_cache();
+        sc_bt3_set_menu_frame_hook(NULL);
+        sc_vfs_set_missing_hook(NULL);
+        Dma_ResetBuffers();
+        sc_assets_audio_stop_all();
+
+        if (!aptMainLoop() || g_sc_app.menu_user_quit) {
+            break;
+        }
+
+        (void)sc_menu_bridge_save_prefs(SC_BASE_SD_DIR);
+        ScMatchConfig cfg;
+        memset(&cfg, 0, sizeof(cfg));
+        ScNetHandshake uds_hs;
+        memset(&uds_hs, 0, sizeof(uds_hs));
+        g_sc_app.uds_active = 0;
+
+        if (g_sc_app.uds_lobby_requested) {
+            g_sc_app.uds_lobby_requested = 0;
+            if (!sc_scene_uds_lobby_run(&cfg, &uds_hs)) {
+                sc_menu_bridge_set_boot_mode(38);
+                continue;
+            }
+            if (!sc_assets_load_match(&cfg)) {
+                sc_uds_fini(&g_sc_app.uds_ctx);
+                sc_menu_bridge_set_boot_mode(38);
+                continue;
+            }
+            /* Configure full-screen 2P human vs human match (no split-screen) with shared PRNG seed. */
+            sc_bt3_set_seed(uds_hs.rng_seed);
+            Rand_SeedFloat(0.1234141f);
+            Rand_Init();
+            Battle_ClearWork();
+            BattleSetup_SetRule(0, 0, 8, 0, 4, (int32_t)cfg.stage_id, 0);
+            BattleSetup_SetSide(0, 0, 0, 1, 1, 1, 0, NULL);
+            BattleSetup_SetSide(1, 0, 1, 1, 1, 1, 0, NULL);
+            BattleSetup_SetMember(0, 0, (int32_t)cfg.chara[0], 0, 0, 0, 100.0f, NULL);
+            BattleSetup_SetMember(1, 0, (int32_t)cfg.chara[1], 0, 0, 0, 100.0f, NULL);
+            BattleSetup_Finish();
+
+            g_sc_app.uds_last_hash = 0u;
+            memset(&g_sc_app.uds_p1_pkt, 0, sizeof(g_sc_app.uds_p1_pkt));
+            memset(&g_sc_app.uds_p2_pkt, 0, sizeof(g_sc_app.uds_p2_pkt));
+            g_sc_app.uds_p1_pkt.stick_x = SC_NET_STICK_CENTER;
+            g_sc_app.uds_p1_pkt.stick_y = SC_NET_STICK_CENTER;
+            g_sc_app.uds_p2_pkt.stick_x = SC_NET_STICK_CENTER;
+            g_sc_app.uds_p2_pkt.stick_y = SC_NET_STICK_CENTER;
+            sc_lockstep_init(&g_sc_app.uds_peer, g_sc_app.uds_is_host, uds_hs.frame_delay,
+                             sc_uds_as_transport(&g_sc_app.uds_ctx));
+            g_sc_app.uds_active = 1;
+        } else {
+            /* 2. Load cooked 3D models/costumes/stage for what CharSel_Run wrote to BattleSetup. */
+            ScMenuBattleSelection sel;
+            sc_menu_bridge_get_selection(&sel);
+            cfg.stage_id   = (uint16_t)(sel.stage_id >= 0 ? sel.stage_id : 0);
+            cfg.chara[0]   = (uint16_t)(sel.chara[0] >= 0 ? sel.chara[0] : 0);
+            cfg.chara[1]   = (uint16_t)(sel.chara[1] >= 0 ? sel.chara[1] : 1);
+            cfg.costume[0] = (uint8_t)(sel.costume[0] >= 0 ? sel.costume[0] : 0);
+            cfg.costume[1] = (uint8_t)(sel.costume[1] >= 0 ? sel.costume[1] : 0);
+
+            if (!sc_assets_load_match(&cfg)) {
+                /* Return cleanly to CharSel if a selected asset is missing on SDMC. */
+                sc_menu_bridge_set_boot_mode(39);
+                continue;
+            }
+        }
+
+        /* 3. Battle phase: Load_RunBlocking() shows the authentic interactive loading screen
+         * with a clean bottom screen, then Sc_LoadingEnd() reveals the Combat Pad as battle begins. */
+        C3D_FrameRate(30.0f);
+        sc_scene_battle_attach_hooks();
+
+        if (g_sc_app.telemetry_enabled) {
+            FILE *tfp = fopen(SC_BASE_SD_DIR "/live_telemetry.txt", "a");
+            if (tfp != NULL) {
+                fprintf(tfp, "BATTLE_ENTER stage=%u c0=%u c1=%u lin_free=%luK\n",
+                        (unsigned)cfg.stage_id, (unsigned)cfg.chara[0], (unsigned)cfg.chara[1],
+                        (unsigned long)(linearSpaceFree() >> 10));
+                fclose(tfp);
+            }
+        }
+        if (setjmp(g_sc_app.live_missing_jmp) != 0) {
+            if (sc_scene_battle_is_loading_active()) {
+                Sc_LoadingEnd();
+            }
+            if (g_sc_app.telemetry_enabled) {
+                FILE *tfp = fopen(SC_BASE_SD_DIR "/live_telemetry.txt", "a");
+                if (tfp != NULL) {
+                    fprintf(tfp, "BATTLE_MISSING pt=%d id=%d\n",
+                            (int)g_sc_app.live_missing_pt, (int)g_sc_app.live_missing_id);
+                    fclose(tfp);
+                }
+            }
+            sc_menu_bridge_set_boot_mode(39);
+        } else {
+            Battle_Main();
+        }
+
+        sc_scene_battle_detach_hooks();
+        sc_menu_gfx_set_active(0);
+        sc_menu_gfx_clear_cache();
+        Dma_ResetBuffers();
+
+        if (g_sc_app.uds_active) {
+            sc_uds_fini(&g_sc_app.uds_ctx);
+            g_sc_app.uds_active = 0;
+            sc_menu_bridge_set_boot_mode(38);
+        } else if (g_sc_app.live_user_quit) {
+            /* START+SELECT quick-exit returns to CharSel (mode 39) rather than quitting the app. */
+            sc_menu_bridge_set_boot_mode(39);
+        }
+    }
+
+    sc_scene_battle_detach_hooks();
+    sc_bt3_shutdown();
+}
+
+/* Fallback showcase (Phase 1 / missing sim) */
+void sc_scene_showcase_run(void) {
+    float yaw = 0.0f;
+    float pitch = 0.14f;
+    float dist = 54.0f;
+    float anim_t = 0.0f;
+    int paused = 0;
+
+    u64 prev_tick = svcGetSystemTick();
+    u32 frames = 0u;
+    u32 last_tris = 0u;
+
+    while (aptMainLoop()) {
+        hidScanInput();
+        u32 k_down = hidKeysDown();
+        u32 k_held = hidKeysHeld();
+        if (k_down & KEY_START) {
+            break;
+        }
+        if (k_down & KEY_A) {
+            paused = !paused;
+        }
+
+        circlePosition cpad;
+        hidCircleRead(&cpad);
+        if (abs(cpad.dx) > 15) {
+            yaw += (float)cpad.dx * 0.00028f;
+        }
+        if (abs(cpad.dy) > 15) {
+            pitch += (float)cpad.dy * 0.00018f;
+            if (pitch < -0.25f) pitch = -0.25f;
+            if (pitch > 0.85f) pitch = 0.85f;
+        }
+        if (k_held & KEY_L) {
+            dist -= 0.8f;
+            if (dist < 18.0f) dist = 18.0f;
+        }
+        if (k_held & KEY_R) {
+            dist += 0.8f;
+            if (dist > 140.0f) dist = 140.0f;
+        }
+
+        if (!paused) {
+            anim_t += 1.0f / 60.0f;
+        }
+
+        C3D_FrameBegin(C3D_FRAME_SYNCDRAW);
+        C3D_RenderTargetClear(g_sc_app.top_target, C3D_CLEAR_ALL, SC_CLEAR_COLOR, 0);
+        C3D_FrameDrawOn(g_sc_app.top_target);
+
+        if (g_sc_app.assets_ok) {
+            float target_y = 12.0f;
+            float cam_x = dist * cosf(pitch) * sinf(yaw);
+            float cam_y = target_y + dist * sinf(pitch);
+            float cam_z = dist * cosf(pitch) * cosf(yaw);
+
+            C3D_Mtx view_sky;
+            C3D_Mtx view_world;
+            C3D_FVec eye_sky = FVec3_New(0.0f, 0.0f, 0.0f);
+            C3D_FVec look_sky = FVec3_New(-cam_x, -cam_y + target_y, -cam_z);
+            C3D_FVec up = FVec3_New(0.0f, 1.0f, 0.0f);
+            Mtx_LookAt(&view_sky, eye_sky, look_sky, up, false);
+
+            C3D_FVec eye = FVec3_New(cam_x, cam_y, cam_z);
+            C3D_FVec target = FVec3_New(0.0f, target_y, 0.0f);
+            Mtx_LookAt(&view_world, eye, target, up, false);
+
+            C3D_Mtx mvp_sky;
+            C3D_Mtx mvp_world;
+            Mtx_Multiply(&mvp_sky, &g_sc_app.proj_sky, &view_sky);
+            Mtx_Multiply(&mvp_world, &g_sc_app.proj_world, &view_world);
+
+            ScStageAsset *stage = sc_assets_stage();
+            u32 tris = sc_renderer_draw_stage_pass(stage, &mvp_sky, &mvp_world, &view_world, 0);
+
+            C3D_Mtx m0, m1, mvp0, mvp1;
+            Mtx_Identity(&m0);
+            Mtx_Translate(&m0, -14.0f, 0.0f, 0.0f, true);
+            Mtx_RotateY(&m0, C3D_AngleFromDegrees(90.0f), true);
+            Mtx_Multiply(&mvp0, &mvp_world, &m0);
+            tris += sc_renderer_draw_fighter_idle(sc_assets_fighter(0), &mvp0, anim_t);
+
+            Mtx_Identity(&m1);
+            Mtx_Translate(&m1, 14.0f, 0.0f, 0.0f, true);
+            Mtx_RotateY(&m1, C3D_AngleFromDegrees(-90.0f), true);
+            Mtx_Multiply(&mvp1, &mvp_world, &m1);
+            tris += sc_renderer_draw_fighter_idle(sc_assets_fighter(1), &mvp1, anim_t + 1.5f);
+            tris += sc_renderer_draw_stage_pass(stage, &mvp_sky, &mvp_world, &view_world, 1);
+            last_tris = tris;
+        }
+
+        sc_assets_audio_tick();
+
+        C3D_FrameEnd(0);
+        frames++;
+        if (g_sc_app.assets_ok && (frames % 15u) == 0u) {
+            u64 now = svcGetSystemTick();
+            float elapsed_ms = (float)(now - prev_tick) / (float)CPU_TICKS_PER_MSEC;
+            float avg_ms = elapsed_ms / 15.0f;
+            float fps = avg_ms > 0.01f ? 1000.0f / avg_ms : 0.0f;
+            prev_tick = now;
+            printf("\x1b[7;1HFPS: %5.1f (%5.1f ms)  Tris: %5lu",
+                   fps, avg_ms, (unsigned long)last_tris);
+        }
+    }
+}
