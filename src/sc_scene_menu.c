@@ -74,6 +74,23 @@ static int menu_pad_hook(int32_t socket, uint8_t data[18]) {
     return 1;
 }
 
+static int      g_uds_bg_peer_ready = 0;
+static uint16_t g_uds_bg_peer_chara = 1u;
+static uint8_t  g_uds_bg_peer_costume = 0u;
+
+static void uds_poll_peer_ready_bg(void) {
+    uint8_t buf[32];
+    size_t got = 0u;
+    while (sc_uds_recv_raw(&g_sc_app.uds_ctx, buf, sizeof(buf), &got)) {
+        ScNetClientReady rd;
+        if (sc_net_unpack_ready(buf, got, &rd) && rd.ready) {
+            g_uds_bg_peer_chara = rd.chara_p2;
+            g_uds_bg_peer_costume = rd.costume_p2;
+            g_uds_bg_peer_ready = 1;
+        }
+    }
+}
+
 static int32_t menu_frame_hook(int32_t vsyncs) {
     (void)vsyncs;
     sc_menu_gfx_render(g_sc_app.top_target);
@@ -82,6 +99,10 @@ static int32_t menu_frame_hook(int32_t vsyncs) {
     sc_menu_gfx_begin_frame();
     Dma_ResetBuffers();
     sc_assets_audio_tick();
+    /* Keep draining Client ready packets while Host is picking fighter & stage in CharSel. */
+    if (Sc_UdsCharSelMode() == 1 && g_sc_app.uds_ctx.connected) {
+        uds_poll_peer_ready_bg();
+    }
     hidScanInput();
     if (!aptMainLoop()) {
         g_sc_app.menu_user_quit = 1;
@@ -90,17 +111,74 @@ static int32_t menu_frame_hook(int32_t vsyncs) {
     return 1;
 }
 
-/* DS/3DS-style Local Wireless (nwm:UDS) lobby: discover nearby 3DS rooms, confirm, exchange setup & start. */
+/* Run authentic BT3 CharSel (mode 39) for UDS Host (P1+Stage) or Client (P2 only). Returns 1 on confirm, 0 on cancel. */
+static int uds_run_authentic_charsel(int is_host, ScMenuBattleSelection *out_sel) {
+    if (out_sel != NULL) {
+        memset(out_sel, 0, sizeof(*out_sel));
+    }
+    sc_input_draw_menu_bottom(SC_MENU_BOT_NONE, 0u, 0);
+    C3D_FrameRate(60.0f);
+
+    sc_vfs_clear_missing();
+    sc_vfs_set_missing_hook(sc_scene_battle_missing_hook);
+    sc_bt3_set_frame_limit(0, 0);
+    sc_bt3_set_frame_hook(NULL);
+    sc_vfs_set_async(1);
+    sc_bt3_set_menu_frame_hook(menu_frame_hook);
+    sc_bt3_set_pad_hook(menu_pad_hook);
+    sc_bt3_set_snd_hook(sc_assets_menu_snd_hook);
+    sc_bt3_set_snd_ctrl_hook(sc_assets_snd_ctrl_hook);
+    sc_bt3_set_adx_hook(sc_assets_adx_hook);
+    sc_menu_bridge_clear_selection();
+    sc_menu_bridge_set_uds_charsel_mode(is_host ? 1 : 2);
+    sc_menu_bridge_set_boot_mode(39);
+
+    ScTexPack *icons = sc_renderer_hud_icons();
+    sc_menu_gfx_set_font_icons((icons != NULL && icons->count > 0u) ? icons : NULL, 1);
+    sc_menu_gfx_set_vram_cap(3072u * 1024u);
+    sc_menu_gfx_set_fcram_cap(5120u * 1024u);
+    sc_menu_gfx_set_active(1);
+    sc_menu_gfx_begin_frame();
+
+    int aborted = 0;
+    if (setjmp(g_sc_app.live_missing_jmp) != 0 || setjmp(g_sc_app.menu_exit_jmp) != 0) {
+        sc_menu_bridge_cleanup_progress_abort();
+        aborted = 1;
+    } else {
+        Progress_Main(0);
+    }
+
+    sc_menu_bridge_set_uds_charsel_mode(0);
+    sc_vfs_set_async(0);
+    sc_menu_gfx_set_vram_cap(0u);
+    sc_menu_gfx_set_active(0);
+    sc_menu_gfx_clear_cache();
+    sc_bt3_set_menu_frame_hook(NULL);
+    sc_vfs_set_missing_hook(NULL);
+    Dma_ResetBuffers();
+    sc_assets_audio_stop_all();
+
+    if (aborted || !aptMainLoop() || g_sc_app.menu_user_quit) {
+        return 0;
+    }
+    ScMenuBattleSelection sel;
+    sc_menu_bridge_get_selection(&sel);
+    if (!sel.valid) {
+        return 0;
+    }
+    if (out_sel != NULL) {
+        *out_sel = sel;
+    }
+    return 1;
+}
+
+/* DS/3DS-style Local Wireless (nwm:UDS) lobby -> authentic BT3 CharSel/StageSel -> UDS handshake. */
 int sc_scene_uds_lobby_run(ScMatchConfig *out_cfg, ScNetHandshake *out_hs) {
-    size_t nf = 0u, ns = 0u;
-    const ScMenuEntry *fighters = sc_menu_fighters(&nf);
-    const ScMenuEntry *stages = sc_menu_stages(&ns);
-    int f_idx = 0;
-    int s_idx = 0;
-    int mode = 0;   /* 0=role select, 1=hosting, 2=scanning/join list, 3=client connected */
+    int mode = 0;   /* 0=role select, 1=hosting/waiting, 2=scanning/join list, 3=post-CharSel sync */
     int cursor = 0;
-    int client_ready = 0;
-    uint16_t peer_chara_p2 = (nf > 1u) ? fighters[1].id : 1u;
+    int connected_for_charsel = 0;
+    ScMenuBattleSelection local_sel;
+    memset(&local_sel, 0, sizeof(local_sel));
     ScUdsRoomInfo rooms[SC_UDS_MAX_ROOMS];
     uint32_t room_count = 0u;
     const char *status_line = "CHOOSE HOST OR FIND NEARBY 3DS";
@@ -109,8 +187,12 @@ int sc_scene_uds_lobby_run(ScMatchConfig *out_cfg, ScNetHandshake *out_hs) {
 
     memset(&g_sc_app.uds_ctx, 0, sizeof(g_sc_app.uds_ctx));
     g_sc_app.uds_is_host = 0;
+    g_uds_bg_peer_ready = 0;
+    g_uds_bg_peer_chara = 1u;
+    g_uds_bg_peer_costume = 0u;
 
-    while (aptMainLoop()) {
+    /* Phase 1: Room discovery & UDS link establishment. */
+    while (aptMainLoop() && !connected_for_charsel) {
         hidScanInput();
         u32 down = hidKeysDown();
         u32 held = hidKeysHeld();
@@ -123,14 +205,6 @@ int sc_scene_uds_lobby_run(ScMatchConfig *out_cfg, ScNetHandshake *out_hs) {
             return 0;
         }
 
-        /* Fighter & Stage quick cycling */
-        if (down & KEY_L) { f_idx = (f_idx + (int)nf - 1) % (int)nf; }
-        if (down & KEY_R) { f_idx = (f_idx + 1) % (int)nf; }
-        if (mode == 0 || mode == 1) {
-            if (down & KEY_X) { s_idx = (s_idx + (int)ns - 1) % (int)ns; }
-            if (down & KEY_Y) { s_idx = (s_idx + 1) % (int)ns; }
-        }
-
         if (mode == 0) {
             if (down & (KEY_DUP | KEY_DDOWN)) {
                 cursor ^= 1;
@@ -139,9 +213,9 @@ int sc_scene_uds_lobby_run(ScMatchConfig *out_cfg, ScNetHandshake *out_hs) {
             if (down & KEY_A) {
                 pick = cursor;
             } else if (touched) {
-                if (touch.px >= 24 && touch.px < 296 && touch.py >= 80 && touch.py < 122) {
+                if (touch.px >= 24 && touch.px < 296 && touch.py >= 78 && touch.py < 122) {
                     pick = 0;
-                } else if (touch.px >= 24 && touch.px < 296 && touch.py >= 130 && touch.py < 172) {
+                } else if (touch.px >= 24 && touch.px < 296 && touch.py >= 130 && touch.py < 174) {
                     pick = 1;
                 }
             }
@@ -153,7 +227,6 @@ int sc_scene_uds_lobby_run(ScMatchConfig *out_cfg, ScNetHandshake *out_hs) {
                 if (sc_uds_init_host(&g_sc_app.uds_ctx, "SparkingP1", SC_UDS_PASSPHRASE)) {
                     g_sc_app.uds_is_host = 1;
                     mode = 1;
-                    client_ready = 0;
                     status_line = "ROOM OPEN - WAITING FOR PEER";
                 } else {
                     status_line = "WIFI OFF OR UDS INIT FAILED";
@@ -166,7 +239,7 @@ int sc_scene_uds_lobby_run(ScMatchConfig *out_cfg, ScNetHandshake *out_hs) {
                 status_line = "SCANNING NEARBY 3DS CONSOLES...";
             }
         } else if (mode == 1) {
-            /* Host waiting for a nearby client to join and send ScNetClientReady */
+            /* Host waiting for a nearby 3DS client to join before launching authentic CharSel */
             if (down & KEY_B) {
                 sc_uds_fini(&g_sc_app.uds_ctx);
                 mode = 0;
@@ -177,42 +250,20 @@ int sc_scene_uds_lobby_run(ScMatchConfig *out_cfg, ScNetHandshake *out_hs) {
                 size_t got = 0u;
                 while (sc_uds_recv_raw(&g_sc_app.uds_ctx, buf, sizeof(buf), &got)) {
                     ScNetClientReady rd;
-                    if (sc_net_unpack_ready(buf, got, &rd) && rd.ready) {
-                        peer_chara_p2 = rd.chara_p2;
-                        client_ready = 1;
-                        status_line = "RIVAL READY! PRESS A TO FIGHT";
+                    if (sc_net_unpack_ready(buf, got, &rd)) {
+                        if (rd.ready) {
+                            g_uds_bg_peer_chara = rd.chara_p2;
+                            g_uds_bg_peer_costume = rd.costume_p2;
+                            g_uds_bg_peer_ready = 1;
+                        }
+                        connected_for_charsel = 1;
                     }
                 }
-                if (!client_ready && sc_uds_host_peer_count(&g_sc_app.uds_ctx) >= 2) {
-                    client_ready = 1;
-                    status_line = "RIVAL CONNECTED! PRESS A TO FIGHT";
-                }
-                if (client_ready && (down & KEY_A)) {
-                    ScNetHandshake hs;
-                    memset(&hs, 0, sizeof(hs));
-                    hs.magic = SC_NET_HANDSHAKE_MAGIC;
-                    hs.rng_seed = (uint32_t)(svcGetSystemTick() ^ 0x53433031u);
-                    if (hs.rng_seed == 0u) hs.rng_seed = 0x12345678u;
-                    hs.stage_id = stages[s_idx].id;
-                    hs.chara[0] = fighters[f_idx].id;
-                    hs.chara[1] = peer_chara_p2;
-                    hs.frame_delay = SC_NET_DEFAULT_DELAY;
-                    hs.protocol_ver = SC_NET_PROTOCOL_VER;
-                    uint8_t wire[16];
-                    sc_net_pack_handshake(&hs, wire);
-                    for (int rep = 0; rep < 6; ++rep) {
-                        sc_uds_send_raw(&g_sc_app.uds_ctx, wire, sizeof(wire));
-                        svcSleepThread(15000000LL);
-                    }
-                    memset(out_cfg, 0, sizeof(*out_cfg));
-                    out_cfg->stage_id = hs.stage_id;
-                    out_cfg->chara[0] = hs.chara[0];
-                    out_cfg->chara[1] = hs.chara[1];
-                    *out_hs = hs;
-                    return 1;
+                if (sc_uds_host_peer_count(&g_sc_app.uds_ctx) >= 2) {
+                    connected_for_charsel = 1;
                 }
             }
-        } else if (mode == 2) {
+        } else {
             /* Client scanning nearby 3DS consoles */
             if (needs_scan || (down & KEY_Y)) {
                 needs_scan = 0;
@@ -235,45 +286,28 @@ int sc_scene_uds_lobby_run(ScMatchConfig *out_cfg, ScNetHandshake *out_hs) {
                 if (down & KEY_DDOWN) { cursor = (cursor + 1) % (int)room_count; }
                 if (down & KEY_A) {
                     if (sc_uds_connect_room(&g_sc_app.uds_ctx, &rooms[cursor].network, "SparkingP2", SC_UDS_PASSPHRASE)) {
-                        mode = 3;
-                        status_line = "JOINED! WAITING FOR HOST START...";
+                        /* Notify host we joined so both consoles enter authentic CharSel together. */
+                        ScNetClientReady ping;
+                        memset(&ping, 0, sizeof(ping));
+                        ping.magic = SC_NET_READY_MAGIC;
+                        ping.ready = 0u;
+                        ping.protocol_ver = SC_NET_PROTOCOL_VER;
+                        uint8_t wire[16];
+                        sc_net_pack_ready(&ping, wire);
+                        for (int rep = 0; rep < 3; ++rep) {
+                            sc_uds_send_raw(&g_sc_app.uds_ctx, wire, sizeof(wire));
+                            svcSleepThread(10000000LL);
+                        }
+                        connected_for_charsel = 1;
                     } else {
                         status_line = "FAILED TO JOIN - TRY RESCAN (Y)";
                     }
                 }
             }
-        } else {
-            /* Client connected: send ScNetClientReady periodically and wait for ScNetHandshake */
-            if (down & KEY_B) {
-                sc_uds_fini(&g_sc_app.uds_ctx);
-                mode = 2;
-                needs_scan = 1;
-                status_line = "DISCONNECTED";
-            } else {
-                if ((frame_cnt % 15u) == 0u) {
-                    ScNetClientReady rd;
-                    rd.magic = SC_NET_READY_MAGIC;
-                    rd.chara_p2 = fighters[f_idx].id;
-                    rd.ready = 1u;
-                    rd.protocol_ver = SC_NET_PROTOCOL_VER;
-                    uint8_t wire[8];
-                    sc_net_pack_ready(&rd, wire);
-                    sc_uds_send_raw(&g_sc_app.uds_ctx, wire, sizeof(wire));
-                }
-                uint8_t buf[32];
-                size_t got = 0u;
-                while (sc_uds_recv_raw(&g_sc_app.uds_ctx, buf, sizeof(buf), &got)) {
-                    ScNetHandshake hs;
-                    if (sc_net_unpack_handshake(buf, got, &hs)) {
-                        memset(out_cfg, 0, sizeof(*out_cfg));
-                        out_cfg->stage_id = hs.stage_id;
-                        out_cfg->chara[0] = hs.chara[0];
-                        out_cfg->chara[1] = hs.chara[1];
-                        *out_hs = hs;
-                        return 1;
-                    }
-                }
-            }
+        }
+
+        if (connected_for_charsel) {
+            break;
         }
 
         ScUdsLobbyView v;
@@ -284,10 +318,107 @@ int sc_scene_uds_lobby_run(ScMatchConfig *out_cfg, ScNetHandshake *out_hs) {
         for (uint32_t i = 0u; i < room_count && i < SC_UDS_MAX_ROOMS; ++i) {
             v.room_names[i] = rooms[i].host_name;
         }
-        v.fighter_name = fighters[f_idx].name;
-        v.stage_name = stages[s_idx].name;
         v.status_line = status_line;
-        v.can_start = client_ready;
+        v.is_host = g_sc_app.uds_is_host;
+        sc_input_draw_uds_lobby(&v);
+
+        C3D_FrameBegin(C3D_FRAME_SYNCDRAW);
+        C3D_RenderTargetClear(g_sc_app.top_target, C3D_CLEAR_ALL, 0x0A1C46FFu, 0);
+        C3D_FrameDrawOn(g_sc_app.top_target);
+        C3D_FrameEnd(0);
+    }
+
+    if (!connected_for_charsel || !aptMainLoop()) {
+        sc_uds_fini(&g_sc_app.uds_ctx);
+        return 0;
+    }
+
+    /* Phase 2: Authentic BT3 CharSel (Host picks P1 + Stage + BGM; Client picks P2). */
+    if (!uds_run_authentic_charsel(g_sc_app.uds_is_host, &local_sel)) {
+        sc_uds_fini(&g_sc_app.uds_ctx);
+        return 0;
+    }
+
+    /* Phase 3: Exchange authentic CharSel picks & RNG seed over UDS before launching battle. */
+    status_line = g_sc_app.uds_is_host ? "WAITING FOR RIVAL FIGHTER..." : "SENDING PICK TO HOST...";
+    frame_cnt = 0u;
+    while (aptMainLoop()) {
+        hidScanInput();
+        u32 down = hidKeysDown();
+        u32 held = hidKeysHeld();
+
+        if ((down & KEY_B) || (held & (KEY_START | KEY_SELECT)) == (KEY_START | KEY_SELECT)) {
+            sc_uds_fini(&g_sc_app.uds_ctx);
+            return 0;
+        }
+
+        if (g_sc_app.uds_is_host) {
+            uds_poll_peer_ready_bg();
+            if (g_uds_bg_peer_ready) {
+                ScNetHandshake hs;
+                memset(&hs, 0, sizeof(hs));
+                hs.magic = SC_NET_HANDSHAKE_MAGIC;
+                hs.rng_seed = (uint32_t)(svcGetSystemTick() ^ 0x53433031u);
+                if (hs.rng_seed == 0u) hs.rng_seed = 0x12345678u;
+                hs.stage_id = (uint16_t)(local_sel.stage_id >= 0 ? local_sel.stage_id : 0);
+                hs.chara[0] = (uint16_t)(local_sel.chara[0] >= 0 ? local_sel.chara[0] : 0);
+                hs.chara[1] = g_uds_bg_peer_chara;
+                hs.costume[0] = (uint8_t)(local_sel.costume[0] >= 0 ? local_sel.costume[0] : 0);
+                hs.costume[1] = g_uds_bg_peer_costume;
+                hs.bgm_id = (uint8_t)(local_sel.bgm_id >= 0 ? local_sel.bgm_id : 8);
+                hs.frame_delay = SC_NET_DEFAULT_DELAY;
+                hs.protocol_ver = SC_NET_PROTOCOL_VER;
+                uint8_t wire[20];
+                sc_net_pack_handshake(&hs, wire);
+                for (int rep = 0; rep < 6; ++rep) {
+                    sc_uds_send_raw(&g_sc_app.uds_ctx, wire, sizeof(wire));
+                    svcSleepThread(15000000LL);
+                }
+                memset(out_cfg, 0, sizeof(*out_cfg));
+                out_cfg->stage_id = hs.stage_id;
+                out_cfg->chara[0] = hs.chara[0];
+                out_cfg->chara[1] = hs.chara[1];
+                out_cfg->costume[0] = hs.costume[0];
+                out_cfg->costume[1] = hs.costume[1];
+                *out_hs = hs;
+                return 1;
+            }
+        } else {
+            if ((frame_cnt % 15u) == 0u) {
+                ScNetClientReady rd;
+                memset(&rd, 0, sizeof(rd));
+                rd.magic = SC_NET_READY_MAGIC;
+                rd.chara_p2 = (uint16_t)(local_sel.chara[0] >= 0 ? local_sel.chara[0] : 1);
+                rd.costume_p2 = (uint8_t)(local_sel.costume[0] >= 0 ? local_sel.costume[0] : 0);
+                rd.ready = 1u;
+                rd.protocol_ver = SC_NET_PROTOCOL_VER;
+                uint8_t wire[16];
+                sc_net_pack_ready(&rd, wire);
+                sc_uds_send_raw(&g_sc_app.uds_ctx, wire, sizeof(wire));
+            }
+            uint8_t buf[32];
+            size_t got = 0u;
+            while (sc_uds_recv_raw(&g_sc_app.uds_ctx, buf, sizeof(buf), &got)) {
+                ScNetHandshake hs;
+                if (sc_net_unpack_handshake(buf, got, &hs)) {
+                    memset(out_cfg, 0, sizeof(*out_cfg));
+                    out_cfg->stage_id = hs.stage_id;
+                    out_cfg->chara[0] = hs.chara[0];
+                    out_cfg->chara[1] = hs.chara[1];
+                    out_cfg->costume[0] = hs.costume[0];
+                    out_cfg->costume[1] = hs.costume[1];
+                    *out_hs = hs;
+                    return 1;
+                }
+            }
+        }
+
+        ScUdsLobbyView v;
+        memset(&v, 0, sizeof(v));
+        v.mode = 3;
+        v.status_line = status_line;
+        v.is_host = g_sc_app.uds_is_host;
+        v.peer_ready = g_uds_bg_peer_ready;
         sc_input_draw_uds_lobby(&v);
 
         C3D_FrameBegin(C3D_FRAME_SYNCDRAW);
@@ -439,11 +570,11 @@ void sc_scene_game_loop_run(void) {
             Rand_SeedFloat(0.1234141f);
             Rand_Init();
             Battle_ClearWork();
-            BattleSetup_SetRule(0, 0, 8, 0, 4, (int32_t)cfg.stage_id, 0);
+            BattleSetup_SetRule(0, 0, (int32_t)uds_hs.bgm_id, 0, 4, (int32_t)cfg.stage_id, 0);
             BattleSetup_SetSide(0, 0, 0, 1, 1, 1, 0, NULL);
             BattleSetup_SetSide(1, 0, 1, 1, 1, 1, 0, NULL);
-            BattleSetup_SetMember(0, 0, (int32_t)cfg.chara[0], 0, 0, 0, 100.0f, NULL);
-            BattleSetup_SetMember(1, 0, (int32_t)cfg.chara[1], 0, 0, 0, 100.0f, NULL);
+            BattleSetup_SetMember(0, 0, (int32_t)cfg.chara[0], (int32_t)cfg.costume[0], 0, 0, 100.0f, NULL);
+            BattleSetup_SetMember(1, 0, (int32_t)cfg.chara[1], (int32_t)cfg.costume[1], 0, 0, 100.0f, NULL);
             BattleSetup_Finish();
 
             g_sc_app.uds_last_hash = 0u;

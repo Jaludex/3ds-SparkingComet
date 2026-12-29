@@ -24,7 +24,7 @@
 #define SC_NET_STICK_CENTER     0x7Fu
 #define SC_NET_HANDSHAKE_MAGIC  0x48534353u /* "SCSH" */
 #define SC_NET_READY_MAGIC      0x52445353u /* "SSDR" */
-#define SC_NET_PROTOCOL_VER     1u
+#define SC_NET_PROTOCOL_VER     2u
 #define SC_UDS_MAX_ROOMS        4u
 #define SC_UDS_PASSPHRASE       "SC_BT3_LOCAL"
 
@@ -41,27 +41,32 @@ _Static_assert(sizeof(ScNetInputPacket) == 12u, "ScNetInputPacket must be exactl
 _Static_assert(offsetof(ScNetInputPacket, frame_seq) == 4u, "frame_seq must be 4-byte aligned");
 _Static_assert(offsetof(ScNetInputPacket, state_hash) == 8u, "state_hash must be 4-byte aligned");
 
-/* Fixed 16-byte lobby handshake packet (seed + stage/fighter selection + lockstep delay). */
+/* Fixed 20-byte lobby handshake packet (seed + stage/fighter/costume/bgm + lockstep delay). */
 typedef struct ScNetHandshake {
     uint32_t magic;
     uint32_t rng_seed;
     uint16_t stage_id;
     uint16_t chara[2];
+    uint8_t costume[2];
+    uint8_t bgm_id;
     uint8_t frame_delay; /* 2..4 */
     uint8_t protocol_ver;
+    uint8_t _pad;
 } ScNetHandshake;
 
-_Static_assert(sizeof(ScNetHandshake) == 16u, "ScNetHandshake must be exactly 16 bytes");
+_Static_assert(sizeof(ScNetHandshake) == 20u, "ScNetHandshake must be exactly 20 bytes");
 
-/* Fixed 8-byte client-ready packet sent to host in the lobby before match start. */
+/* Fixed 16-byte client-ready packet (size != 12B ScNetInputPacket so stale lobby pkts never collide). */
 typedef struct ScNetClientReady {
     uint32_t magic;
     uint16_t chara_p2;
-    uint8_t ready;
+    uint8_t costume_p2;
+    uint8_t ready; /* 0 = joined lobby, 1 = fighter picked & ready */
     uint8_t protocol_ver;
+    uint8_t _pad[7];
 } ScNetClientReady;
 
-_Static_assert(sizeof(ScNetClientReady) == 8u, "ScNetClientReady must be exactly 8 bytes");
+_Static_assert(sizeof(ScNetClientReady) == 16u, "ScNetClientReady must be exactly 16 bytes");
 
 typedef struct ScNetSlot {
     ScNetInputPacket pkt;
@@ -124,9 +129,9 @@ void sc_lockstep_record_hash(ScLockstepPeer *peer, uint32_t executed_frame, uint
 /* Little-endian wire serialization helpers (safe on any alignment). */
 void sc_net_pack_input(const ScNetInputPacket *pkt, uint8_t out_buf[12]);
 int sc_net_unpack_input(const uint8_t *buf, size_t len, ScNetInputPacket *out_pkt);
-void sc_net_pack_handshake(const ScNetHandshake *hs, uint8_t out_buf[16]);
+void sc_net_pack_handshake(const ScNetHandshake *hs, uint8_t out_buf[20]);
 int sc_net_unpack_handshake(const uint8_t *buf, size_t len, ScNetHandshake *out_hs);
-void sc_net_pack_ready(const ScNetClientReady *rd, uint8_t out_buf[8]);
+void sc_net_pack_ready(const ScNetClientReady *rd, uint8_t out_buf[16]);
 int sc_net_unpack_ready(const uint8_t *buf, size_t len, ScNetClientReady *out_rd);
 uint32_t sc_net_hash_state(uint32_t frame, int32_t hp0, int32_t hp1, int32_t ki0, int32_t ki1,
                            int32_t x0, int32_t z0, int32_t x1, int32_t z1);

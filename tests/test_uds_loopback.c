@@ -235,10 +235,12 @@ static void test_lobby_packets_and_state_hash(void) {
         .rng_seed = 0xDEADBEEFu,
         .stage_id = 4u,
         .chara = { 1u, 29u },
+        .costume = { 2u, 1u },
+        .bgm_id = 14u,
         .frame_delay = 3u,
         .protocol_ver = SC_NET_PROTOCOL_VER,
     };
-    uint8_t wire_hs[16];
+    uint8_t wire_hs[20];
     sc_net_pack_handshake(&hs_in, wire_hs);
     ScNetHandshake hs_out;
     memset(&hs_out, 0, sizeof(hs_out));
@@ -247,22 +249,29 @@ static void test_lobby_packets_and_state_hash(void) {
     assert(hs_out.rng_seed == hs_in.rng_seed);
     assert(hs_out.stage_id == hs_in.stage_id);
     assert(hs_out.chara[0] == 1u && hs_out.chara[1] == 29u);
+    assert(hs_out.costume[0] == 2u && hs_out.costume[1] == 1u && hs_out.bgm_id == 14u);
     assert(hs_out.frame_delay == 3u && hs_out.protocol_ver == SC_NET_PROTOCOL_VER);
+    wire_hs[18] = 1u; /* old protocol_ver rejected */
+    assert(sc_net_unpack_handshake(wire_hs, sizeof(wire_hs), &hs_out) == 0);
+    wire_hs[18] = SC_NET_PROTOCOL_VER;
     wire_hs[0] ^= 0xFFu;
     assert(sc_net_unpack_handshake(wire_hs, sizeof(wire_hs), &hs_out) == 0);
 
     ScNetClientReady rd_in = {
         .magic = SC_NET_READY_MAGIC,
         .chara_p2 = 91u,
+        .costume_p2 = 3u,
         .ready = 1u,
         .protocol_ver = SC_NET_PROTOCOL_VER,
     };
-    uint8_t wire_rd[8];
+    uint8_t wire_rd[16];
     sc_net_pack_ready(&rd_in, wire_rd);
     ScNetClientReady rd_out;
     memset(&rd_out, 0, sizeof(rd_out));
     assert(sc_net_unpack_ready(wire_rd, sizeof(wire_rd), &rd_out) == 1);
-    assert(rd_out.chara_p2 == 91u && rd_out.ready == 1u);
+    assert(rd_out.chara_p2 == 91u && rd_out.costume_p2 == 3u && rd_out.ready == 1u);
+    wire_rd[8] = 1u; /* old protocol_ver rejected */
+    assert(sc_net_unpack_ready(wire_rd, sizeof(wire_rd), &rd_out) == 0);
 
     uint32_t h1 = sc_net_hash_state(100u, 40000, 38500, 50000, 42000, 120, -340, -120, 340);
     uint32_t h2 = sc_net_hash_state(100u, 40000, 38500, 50000, 42000, 120, -340, -120, 340);
@@ -272,7 +281,7 @@ static void test_lobby_packets_and_state_hash(void) {
 
 static void test_asymmetric_load_start_and_stale_lobby_pkts(void) {
     /* Simulates fast New 3DS entering Battle_Loop() while Old 3DS is still in Load_RunBlocking(),
-     * plus leftover 16-byte ScNetHandshake / 8-byte ScNetClientReady lobby packets in the RX queue. */
+     * plus leftover 20-byte ScNetHandshake / 16-byte ScNetClientReady lobby packets in the RX queue. */
     ScUdpLoopback udp_a, udp_b;
     assert(sc_udp_loopback_open(&udp_a, 0u) == 1);
     assert(sc_udp_loopback_open(&udp_b, 0u) == 1);
@@ -283,9 +292,16 @@ static void test_asymmetric_load_start_and_stale_lobby_pkts(void) {
     ScNetTransport tb = sc_udp_as_transport(&udp_b);
 
     /* Inject leftover lobby packets before lockstep starts. */
-    ScNetHandshake hs = { SC_NET_HANDSHAKE_MAGIC, 0x12345678u, 0u, { 0u, 1u }, 3u, SC_NET_PROTOCOL_VER };
-    ScNetClientReady rd = { SC_NET_READY_MAGIC, 1u, 1u, SC_NET_PROTOCOL_VER };
-    uint8_t wire_hs[16], wire_rd[8];
+    ScNetHandshake hs = {
+        .magic = SC_NET_HANDSHAKE_MAGIC, .rng_seed = 0x12345678u, .stage_id = 0u,
+        .chara = { 0u, 1u }, .costume = { 0u, 1u }, .bgm_id = 8u,
+        .frame_delay = 3u, .protocol_ver = SC_NET_PROTOCOL_VER,
+    };
+    ScNetClientReady rd = {
+        .magic = SC_NET_READY_MAGIC, .chara_p2 = 1u, .costume_p2 = 1u,
+        .ready = 1u, .protocol_ver = SC_NET_PROTOCOL_VER,
+    };
+    uint8_t wire_hs[20], wire_rd[16];
     sc_net_pack_handshake(&hs, wire_hs);
     sc_net_pack_ready(&rd, wire_rd);
     for (int i = 0; i < 4; ++i) {

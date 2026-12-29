@@ -54,7 +54,7 @@ int sc_net_unpack_input(const uint8_t *buf, size_t len, ScNetInputPacket *out_pk
     return 1;
 }
 
-void sc_net_pack_handshake(const ScNetHandshake *hs, uint8_t out_buf[16]) {
+void sc_net_pack_handshake(const ScNetHandshake *hs, uint8_t out_buf[20]) {
     if (hs == NULL || out_buf == NULL) {
         return;
     }
@@ -72,17 +72,21 @@ void sc_net_pack_handshake(const ScNetHandshake *hs, uint8_t out_buf[16]) {
     out_buf[11] = (uint8_t)((hs->chara[0] >> 8u) & 0xFFu);
     out_buf[12] = (uint8_t)(hs->chara[1] & 0xFFu);
     out_buf[13] = (uint8_t)((hs->chara[1] >> 8u) & 0xFFu);
-    out_buf[14] = hs->frame_delay;
-    out_buf[15] = hs->protocol_ver;
+    out_buf[14] = hs->costume[0];
+    out_buf[15] = hs->costume[1];
+    out_buf[16] = hs->bgm_id;
+    out_buf[17] = hs->frame_delay;
+    out_buf[18] = hs->protocol_ver;
+    out_buf[19] = 0u;
 }
 
 int sc_net_unpack_handshake(const uint8_t *buf, size_t len, ScNetHandshake *out_hs) {
-    if (buf == NULL || out_hs == NULL || len != 16u) {
+    if (buf == NULL || out_hs == NULL || len != 20u) {
         return 0;
     }
     uint32_t magic = (uint32_t)buf[0] | ((uint32_t)buf[1] << 8u) |
                      ((uint32_t)buf[2] << 16u) | ((uint32_t)buf[3] << 24u);
-    if (magic != SC_NET_HANDSHAKE_MAGIC) {
+    if (magic != SC_NET_HANDSHAKE_MAGIC || buf[18] != SC_NET_PROTOCOL_VER) {
         return 0;
     }
     out_hs->magic = magic;
@@ -91,38 +95,46 @@ int sc_net_unpack_handshake(const uint8_t *buf, size_t len, ScNetHandshake *out_
     out_hs->stage_id = (uint16_t)((uint16_t)buf[8] | ((uint16_t)buf[9] << 8u));
     out_hs->chara[0] = (uint16_t)((uint16_t)buf[10] | ((uint16_t)buf[11] << 8u));
     out_hs->chara[1] = (uint16_t)((uint16_t)buf[12] | ((uint16_t)buf[13] << 8u));
-    out_hs->frame_delay = buf[14];
-    out_hs->protocol_ver = buf[15];
+    out_hs->costume[0] = buf[14];
+    out_hs->costume[1] = buf[15];
+    out_hs->bgm_id = buf[16];
+    out_hs->frame_delay = buf[17];
+    out_hs->protocol_ver = buf[18];
+    out_hs->_pad = 0u;
     return 1;
 }
 
-void sc_net_pack_ready(const ScNetClientReady *rd, uint8_t out_buf[8]) {
+void sc_net_pack_ready(const ScNetClientReady *rd, uint8_t out_buf[16]) {
     if (rd == NULL || out_buf == NULL) {
         return;
     }
+    memset(out_buf, 0, 16u);
     out_buf[0] = (uint8_t)(rd->magic & 0xFFu);
     out_buf[1] = (uint8_t)((rd->magic >> 8u) & 0xFFu);
     out_buf[2] = (uint8_t)((rd->magic >> 16u) & 0xFFu);
     out_buf[3] = (uint8_t)((rd->magic >> 24u) & 0xFFu);
     out_buf[4] = (uint8_t)(rd->chara_p2 & 0xFFu);
     out_buf[5] = (uint8_t)((rd->chara_p2 >> 8u) & 0xFFu);
-    out_buf[6] = rd->ready;
-    out_buf[7] = rd->protocol_ver;
+    out_buf[6] = rd->costume_p2;
+    out_buf[7] = rd->ready;
+    out_buf[8] = rd->protocol_ver;
 }
 
 int sc_net_unpack_ready(const uint8_t *buf, size_t len, ScNetClientReady *out_rd) {
-    if (buf == NULL || out_rd == NULL || len != 8u) {
+    if (buf == NULL || out_rd == NULL || len != 16u) {
         return 0;
     }
     uint32_t magic = (uint32_t)buf[0] | ((uint32_t)buf[1] << 8u) |
                      ((uint32_t)buf[2] << 16u) | ((uint32_t)buf[3] << 24u);
-    if (magic != SC_NET_READY_MAGIC) {
+    if (magic != SC_NET_READY_MAGIC || buf[8] != SC_NET_PROTOCOL_VER) {
         return 0;
     }
+    memset(out_rd, 0, sizeof(*out_rd));
     out_rd->magic = magic;
     out_rd->chara_p2 = (uint16_t)((uint16_t)buf[4] | ((uint16_t)buf[5] << 8u));
-    out_rd->ready = buf[6];
-    out_rd->protocol_ver = buf[7];
+    out_rd->costume_p2 = buf[6];
+    out_rd->ready = buf[7];
+    out_rd->protocol_ver = buf[8];
     return 1;
 }
 

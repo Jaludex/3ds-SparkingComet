@@ -43,6 +43,15 @@ static int32_t g_saved_rules[6];
 #define SC_MAX_STAGE_ID 35u
 
 static ScMenuBattleSelection g_sel;
+static int32_t g_uds_charsel_mode = 0;
+
+void sc_menu_bridge_set_uds_charsel_mode(int32_t mode) {
+    g_uds_charsel_mode = mode;
+}
+
+int32_t Sc_UdsCharSelMode(void) {
+    return g_uds_charsel_mode;
+}
 
 int32_t Sc_MenuModeEnabled(int32_t mode) {
     switch (mode) {

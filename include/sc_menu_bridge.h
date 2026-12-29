@@ -62,6 +62,10 @@ void sc_menu_bridge_get_selection(ScMenuBattleSelection *out);
 /* Clean up DuelMenu, menu sound bank 2 (SpuHeap/IopHeap), and gMenuArc0..11 after longjmp out of Progress_Main. */
 void sc_menu_bridge_cleanup_progress_abort(void);
 
+/* UDS authentic CharSel mode: 0 = offline Duel, 1 = UDS Host (P1 + Stage), 2 = UDS Client (P2 only). */
+void sc_menu_bridge_set_uds_charsel_mode(int32_t mode);
+int32_t Sc_UdsCharSelMode(void);
+
 #ifdef __cplusplus
 }
 #endif
