@@ -518,6 +518,7 @@ s32 BtlCam_TraceStage(Vec4 *out, Vec4 *from, Vec4 *to, f32 *frac, s32 *hitObj) {
         Vec4 a;
         Vec4 b;
         f32 radius;
+        f32 pad[3];
     } seg;
     Vec4 hitPos;
     u8 unk[0x40];

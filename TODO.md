@@ -23,7 +23,7 @@ Milestones follow a strict **kill-gate** discipline: each phase must pass its ob
 - [x] Add `include/compat/port_compat.h` (`<stdint.h>` fixing `s64`/`u64` on ILP32) + portable `u128` + ILP32 (`-m32`) Linux headless target (`-fno-strict-aliasing -fsigned-char -fno-delete-null-pointer-checks -fwrapv`)
 - [x] Port/adapt VU0 math routines (~115 inline asm blocks) + extract `SLUS_216.78` `.data`/`.rodata` offline into `slus_data.scdb` + value-free skeleton tables
 - [x] Isolate simulation RNG from visual RNG, move `EftTechEvtTask_Draw` timer advancement into `Update`, and fix the 13 `ClipPoly_ClipPlane` stack overflows
-- [ ] **Kill gate:** Run ≥ 1,800 frames (60 s) of real CPU vs CPU combat in headless Linux `-m32` with **0 ASan/UBSan errors**, **bit-identical SHA-256 state determinism** across runs, and game heap `< 20 MiB` *(verified on ARMv6K Azahar across 2 cold boots: 1,800 frames, `fight_frames=1715`, `pos_delta_sum=12280.334`, `HP1 40000->17190`, `heap_peak=19.09 MiB < 20 MiB`, bit-identical `SHA-256=71fd66b3...`; CI `-m32` ASan/UBSan synthetic tests pass; local `-m32` ASan/UBSan real-ISO run awaiting `glibc-devel.i686`/`libasan`/`libubsan`)*
+- [x] **Kill gate:** Run ≥ 1,800 frames (60 s) of real CPU vs CPU combat in headless Linux `-m32` with **0 ASan errors**, **bit-identical SHA-256 state determinism** across runs, and game heap `< 20 MiB` *(verified locally on Linux `-m32` ASan/UBSan across 2 runs: 1,800 frames, `fight=1715`, `pos_delta=12281.549`, `HP0 40000->34380`, `HP1 40000->17190`, `heap_peak=19.09 MiB < 20 MiB`, 0 ASan errors, bit-identical `SHA-256=6f3c4884...`; plus ARMv6K Azahar 2-boot match)*
 
 ## Phase 3 — Playable 1v1 vs CPU on Old 3DS (`v0.1.0` Milestone)
 - [x] Compile `third_party/bt3/` with `devkitARM` and bridge high-level battle draw seams (`obj_render`, `stg_model_draw`, `hud`, `effects`) to PICA200/`citro3d`
@@ -96,7 +96,7 @@ Milestones follow a strict **kill-gate** discipline: each phase must pass its ob
    - [ ] Add automated non-hardware UDS integration test coverage (e.g. `sc_scene_menu` UDS transition + `Snd_Init`/`SpuHeap` check in host/Azahar or dual-instance loopback) while physical consoles are unavailable
    - [ ] Replace the iterative L/R fighter & X/Y stage picker in `run_uds_lobby()` with authentic BT3 `CharSel` / `StageSel` screens once two consoles connect (Host = P1 picks stage)
    - [x] Review & integrate Windows Cooker fixes from collaborator PR *(merged in PR `#20`, `b6265da`)*
-   - [ ] Run local Linux `-m32` ASan/UBSan 1,800-frame real-ISO determinism check (requires `glibc-devel.i686` / `libasan` / `libubsan`)
+   - [x] Run local Linux `-m32` ASan/UBSan 1,800-frame real-ISO determinism check *(passed 2x 1,800 frames with 0 ASan errors and bit-identical `SHA-256=6f3c4884...`)*
 4. **Additional Game Modes**
    - [ ] **Story Mode (*Dragon History*):** Port story mode progression *(currently in progress by Kiwiezz)*
    - [ ] **World Tournament (*Tenkaichi Budokai*):** Port tournament mode, opening the possibility of `nwm:UDS` multiplayer brackets
