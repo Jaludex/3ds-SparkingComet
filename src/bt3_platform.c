@@ -919,7 +919,13 @@ void *gScOtSoftLimit = NULL;
 void sc_bt3_set_wide_factor(float factor) { g_port_wide_factor = (factor > 0.5f) ? factor : 1.0f; }
 float Port_WideFactor(void) { return g_port_wide_factor; }
 int Port_ClashLog(void) { return 0; }
-int Port_ClashSquare(void) { return 0; }
+int Port_ClashSquare(void) {
+#ifdef __3DS__
+    return 2; /* 3DS: Circle-position (A button) rapid-mash clash prompt to protect the Circle Pad. */
+#else
+    return 0;
+#endif
+}
 int Port_FxOff(int bit) { (void)bit; return 0; }
 unsigned int Port_GameBigAlloc(int size) { (void)size; return 0u; }
 void Port_GsMarker(int32_t effect) { (void)effect; }

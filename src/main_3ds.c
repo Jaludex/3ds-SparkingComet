@@ -103,6 +103,8 @@ extern int32_t BtlSide_IsPoweredUp(int32_t side);
 extern int32_t BtlSide_IsComboShown(int32_t side);
 extern int32_t BtlSide_GetComboHits(int32_t side);
 extern int32_t BtlSide_GetComboDamage(int32_t side);
+extern int32_t BtlCtrl_TestFlagE6Pad1(int32_t side);
+extern int32_t BtlCtrl_TestFlagE6Pad(int32_t side, int32_t *pad_status);
 extern int32_t BtlSeq_GetTimeLeft(void);
 extern void *BtlObj_Get(int32_t obj_id);
 extern const uint8_t *BtlObj_GetNode(void *obj, int32_t node);
@@ -1452,6 +1454,16 @@ static int32_t live_adx_hook(ScAdxOp op, uint32_t slot, uint32_t global_fid,
 
 static int32_t default_transform_target(int32_t chara_id);
 
+static ScClashMashState g_clash_mash;
+
+static int is_side_in_clash(int32_t side) {
+    if (gBtlSeq == NULL || gBtlSeq->state != 3) {
+        return 0;
+    }
+    int32_t pad_st = 0;
+    return (BtlCtrl_TestFlagE6Pad1(side) || BtlCtrl_TestFlagE6Pad(side, &pad_st)) ? 1 : 0;
+}
+
 static void pack_net_pkt_to_ps2(const ScNetInputPacket *pkt, uint8_t data[18]) {
     ScInputPs2 ps2;
     memset(&ps2, 0, sizeof(ps2));
@@ -1484,19 +1496,21 @@ static int live_pad_hook(int32_t socket, uint8_t data[18]) {
 
         /* Keep combat pad responsive on the local console's own fighter (P1 on host, P2 on client). */
         int local_side = g_uds_is_host ? 0 : 1;
+        int clash_now = is_side_in_clash(local_side);
+        sc_input_apply_clash_mash(&g_clash_mash, clash_now, (in3ds.keys_held & SC_3DS_KEY_A) != 0u, &ps2);
         uint32_t ready_mask = (1u << SC_TOUCH_SWITCH) | (1u << SC_TOUCH_DESCEND) | (1u << SC_TOUCH_SEARCH);
         int max_power = 0;
         if (gBtlSeq != NULL && gBtlSeq->state == 3) {
             int32_t blast = BtlSide_GetBlast(local_side);
             int32_t stock = (blast > 0) ? (blast / 100000) : 0;
-            max_power = (BtlSide_IsPoweredUp(local_side) != 0);
+            max_power = clash_now ? 2 : (BtlSide_IsPoweredUp(local_side) != 0);
             if (stock >= 1 && default_transform_target(g_loaded_chara[local_side]) >= 0) {
                 ready_mask |= (1u << SC_TOUCH_TRANSFORM);
             }
         }
         uint32_t draw_key = (ps2.touch_zones_mask & 0xFFu) |
                             ((ready_mask & 0xFFu) << 8u) |
-                            ((uint32_t)(max_power ? 1u : 0u) << 16u);
+                            ((uint32_t)(max_power & 0x3) << 16u);
         if (draw_key != g_drawn_touch_mask) {
             int full = (g_drawn_touch_mask == 0xFFFFFFFFu) ? 1 : 0;
             if (full) {
@@ -1618,20 +1632,22 @@ static int live_pad_hook(int32_t socket, uint8_t data[18]) {
         }
     }
 
-    /* Compute reactive combat-pad readiness (Transform/Switch/MAX POWER) with dirty-rect redraws (0 lag). */
+    /* Compute reactive combat-pad readiness (Transform/Switch/MAX POWER/Clash) with dirty-rect redraws. */
+    int clash_now = is_side_in_clash(0);
+    sc_input_apply_clash_mash(&g_clash_mash, clash_now, (in3ds.keys_held & SC_3DS_KEY_A) != 0u, &ps2);
     uint32_t ready_mask = (1u << SC_TOUCH_SWITCH) | (1u << SC_TOUCH_DESCEND) | (1u << SC_TOUCH_SEARCH);
     int max_power = 0;
     if (gBtlSeq != NULL && gBtlSeq->state == 3) {
         int32_t blast0 = BtlSide_GetBlast(0);
         int32_t stock0 = (blast0 > 0) ? (blast0 / 100000) : 0;
-        max_power = (BtlSide_IsPoweredUp(0) != 0);
+        max_power = clash_now ? 2 : (BtlSide_IsPoweredUp(0) != 0);
         if (stock0 >= 1 && default_transform_target(g_loaded_chara[0]) >= 0) {
             ready_mask |= (1u << SC_TOUCH_TRANSFORM);
         }
     }
     uint32_t draw_key = (ps2.touch_zones_mask & 0xFFu) |
                         ((ready_mask & 0xFFu) << 8u) |
-                        ((uint32_t)(max_power ? 1u : 0u) << 16u);
+                        ((uint32_t)(max_power & 0x3) << 16u);
     if (draw_key != g_drawn_touch_mask) {
         int full = (g_drawn_touch_mask == 0xFFFFFFFFu) ? 1 : 0;
         if (full) {
@@ -2164,6 +2180,7 @@ static int run_live_battle(const ScMatchConfig *cfg) {
     g_live_fight_frames = 0u;
     g_live_hook_exit_tick = 0u;
     g_live_user_quit = 0;
+    sc_input_clash_mash_reset(&g_clash_mash);
     g_last_hp[0] = 40000;
     g_last_hp[1] = 40000;
     g_tried_chara[0] = g_loaded_chara[0];
