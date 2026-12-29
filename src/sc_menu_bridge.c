@@ -241,6 +241,45 @@ void sc_menu_bridge_get_selection(ScMenuBattleSelection *out) {
     }
 }
 
+extern void *gDuelMenu;
+extern void DuelMenu_Term(void);
+extern void Adx_StopAll(void);
+extern void Pad_SetRepeat(int32_t delay, int32_t interval);
+extern void Snd_UnloadBank(uint32_t mask);
+extern void Heap_Free(void *ptr);
+extern void *gMenuArc0;
+extern void *gMenuArc1;
+extern void *gMenuArc2;
+extern void *gMenuArc3;
+extern void *gMenuArc4;
+extern void *gMenuArc5;
+extern void *gMenuArc6;
+extern void *gMenuArc7;
+extern void *gMenuArc8;
+extern void *gMenuArc9;
+extern void *gMenuArc10;
+extern void *gMenuArc11;
+
+void sc_menu_bridge_cleanup_progress_abort(void) {
+    if (gDuelMenu != NULL) {
+        DuelMenu_Term();
+    }
+    Adx_StopAll();
+    Pad_SetRepeat(0x14, 1);
+    Snd_UnloadBank(2u);
+    void **arcs[12] = {
+        &gMenuArc0, &gMenuArc1, &gMenuArc2, &gMenuArc3,
+        &gMenuArc4, &gMenuArc5, &gMenuArc6, &gMenuArc7,
+        &gMenuArc8, &gMenuArc9, &gMenuArc10, &gMenuArc11,
+    };
+    for (size_t i = 0u; i < 12u; ++i) {
+        if (*arcs[i] != NULL) {
+            Heap_Free(*arcs[i]);
+            *arcs[i] = NULL;
+        }
+    }
+}
+
 /* ---- Weak fallback stubs for Progress_Main modes not yet imported ---- */
 
 static void fallback_return_to_duel(void) {

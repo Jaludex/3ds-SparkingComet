@@ -36,6 +36,17 @@ static void pack_net_pkt_to_ps2(const ScNetInputPacket *pkt, uint8_t data[18]) {
 
 static int live_pad_hook(int32_t socket, uint8_t data[18]) {
     if (g_sc_app.uds_active) {
+        if (g_sc_app.live_user_quit) {
+            if (socket != 0 && socket != 1) {
+                return 0;
+            }
+            ScNetInputPacket neutral;
+            memset(&neutral, 0, sizeof(neutral));
+            neutral.stick_x = SC_NET_STICK_CENTER;
+            neutral.stick_y = SC_NET_STICK_CENTER;
+            pack_net_pkt_to_ps2(&neutral, data);
+            return 1;
+        }
         if (socket == 1) {
             pack_net_pkt_to_ps2(&g_sc_app.uds_p2_pkt, data);
             return 1;
@@ -92,6 +103,8 @@ static int live_pad_hook(int32_t socket, uint8_t data[18]) {
         remote_pkt.stick_x = SC_NET_STICK_CENTER;
         remote_pkt.stick_y = SC_NET_STICK_CENTER;
 
+        /* Allow extra headroom on frame 0 so faster New 3DS waits for Old 3DS Load_RunBlocking(). */
+        u64 wait_limit_ms = (g_sc_app.uds_peer.next_exec_frame == 0u) ? 20000u : 5000u;
         u64 wait_start = svcGetSystemTick();
         u64 last_retx = wait_start;
         while (!sc_lockstep_try_consume(&g_sc_app.uds_peer, &local_pkt, &remote_pkt)) {
@@ -104,7 +117,7 @@ static int live_pad_hook(int32_t socket, uint8_t data[18]) {
             hidScanInput();
             u32 hk = hidKeysHeld();
             if (!aptMainLoop() || (hk & (KEY_START | KEY_SELECT)) == (KEY_START | KEY_SELECT) ||
-                (now - wait_start) > (u64)CPU_TICKS_PER_MSEC * 5000u) {
+                (now - wait_start) > (u64)CPU_TICKS_PER_MSEC * wait_limit_ms) {
                 g_sc_app.live_user_quit = 1;
                 break;
             }
@@ -233,7 +246,7 @@ static int32_t live_frame_hook(void) {
     if (g_sc_app.live_hook_exit_tick != 0u) {
         g_sc_app.live_sim_ms = (float)(enter_tick - g_sc_app.live_hook_exit_tick) / (float)CPU_TICKS_PER_MSEC;
     }
-    if (!aptMainLoop()) {
+    if (g_sc_app.live_user_quit || !aptMainLoop()) {
         g_sc_app.live_user_quit = 1;
         return 1 | 2;
     }
@@ -279,9 +292,10 @@ static int32_t live_frame_hook(void) {
     C3D_FrameDrawOn(g_sc_app.top_target);
 
     /* In 2P Local Wireless (UDS) mode, render full-screen from each console's own fighter view
-     * (Host = P1 view 0, Client = P2 view 1) with zero split-screen overhead, then restore view 0. */
+     * (Host = P1 view 0, Client = P2 view 1) during gameplay, preserving DemoCam/priority cuts. */
     int switched_p2_cam = 0;
-    if (g_sc_app.uds_active && !g_sc_app.uds_is_host) {
+    if (g_sc_app.uds_active && !g_sc_app.uds_is_host &&
+        !DemoCam_IsActive() && BtlCam_GetPriorityView() < 0) {
         BtlCam_SelectView(1);
         switched_p2_cam = 1;
     }
@@ -588,6 +602,13 @@ void Sc_LoadingEnd(void) {
     sc_input_draw_touch_grid_bottom(&g_sc_app.input_cfg, 0u);
     gfxFlushBuffers();
     g_sc_app.drawn_touch_mask = 0u;
+    /* Load_RunBlocking() consumes global Rand_* during the loading mini-game; re-seed deterministically. */
+    if (g_sc_app.uds_active) {
+        uint32_t seed = g_sc_app.uds_rng_seed ^ g_sc_app.uds_peer.next_exec_frame;
+        sc_bt3_set_seed(seed != 0u ? seed : 0x12345678u);
+        Rand_SeedFloat(0.1234141f);
+        Rand_Init();
+    }
 }
 
 int sc_scene_battle_is_loading_active(void) {

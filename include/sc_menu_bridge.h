@@ -59,6 +59,9 @@ void Sc_OnBattleSetupMember(int32_t side_no, int32_t idx, int32_t chara,
 void sc_menu_bridge_clear_selection(void);
 void sc_menu_bridge_get_selection(ScMenuBattleSelection *out);
 
+/* Clean up DuelMenu, menu sound bank 2 (SpuHeap/IopHeap), and gMenuArc0..11 after longjmp out of Progress_Main. */
+void sc_menu_bridge_cleanup_progress_abort(void);
+
 #ifdef __cplusplus
 }
 #endif

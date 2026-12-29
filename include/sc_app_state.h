@@ -65,8 +65,6 @@ extern void BattleSetup_SetMember(int32_t side_no, int32_t idx, int32_t chara, i
 extern void BattleSetup_Finish(void);
 extern int32_t Battle_Main(void);
 extern int32_t Progress_Main(int32_t arg);
-extern void *gDuelMenu;
-extern void DuelMenu_Term(void);
 
 typedef struct ScBtlSeqView {
     int32_t state;
@@ -75,6 +73,8 @@ typedef struct ScBtlSeqView {
 extern ScBtlSeqView *gBtlSeq;
 extern void *gBtlCamView;
 extern void BtlCam_SelectView(int32_t idx);
+extern int32_t BtlCam_GetPriorityView(void);
+extern int32_t DemoCam_IsActive(void);
 extern void *gHud;
 extern void Dma_ResetBuffers(void);
 extern void Hud_Draw(void);
@@ -143,6 +143,7 @@ typedef struct ScAppState {
     ScLockstepPeer    uds_peer;
     ScNetInputPacket  uds_p1_pkt;
     ScNetInputPacket  uds_p2_pkt;
+    uint32_t          uds_rng_seed;
     uint32_t          uds_last_hash;
 
     /* Scene control & diagnostics / frame capture */

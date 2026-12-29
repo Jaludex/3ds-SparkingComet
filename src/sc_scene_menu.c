@@ -371,6 +371,7 @@ void sc_scene_game_loop_run(void) {
         sc_menu_gfx_begin_frame();
 
         if (setjmp(g_sc_app.live_missing_jmp) != 0) {
+            sc_menu_bridge_cleanup_progress_abort();
             if (g_sc_app.telemetry_enabled) {
                 FILE *tfp = fopen(SC_BASE_SD_DIR "/live_telemetry.txt", "a");
                 if (tfp != NULL) {
@@ -387,11 +388,9 @@ void sc_scene_game_loop_run(void) {
         }
         g_sc_app.uds_lobby_requested = 0;
         if (setjmp(g_sc_app.menu_exit_jmp) != 0) {
-            if (g_sc_app.uds_lobby_requested) {
-                if (gDuelMenu != NULL) {
-                    DuelMenu_Term();
-                }
-            } else {
+            /* Mirror Progress_Main epilogue (Snd_UnloadBank(2) + gMenuArc0..11 free) before UDS or exit. */
+            sc_menu_bridge_cleanup_progress_abort();
+            if (!g_sc_app.uds_lobby_requested) {
                 sc_menu_gfx_set_active(0);
                 sc_menu_gfx_clear_cache();
                 sc_bt3_set_menu_frame_hook(NULL);
@@ -435,6 +434,7 @@ void sc_scene_game_loop_run(void) {
                 continue;
             }
             /* Configure full-screen 2P human vs human match (no split-screen) with shared PRNG seed. */
+            g_sc_app.uds_rng_seed = uds_hs.rng_seed;
             sc_bt3_set_seed(uds_hs.rng_seed);
             Rand_SeedFloat(0.1234141f);
             Rand_Init();
