@@ -171,6 +171,12 @@ int sc_menu_bridge_load_save(const char *base_sd_dir) {
     memcpy(gSaveData + SC_SAVE_OFS_DUELRULES, sf.duel_rules, sizeof(sf.duel_rules));
     memcpy(g_saved_rules, sf.duel_rules, sizeof(g_saved_rules));
     g_saved_rules_valid = 1;
+    if (gProgress != NULL) {
+        int32_t flags = 0;
+        memcpy(&flags, gProgress + SC_PROG_OFS_FLAGS, sizeof(flags));
+        flags |= 0x08; /* MPROG_SAVE_LOADED: default Title cursor to Continue */
+        memcpy(gProgress + SC_PROG_OFS_FLAGS, &flags, sizeof(flags));
+    }
     return 1;
 }
 

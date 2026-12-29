@@ -186,6 +186,9 @@ def _encode_png_to_etc1(tex3ds_exe: str, png_path: pathlib.Path, quality: str, e
         bin_path.unlink()
     except OSError:
         pass
+    # tex3ds -r -z none prepends a 4-byte fake compression header (type 0x00 + 24-bit LE size).
+    if len(data) == expected_bytes + 4 and data[0] == 0x00:
+        data = data[4:]
     if len(data) != expected_bytes:
         raise ValueError(f"tex3ds produced {len(data)} bytes for {png_path.name}, expected {expected_bytes}")
     return data

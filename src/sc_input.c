@@ -857,6 +857,9 @@ static uint32_t get_menu_bottom_buttons(ScMenuBottomScreen screen, const ScMenuB
         { 166u,  66u, 134u, 56u, SC_PS2_TRIANGLE, "BACK",    "B", 0 },
         {  60u, 134u, 200u, 50u, SC_PS2_START,    "RESUME BATTLE", "START", 1 },
     };
+    static const ScMenuBotBtn k_demo[1] = {
+        { 36u, 86u, 248u, 64u, SC_PS2_START, "RETURN TO TITLE", "ANY BUTTON", 1 },
+    };
 
     switch (screen) {
     case SC_MENU_BOT_TITLE:   *out_btns = k_title;   return 1u;
@@ -864,6 +867,7 @@ static uint32_t get_menu_bottom_buttons(ScMenuBottomScreen screen, const ScMenuB
     case SC_MENU_BOT_CHARSEL: *out_btns = k_charsel; return 2u;
     case SC_MENU_BOT_LOADING: *out_btns = k_loading; return 1u;
     case SC_MENU_BOT_PAUSE:   *out_btns = k_pause;   return 3u;
+    case SC_MENU_BOT_DEMO:    *out_btns = k_demo;    return 1u;
     default:                  *out_btns = NULL;      return 0u;
     }
 }
@@ -877,8 +881,8 @@ uint32_t sc_input_menu_touch_ps2_mask(ScMenuBottomScreen screen,
     if (!touch_active || screen == SC_MENU_BOT_NONE) {
         return 0u;
     }
-    /* On Title, Port Splash, and Loading screens, tapping anywhere activates the main prompt/skip. */
-    if (screen == SC_MENU_BOT_TITLE || screen == SC_MENU_BOT_PORT_INFO) {
+    /* On Title, Port Splash, Demo, and Loading screens, tapping anywhere activates the main prompt/skip. */
+    if (screen == SC_MENU_BOT_TITLE || screen == SC_MENU_BOT_PORT_INFO || screen == SC_MENU_BOT_DEMO) {
         if (out_btn_mask != NULL) *out_btn_mask = 1u;
         return SC_PS2_START;
     }
@@ -1174,6 +1178,7 @@ void sc_input_draw_menu_bottom(ScMenuBottomScreen screen, uint32_t pressed_btn_m
             if (screen == SC_MENU_BOT_CHARSEL)      title = "FIGHTER & STAGE SELECT";
             else if (screen == SC_MENU_BOT_LOADING) title = "NOW LOADING...";
             else if (screen == SC_MENU_BOT_PAUSE)   title = "BATTLE MENU";
+            else if (screen == SC_MENU_BOT_DEMO)    title = "ATTRACT DEMO";
             draw_centered_text(fb, fmt, 0u, 320u, 9u, title, 0xFFFFFFu, 0x4A1C00u, 1);
 
             /* Clean bottom guidance ribbon */
@@ -1184,6 +1189,8 @@ void sc_input_draw_menu_bottom(ScMenuBottomScreen screen, uint32_t pressed_btn_m
                 hint = "Y:ATK  X:KI  B:DSH  A:GRD  L:CHG  R:UP";
             } else if (screen == SC_MENU_BOT_PAUSE) {
                 hint = "D-PAD: MOVE   A: OK   B: BACK   START: RESUME";
+            } else if (screen == SC_MENU_BOT_DEMO) {
+                hint = "PRESS START OR ANY BUTTON TO RETURN TO TITLE";
             }
             draw_centered_text(fb, fmt, 0u, 320u, 224u, hint, 0xDCEEFFu, 0x050C20u, 1);
         }

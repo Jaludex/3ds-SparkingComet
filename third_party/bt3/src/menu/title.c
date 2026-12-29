@@ -24,11 +24,6 @@ int g_sc_title_copyright_phase = 0;
 
 /* Counts an idle frame; at the limit leaves with result 1 (attract demo set up) or 2 (opening movie). */
 void Title_Idle(s32 *result) {
-#ifdef __3DS__
-    (void)result;
-    gTitle->idle = 0;
-    return;
-#endif
     if (++gTitle->idle > TITLE_IDLE_FRAMES) {
         gTitle->idle = 0;
         TITLE_LEAVE();
@@ -102,6 +97,11 @@ void Title_Init(s32 section) {
     Flash_Play(&gTitle->flash[0], 1);
     Dialog_Init(MPACK_AT(gTitle->res, 12), NULL, 0);
     McFlow_Init(1);
+#ifdef __3DS__
+    /* Show both New Game and Continue (default cursor to Continue when save.bin exists). */
+    gTitle->itemCount = 2;
+    gTitle->cursor = (gProgress->flags & MPROG_SAVE_LOADED) ? 1 : 0;
+#else
     if (gProgress->flags & MPROG_SAVE_LOADED) {
         gTitle->itemCount = 2;
         gTitle->cursor = 1;
@@ -109,6 +109,7 @@ void Title_Init(s32 section) {
         gTitle->itemCount = 1;
         gTitle->cursor = 0;
     }
+#endif
     gTitle->voice = Rand_Range(6);
 }
 
@@ -242,18 +243,9 @@ void Title_Input(s32 *result) {
     case 1:
 #ifdef __3DS__
         if (gPad[0].gamePressed & (0x1000 | 0x200)) {
-            gTitle->idle = 0;
-            Title_ClipGoto(0, 1, "fl_ok");
-            Voice_PlayWithSubtitle(NULL, TITLE_VOICE_BASE, gTitle->voice + 6);
-            Snd_PlaySe(2, 0x38);
-            *result = 0;
-            TITLE_LEAVE();
-        } else {
-            Title_Idle(result);
-        }
-        break;
 #else
         if (gPad[0].gamePressed & 0x1000) {
+#endif
             gTitle->idle = 0;
             Flash_GotoLabel(&gTitle->flash[0], "fl_menu_in", 1);
             Title_ClipGoto(0, 1, "fl_ok");
@@ -265,7 +257,6 @@ void Title_Input(s32 *result) {
             Title_Idle(result);
         }
         break;
-#endif
     case 2:
         if (gPad[0].gameRepeat & 8) {
             gTitle->idle = 0;
@@ -289,6 +280,15 @@ void Title_Input(s32 *result) {
                 Title_ClipGoto(0, 2, "fl_on_start");
                 Snd_PlaySe(1, 0);
             }
+#ifdef __3DS__
+        } else if (gPad[0].gamePressed & (0x200 | 0x1000)) {
+            gTitle->idle = 0;
+            Title_ClipGoto(0, 2, "fl_ok");
+            /* Part 1: both New Game (0) and Continue (1) enter DuelMenu cleanly without PS2 McFlow. */
+            *result = 0;
+            TITLE_LEAVE();
+            Snd_PlaySe(1, 1);
+#else
         } else if (gPad[0].gamePressed & 0x200) {
             gTitle->idle = 0;
             Title_ClipGoto(0, 2, "fl_ok");
@@ -304,6 +304,7 @@ void Title_Input(s32 *result) {
                 break;
             }
             Snd_PlaySe(1, 1);
+#endif
         } else {
             Title_Idle(result);
         }

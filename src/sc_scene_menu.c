@@ -438,6 +438,7 @@ void sc_scene_game_loop_run(void) {
         memset(&uds_hs, 0, sizeof(uds_hs));
         g_sc_app.uds_active = 0;
 
+        volatile int was_demo = 0;
         if (g_sc_app.uds_lobby_requested) {
             g_sc_app.uds_lobby_requested = 0;
             if (!sc_scene_uds_lobby_run(&cfg, &uds_hs)) {
@@ -472,9 +473,10 @@ void sc_scene_game_loop_run(void) {
                              sc_uds_as_transport(&g_sc_app.uds_ctx));
             g_sc_app.uds_active = 1;
         } else {
-            /* 2. Load cooked 3D models/costumes/stage for what CharSel_Run wrote to BattleSetup. */
+            /* 2. Load cooked 3D models/costumes/stage for what CharSel_Run or Demo_SetupBattle wrote. */
             ScMenuBattleSelection sel;
             sc_menu_bridge_get_selection(&sel);
+            was_demo = (sel.mode == 7);
             cfg.stage_id   = (uint16_t)(sel.stage_id >= 0 ? sel.stage_id : 0);
             cfg.chara[0]   = (uint16_t)(sel.chara[0] >= 0 ? sel.chara[0] : 0);
             cfg.chara[1]   = (uint16_t)(sel.chara[1] >= 0 ? sel.chara[1] : 1);
@@ -482,9 +484,29 @@ void sc_scene_game_loop_run(void) {
             cfg.costume[1] = (uint8_t)(sel.costume[1] >= 0 ? sel.costume[1] : 0);
 
             if (!sc_assets_load_match(&cfg)) {
-                /* Return cleanly to CharSel if a selected asset is missing on SDMC. */
-                sc_menu_bridge_set_boot_mode(39);
-                continue;
+                if (was_demo) {
+                    /* Curated SD fallback when an iconic Demo_SetupBattle pairing isn't cooked locally. */
+                    cfg.stage_id = 0u;
+                    cfg.chara[0] = 1u;
+                    cfg.chara[1] = 29u;
+                    cfg.costume[0] = 0u;
+                    cfg.costume[1] = 0u;
+                    if (!sc_assets_load_match(&cfg)) {
+                        sc_menu_bridge_set_boot_mode(1);
+                        continue;
+                    }
+                    Battle_ClearWork();
+                    BattleSetup_SetRule(0, 7, 8, 5, 4, 0, 0);
+                    BattleSetup_SetSide(0, 2, 0, 1, 1, 1, 0, NULL);
+                    BattleSetup_SetSide(1, 2, 1, 1, 1, 1, 0, NULL);
+                    BattleSetup_SetMember(0, 0, 1, 0, 0, CpuLevel_FromSetting(2), 100.0f, NULL);
+                    BattleSetup_SetMember(1, 0, 29, 0, 0, CpuLevel_FromSetting(2), 100.0f, NULL);
+                    BattleSetup_Finish();
+                } else {
+                    /* Return cleanly to CharSel if a selected asset is missing on SDMC. */
+                    sc_menu_bridge_set_boot_mode(39);
+                    continue;
+                }
             }
         }
 
@@ -514,7 +536,7 @@ void sc_scene_game_loop_run(void) {
                     fclose(tfp);
                 }
             }
-            sc_menu_bridge_set_boot_mode(39);
+            sc_menu_bridge_set_boot_mode(was_demo ? 1 : 39);
         } else {
             Battle_Main();
         }
@@ -528,6 +550,9 @@ void sc_scene_game_loop_run(void) {
             sc_uds_fini(&g_sc_app.uds_ctx);
             g_sc_app.uds_active = 0;
             sc_menu_bridge_set_boot_mode(38);
+        } else if (was_demo) {
+            /* Attract Demo always returns to Title Screen (mode 1). */
+            sc_menu_bridge_set_boot_mode(1);
         } else if (g_sc_app.live_user_quit) {
             /* START+SELECT quick-exit returns to CharSel (mode 39) rather than quitting the app. */
             sc_menu_bridge_set_boot_mode(39);

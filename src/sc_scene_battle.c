@@ -129,6 +129,28 @@ static int live_pad_hook(int32_t socket, uint8_t data[18]) {
     ScInputPs2 ps2;
     sc_input_poll_3ds(&in3ds);
 
+    /* Attract Demo (mode 7): show demo banner on bottom screen and exit to Title on any face button / touch. */
+    if (Battle_GetMode() == 7) {
+        memset(&ps2, 0, sizeof(ps2));
+        ps2.lx = SC_PS2_STICK_CENTER;
+        ps2.ly = SC_PS2_STICK_CENTER;
+        ps2.rx = SC_PS2_STICK_CENTER;
+        ps2.ry = SC_PS2_STICK_CENTER;
+        uint32_t k = in3ds.keys_held;
+        uint32_t btn_mask = 0u;
+        uint32_t held = sc_input_menu_touch_ps2_mask(SC_MENU_BOT_DEMO,
+                                                     in3ds.touch_active || (k & SC_3DS_KEY_TOUCH),
+                                                     in3ds.touch_x, in3ds.touch_y, &btn_mask);
+        sc_input_draw_menu_bottom(SC_MENU_BOT_DEMO, btn_mask, 0);
+        g_sc_app.drawn_touch_mask = 0xFFFFFFFFu;
+        if (k & (SC_3DS_KEY_START | SC_3DS_KEY_A | SC_3DS_KEY_B | SC_3DS_KEY_X | SC_3DS_KEY_Y)) {
+            held |= SC_PS2_START;
+        }
+        ps2.held = held;
+        sc_input_to_ps2_report(&ps2, data);
+        return 1;
+    }
+
     /* When in-battle Pause Menu or Post-Battle Result Menu is open, use natural 3DS menu buttons
      * (D-Pad/Circle Pad = cursor, A = Cross confirm, B = Triangle back, START = toggle pause)
      * and show the BT3 menu-styled bottom touch buttons. */
