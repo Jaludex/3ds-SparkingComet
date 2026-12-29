@@ -9,26 +9,44 @@
 extern uint8_t *gProgress;
 extern uint8_t *gSaveData;
 
-/* gProgress offsets from third_party/bt3/include/menu/overlay_common.h */
-#define SC_PROG_OFS_FLAGS 0x014u
-#define SC_PROG_OFS_MODE  0x018u
-#define SC_MPROG_FIRST_RUN 0x40
+/* gProgress offsets from third_party/bt3/include/menu/overlay_common.h & ub.h */
+#define SC_PROG_OFS_FLAGS   0x014u
+#define SC_PROG_OFS_MODE    0x018u
+#define SC_PROG_OFS_UBFLAGS 0x684u /* UB_DISC_0 (1) | UB_DISC_1 (2) */
+#define SC_MPROG_FIRST_RUN  0x40
+#define SC_UB_DISC_ALL      0x03   /* Unlock Disc Fusion (UBZ / Ranking) on 3DS without PS2 DVD swap. */
 
 /* gSaveData offsets from third_party/bt3/include/sys/save.h & duel_menu.c */
+#define SC_SAVE_OFS_UBBLOCK   0x0208u /* 0x5B4 bytes: ubFlags, missionPages, simRank, simCleared, mission[100], survival[5], rank, course[5] */
+#define SC_SAVE_UBBLOCK_SIZE  0x05B4u
 #define SC_SAVE_OFS_CHARABITS 0x0C10u /* u64[3], bits 0..160 */
 #define SC_SAVE_OFS_STAGEBITS 0x0C28u /* u64,    bits 0..34  */
 #define SC_SAVE_OFS_BGMBITS   0x0C30u /* u32,    bits 0..19  */
 #define SC_SAVE_OFS_DUELRULES 0x0C34u /* s32[6], DuelMenu rules */
+#define SC_SAVE_OFS_MONEY     0x3028u /* s32, Z-Points */
 
 #define SC_SAVE_MAGIC   0x56534353u /* 'SCSV' */
-#define SC_SAVE_VERSION 2u
+#define SC_SAVE_VERSION 3u
+
+typedef struct ScSavePayloadV3 {
+    int32_t duel_rules[6];
+    int32_t money;
+    uint8_t ub_block[SC_SAVE_UBBLOCK_SIZE];
+} ScSavePayloadV3;
 
 typedef struct ScSaveFile {
     uint32_t magic;
     uint32_t version;
-    int32_t duel_rules[6];
+    ScSavePayloadV3 payload;
     uint32_t crc32;
 } ScSaveFile;
+
+typedef struct ScSaveFileV2 {
+    uint32_t magic;
+    uint32_t version;
+    int32_t duel_rules[6];
+    uint32_t crc32;
+} ScSaveFileV2;
 
 typedef struct ScSaveFileV1 {
     uint32_t magic;
@@ -36,8 +54,10 @@ typedef struct ScSaveFileV1 {
     int32_t duel_rules[6];
 } ScSaveFileV1;
 
-static int g_saved_rules_valid = 0;
-static int32_t g_saved_rules[6];
+static int g_saved_valid = 0;
+static ScSavePayloadV3 g_saved_payload;
+static uint64_t g_unlocked_chara_bits[3] = { 0ull, 0ull, 0ull };
+static uint64_t g_unlocked_stage_bits = 0ull;
 
 #define SC_MAX_CHARA_ID 161u
 #define SC_MAX_STAGE_ID 35u
@@ -47,6 +67,24 @@ static ScMenuBattleSelection g_sel;
 int32_t Sc_MenuModeEnabled(int32_t mode) {
     switch (mode) {
     case 1:  /* Title Screen (title.c) */
+    case 13: /* UbMenu (ub_menu.c) */
+    case 14: /* MisSel (mission_select.c) */
+    case 15: /* Mission SoloSel / UbTeamSel */
+    case 16: /* MisResult (mission_result.c) */
+    case 17: /* SurvSel (survival_select.c) */
+    case 18: /* Survival SoloSel */
+    case 19: /* SurvResult (survival_result.c) */
+    case 20: /* SimTop (sim_top.c) */
+    case 21: /* Sim Dragon SoloSel */
+    case 22: /* SimDay (sim_day.c) */
+    case 23: /* SimResult (sim_result.c) */
+    case 24: /* DiscFusion (disc_fusion.c) */
+    case 25: /* Ranking SoloSel */
+    case 26: /* UbRank (ub_rank.c) */
+    case 27: /* UbResult (ub_result.c) */
+    case 28: /* UbzSel (ubz_select.c) */
+    case 29: /* UBZ SoloSel */
+    case 30: /* UBZ UbResult */
     case 38: /* DuelMenu (duel_menu.c) */
     case 39: /* CharSel  (char_select.c) */
     case 40: /* TeamSel  (team_select.c) */
@@ -118,9 +156,18 @@ void sc_menu_bridge_sync_unlocks(const char *base_sd_dir,
 
     uint32_t bgm_bits = 0x000FFFFFu; /* All 20 disc BGM slots selectable. */
 
+    memcpy(g_unlocked_chara_bits, chara_bits, sizeof(chara_bits));
+    g_unlocked_stage_bits = stage_bits;
     memcpy(gSaveData + SC_SAVE_OFS_CHARABITS, chara_bits, sizeof(chara_bits));
     memcpy(gSaveData + SC_SAVE_OFS_STAGEBITS, &stage_bits, sizeof(stage_bits));
     memcpy(gSaveData + SC_SAVE_OFS_BGMBITS, &bgm_bits, sizeof(bgm_bits));
+
+    if (gProgress != NULL) {
+        int32_t ub_flags = 0;
+        memcpy(&ub_flags, gProgress + SC_PROG_OFS_UBFLAGS, sizeof(ub_flags));
+        ub_flags |= SC_UB_DISC_ALL;
+        memcpy(gProgress + SC_PROG_OFS_UBFLAGS, &ub_flags, sizeof(ub_flags));
+    }
 
     if (out_fighters != NULL) {
         *out_fighters = f_count;
@@ -128,6 +175,38 @@ void sc_menu_bridge_sync_unlocks(const char *base_sd_dir,
     if (out_stages != NULL) {
         *out_stages = s_count;
     }
+}
+
+int32_t Sc_MenuClampStage(int32_t stage) {
+    if (stage >= 0 && (uint32_t)stage < SC_MAX_STAGE_ID &&
+        (g_unlocked_stage_bits & (1ull << (uint32_t)stage)) != 0ull) {
+        return stage;
+    }
+    for (uint32_t sid = 0u; sid < SC_MAX_STAGE_ID; ++sid) {
+        if ((g_unlocked_stage_bits & (1ull << sid)) != 0ull) {
+            return (int32_t)sid;
+        }
+    }
+    return 0;
+}
+
+int32_t Sc_MenuClampChara(int32_t chara) {
+    if (chara >= 0 && (uint32_t)chara < SC_MAX_CHARA_ID &&
+        (g_unlocked_chara_bits[(uint32_t)chara / 64u] & (1ull << ((uint32_t)chara % 64u))) != 0ull) {
+        return chara;
+    }
+    for (uint32_t cid = 0u; cid < SC_MAX_CHARA_ID; ++cid) {
+        if ((g_unlocked_chara_bits[cid / 64u] & (1ull << (cid % 64u))) != 0ull) {
+            return (int32_t)cid;
+        }
+    }
+    return 0;
+}
+
+static void capture_save_payload(ScSavePayloadV3 *out) {
+    memcpy(out->duel_rules, gSaveData + SC_SAVE_OFS_DUELRULES, sizeof(out->duel_rules));
+    memcpy(&out->money, gSaveData + SC_SAVE_OFS_MONEY, sizeof(out->money));
+    memcpy(out->ub_block, gSaveData + SC_SAVE_OFS_UBBLOCK, sizeof(out->ub_block));
 }
 
 int sc_menu_bridge_load_save(const char *base_sd_dir) {
@@ -144,28 +223,51 @@ int sc_menu_bridge_load_save(const char *base_sd_dir) {
     size_t got = fread(&sf, 1u, sizeof(sf), fp);
     fclose(fp);
     if (got == sizeof(sf) && sf.magic == SC_SAVE_MAGIC && sf.version == SC_SAVE_VERSION) {
-        uint32_t expect = sc_crc32((const uint8_t *)sf.duel_rules, sizeof(sf.duel_rules));
+        uint32_t expect = sc_crc32((const uint8_t *)&sf.payload, sizeof(sf.payload));
         if (sf.crc32 != expect) {
             return 0;
         }
-    } else if (got == sizeof(ScSaveFileV1) && sf.magic == SC_SAVE_MAGIC && sf.version == 1u) {
-        /* Accept legacy v1 save once; next save upgrades it atomically to v2 with CRC32. */
-    } else {
-        return 0;
+        memcpy(gSaveData + SC_SAVE_OFS_DUELRULES, sf.payload.duel_rules, sizeof(sf.payload.duel_rules));
+        memcpy(gSaveData + SC_SAVE_OFS_MONEY, &sf.payload.money, sizeof(sf.payload.money));
+        memcpy(gSaveData + SC_SAVE_OFS_UBBLOCK, sf.payload.ub_block, sizeof(sf.payload.ub_block));
+        g_saved_payload = sf.payload;
+        g_saved_valid = 1;
+        return 1;
     }
-    memcpy(gSaveData + SC_SAVE_OFS_DUELRULES, sf.duel_rules, sizeof(sf.duel_rules));
-    memcpy(g_saved_rules, sf.duel_rules, sizeof(g_saved_rules));
-    g_saved_rules_valid = 1;
-    return 1;
+    if (got == sizeof(ScSaveFileV2)) {
+        ScSaveFileV2 v2;
+        memcpy(&v2, &sf, sizeof(v2));
+        if (v2.magic == SC_SAVE_MAGIC && v2.version == 2u) {
+            uint32_t expect = sc_crc32((const uint8_t *)v2.duel_rules, sizeof(v2.duel_rules));
+            if (v2.crc32 != expect) {
+                return 0;
+            }
+            memcpy(gSaveData + SC_SAVE_OFS_DUELRULES, v2.duel_rules, sizeof(v2.duel_rules));
+            capture_save_payload(&g_saved_payload);
+            g_saved_valid = 1;
+            return 1;
+        }
+    }
+    if (got == sizeof(ScSaveFileV1)) {
+        ScSaveFileV1 v1;
+        memcpy(&v1, &sf, sizeof(v1));
+        if (v1.magic == SC_SAVE_MAGIC && v1.version == 1u) {
+            memcpy(gSaveData + SC_SAVE_OFS_DUELRULES, v1.duel_rules, sizeof(v1.duel_rules));
+            capture_save_payload(&g_saved_payload);
+            g_saved_valid = 1;
+            return 1;
+        }
+    }
+    return 0;
 }
 
 int sc_menu_bridge_save_prefs(const char *base_sd_dir) {
     if (gSaveData == NULL || base_sd_dir == NULL) {
         return 0;
     }
-    int32_t cur_rules[6];
-    memcpy(cur_rules, gSaveData + SC_SAVE_OFS_DUELRULES, sizeof(cur_rules));
-    if (g_saved_rules_valid && memcmp(cur_rules, g_saved_rules, sizeof(cur_rules)) == 0) {
+    ScSavePayloadV3 cur;
+    capture_save_payload(&cur);
+    if (g_saved_valid && memcmp(&cur, &g_saved_payload, sizeof(cur)) == 0) {
         return 1;
     }
     char path[384];
@@ -183,8 +285,8 @@ int sc_menu_bridge_save_prefs(const char *base_sd_dir) {
     ScSaveFile sf;
     sf.magic = SC_SAVE_MAGIC;
     sf.version = SC_SAVE_VERSION;
-    memcpy(sf.duel_rules, cur_rules, sizeof(sf.duel_rules));
-    sf.crc32 = sc_crc32((const uint8_t *)sf.duel_rules, sizeof(sf.duel_rules));
+    sf.payload = cur;
+    sf.crc32 = sc_crc32((const uint8_t *)&sf.payload, sizeof(sf.payload));
     size_t wrote = fwrite(&sf, 1u, sizeof(sf), fp);
     int flush_rc = fflush(fp);
     int close_rc = fclose(fp);
@@ -197,8 +299,8 @@ int sc_menu_bridge_save_prefs(const char *base_sd_dir) {
         (void)remove(tmp_path);
         return 0;
     }
-    memcpy(g_saved_rules, cur_rules, sizeof(g_saved_rules));
-    g_saved_rules_valid = 1;
+    g_saved_payload = cur;
+    g_saved_valid = 1;
     return 1;
 }
 
@@ -241,6 +343,41 @@ void sc_menu_bridge_get_selection(ScMenuBattleSelection *out) {
     }
 }
 
+extern void *gTitle;
+extern void Title_Term(void);
+extern void *gDuelMenu;
+extern void DuelMenu_Term(void);
+extern void Adx_StopAll(void);
+extern void Pad_SetRepeat(int32_t delay, int32_t rate);
+extern void Snd_UnloadBank(uint32_t bank);
+extern void Heap_Free(void *ptr);
+extern void *gMenuArc0, *gMenuArc1, *gMenuArc2, *gMenuArc3;
+extern void *gMenuArc4, *gMenuArc5, *gMenuArc6, *gMenuArc7;
+extern void *gMenuArc8, *gMenuArc9, *gMenuArc10, *gMenuArc11;
+
+void sc_menu_bridge_cleanup_progress_abort(void) {
+    if (gTitle != NULL) {
+        Title_Term();
+    }
+    if (gDuelMenu != NULL) {
+        DuelMenu_Term();
+    }
+    Adx_StopAll();
+    Pad_SetRepeat(0x14, 1);
+    Snd_UnloadBank(2u);
+    void **arcs[12] = {
+        &gMenuArc0, &gMenuArc1, &gMenuArc2, &gMenuArc3,
+        &gMenuArc4, &gMenuArc5, &gMenuArc6, &gMenuArc7,
+        &gMenuArc8, &gMenuArc9, &gMenuArc10, &gMenuArc11,
+    };
+    for (int i = 0; i < 12; ++i) {
+        if (*arcs[i] != NULL) {
+            Heap_Free(*arcs[i]);
+            *arcs[i] = NULL;
+        }
+    }
+}
+
 /* ---- Weak fallback stubs for Progress_Main modes not yet imported ---- */
 
 static void fallback_return_to_duel(void) {
@@ -252,9 +389,9 @@ static void fallback_return_to_duel(void) {
 
 __attribute__((weak)) void FirstRun_Main(void) {}
 __attribute__((weak)) void Movie_PlayOpening(void) { fallback_return_to_duel(); }
-__attribute__((weak)) int32_t MainMenu_Run(int32_t section) { (void)section; fallback_return_to_duel(); return 1; }
+/* Return 0 when MainMenu is not yet linked so backing out of Ub_Main returns cleanly to Title (mode 1). */
+__attribute__((weak)) int32_t MainMenu_Run(int32_t section) { (void)section; return 0; }
 __attribute__((weak)) int32_t Hist_Main(void) { fallback_return_to_duel(); return 0; }
-__attribute__((weak)) int32_t Ub_Main(void) { fallback_return_to_duel(); return 0; }
 __attribute__((weak)) int32_t Tour_Main(void) { fallback_return_to_duel(); return 0; }
 __attribute__((weak)) int32_t TrainMode_Main(void) { fallback_return_to_duel(); return 0; }
 __attribute__((weak)) void EvoMode_Main(void) { fallback_return_to_duel(); }
@@ -262,9 +399,37 @@ __attribute__((weak)) int32_t Dc_Main(void) { fallback_return_to_duel(); return 
 __attribute__((weak)) void CharRefMode_Main(void) { fallback_return_to_duel(); }
 __attribute__((weak)) void OptMode_Main(void) { fallback_return_to_duel(); }
 
-/* Weak stubs for PS2 Memory Card flow referenced by Shen_Main (mode 70). */
-__attribute__((weak)) void McFlow_Init(void) {}
-__attribute__((weak)) void McFlow_Term(void) {}
-__attribute__((weak)) void McFlow_SetDoneCb(int32_t kind, void *cb) { (void)kind; (void)cb; }
-__attribute__((weak)) void McFlow_Start(int32_t kind) { (void)kind; }
-__attribute__((weak)) int32_t McFlow_Update(void) { return 1; }
+/* 3DS SDMC-backed Memory Card flow stubs: McFlow_Update() returns 0 (idle) and dispatches done cb on start. */
+typedef void (*ScMcFlowDoneCb)(void *arg);
+static ScMcFlowDoneCb g_mc_done_cb = NULL;
+static void *g_mc_done_arg = NULL;
+static int g_mc_pending = 0;
+
+__attribute__((weak)) void McFlow_Init(void) {
+    g_mc_done_cb = NULL;
+    g_mc_done_arg = NULL;
+    g_mc_pending = 0;
+}
+__attribute__((weak)) void McFlow_Term(void) {
+    g_mc_done_cb = NULL;
+    g_mc_done_arg = NULL;
+    g_mc_pending = 0;
+}
+__attribute__((weak)) void McFlow_SetDoneCb(int32_t kind, void *cb, void *arg) {
+    (void)kind;
+    g_mc_done_cb = (ScMcFlowDoneCb)cb;
+    g_mc_done_arg = arg;
+}
+__attribute__((weak)) void McFlow_Start(int32_t kind) {
+    (void)kind;
+    g_mc_pending = 1;
+}
+__attribute__((weak)) int32_t McFlow_Update(void) {
+    if (g_mc_pending) {
+        g_mc_pending = 0;
+        if (g_mc_done_cb != NULL) {
+            g_mc_done_cb(g_mc_done_arg);
+        }
+    }
+    return 0;
+}

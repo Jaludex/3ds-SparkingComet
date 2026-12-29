@@ -146,6 +146,7 @@ typedef struct ScAppState {
     uint32_t          uds_last_hash;
 
     /* Scene control & diagnostics / frame capture */
+    int               title_shortcut_mode;
     int               live_user_quit;
     int               menu_user_quit;
     uint32_t          menu_frames;

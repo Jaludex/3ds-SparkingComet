@@ -1691,6 +1691,13 @@ void BattleSetup_FinishEx(s32 wide) {
             BtlMember_ClampBonus(&pool->members[j], 1);
         }
         SETUP()->sides[1].members[0] = pool->members[0];
+#ifdef __3DS__
+        {
+            extern void Sc_OnBattleSetupMember(s32, s32, s32, s32, s32);
+            Sc_OnBattleSetupMember(1, 0, pool->members[0].chara, pool->members[0].costume,
+                                   pool->members[0].cpuLevel);
+        }
+#endif
     }
     for (i = 0; i < 2; i++) {
         setup = SETUP();

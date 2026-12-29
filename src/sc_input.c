@@ -837,8 +837,14 @@ typedef struct ScMenuBotBtn {
 } ScMenuBotBtn;
 
 static uint32_t get_menu_bottom_buttons(ScMenuBottomScreen screen, const ScMenuBotBtn **out_btns) {
+    extern int32_t Sc_MenuModeEnabled(int32_t mode);
     static const ScMenuBotBtn k_title[1] = {
         { 40u, 96u, 240u, 58u, SC_PS2_START, "PRESS START / TOUCH", "START", 1 },
+    };
+    /* Temporary Title bottom-touch mode shortcut until MainMenu (mode 4) is linked. */
+    static const ScMenuBotBtn k_title_temp[2] = {
+        { 40u,  74u, 240u, 48u, SC_PS2_START, "DUEL / PRESS START",  "START", 1 },
+        { 40u, 132u, 240u, 48u, 0u,           "ULTIMATE BATTLE / M100", "TOUCH", 0 },
     };
     static const ScMenuBotBtn k_duel[3] = {
         {  20u,  60u, 134u, 56u, SC_PS2_CROSS,    "CONFIRM",        "A",      1 },
@@ -846,6 +852,10 @@ static uint32_t get_menu_bottom_buttons(ScMenuBottomScreen screen, const ScMenuB
         {  30u, 130u, 260u, 52u, SC_PS2_SELECT,   "LOCAL WIRELESS", "SELECT", 1 },
     };
     static const ScMenuBotBtn k_charsel[2] = {
+        {  20u, 88u, 134u, 62u, SC_PS2_CROSS,    "CONFIRM", "A", 1 },
+        { 166u, 88u, 134u, 62u, SC_PS2_TRIANGLE, "BACK",    "B", 0 },
+    };
+    static const ScMenuBotBtn k_ub[2] = {
         {  20u, 88u, 134u, 62u, SC_PS2_CROSS,    "CONFIRM", "A", 1 },
         { 166u, 88u, 134u, 62u, SC_PS2_TRIANGLE, "BACK",    "B", 0 },
     };
@@ -859,9 +869,16 @@ static uint32_t get_menu_bottom_buttons(ScMenuBottomScreen screen, const ScMenuB
     };
 
     switch (screen) {
-    case SC_MENU_BOT_TITLE:   *out_btns = k_title;   return 1u;
+    case SC_MENU_BOT_TITLE:
+        if (!Sc_MenuModeEnabled(4)) {
+            *out_btns = k_title_temp;
+            return 2u;
+        }
+        *out_btns = k_title;
+        return 1u;
     case SC_MENU_BOT_DUEL:    *out_btns = k_duel;    return 3u;
     case SC_MENU_BOT_CHARSEL: *out_btns = k_charsel; return 2u;
+    case SC_MENU_BOT_UB:      *out_btns = k_ub;      return 2u;
     case SC_MENU_BOT_LOADING: *out_btns = k_loading; return 1u;
     case SC_MENU_BOT_PAUSE:   *out_btns = k_pause;   return 3u;
     default:                  *out_btns = NULL;      return 0u;
@@ -877,8 +894,8 @@ uint32_t sc_input_menu_touch_ps2_mask(ScMenuBottomScreen screen,
     if (!touch_active || screen == SC_MENU_BOT_NONE) {
         return 0u;
     }
-    /* On Title, Port Splash, and Loading screens, tapping anywhere activates the main prompt/skip. */
-    if (screen == SC_MENU_BOT_TITLE || screen == SC_MENU_BOT_PORT_INFO) {
+    /* On Port Splash and Loading screens, tapping anywhere activates the main prompt/skip. */
+    if (screen == SC_MENU_BOT_PORT_INFO) {
         if (out_btn_mask != NULL) *out_btn_mask = 1u;
         return SC_PS2_START;
     }
@@ -896,6 +913,10 @@ uint32_t sc_input_menu_touch_ps2_mask(ScMenuBottomScreen screen,
             }
             return btns[i].ps2_mask;
         }
+    }
+    if (screen == SC_MENU_BOT_TITLE) {
+        if (out_btn_mask != NULL) *out_btn_mask = 1u;
+        return SC_PS2_START;
     }
     return 0u;
 }
@@ -1172,6 +1193,7 @@ void sc_input_draw_menu_bottom(ScMenuBottomScreen screen, uint32_t pressed_btn_m
 
             const char *title = "DUEL MENU";
             if (screen == SC_MENU_BOT_CHARSEL)      title = "FIGHTER & STAGE SELECT";
+            else if (screen == SC_MENU_BOT_UB)      title = "ULTIMATE BATTLE";
             else if (screen == SC_MENU_BOT_LOADING) title = "NOW LOADING...";
             else if (screen == SC_MENU_BOT_PAUSE)   title = "BATTLE MENU";
             draw_centered_text(fb, fmt, 0u, 320u, 9u, title, 0xFFFFFFu, 0x4A1C00u, 1);

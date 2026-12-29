@@ -59,6 +59,13 @@ void Sc_OnBattleSetupMember(int32_t side_no, int32_t idx, int32_t chara,
 void sc_menu_bridge_clear_selection(void);
 void sc_menu_bridge_get_selection(ScMenuBattleSelection *out);
 
+/* Clean up Progress_Main menu heap/SPU bank when jumping out via longjmp (e.g., Title shortcut or UDS lobby). */
+void sc_menu_bridge_cleanup_progress_abort(void);
+
+/* Curated-pack safety helpers: return stage/chara unchanged if present on SDMC, else first unlocked entry. */
+int32_t Sc_MenuClampStage(int32_t stage);
+int32_t Sc_MenuClampChara(int32_t chara);
+
 #ifdef __cplusplus
 }
 #endif

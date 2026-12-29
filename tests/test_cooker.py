@@ -677,8 +677,8 @@ class RosterScalingCookerTests(unittest.TestCase):
         import cook_audio
 
         ids = cooker.sim_roster_file_ids([0, 8], [0, 1])
-        # Common battle SE, stage 0 & 8 SE, and fighter 0, 1 + auto-added transform 2 voice banks.
-        for expected in (0x14A, 0x14E + 0, 0x14E + 8, 0xBDA + 0, 0xBDA + 1, 0xBDA + 2):
+        # Common battle SE, UB archives, stage 0 & 8 SE, and fighter 0, 1 + auto-added transform 2 voice banks.
+        for expected in (0x14A, 0x1C4, 0x1DB, 0x1DC, 0x1DD, 0x14E + 0, 0x14E + 8, 0xBDA + 0, 0xBDA + 1, 0xBDA + 2):
             self.assertIn(expected, ids)
 
         bank_raw = cook_audio.build_synthetic_vag_bank(sample_rate=22050)

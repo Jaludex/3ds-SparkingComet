@@ -34,14 +34,24 @@ static int menu_pad_hook(int32_t socket, uint8_t data[18]) {
     ScMenuBottomScreen bot_scr = SC_MENU_BOT_DUEL;
     if (cur_mode == 1) {
         bot_scr = g_sc_title_copyright_phase ? SC_MENU_BOT_PORT_INFO : SC_MENU_BOT_TITLE;
-    } else if (cur_mode == 39 || cur_mode == 40) {
+    } else if (cur_mode == 39 || cur_mode == 40 ||
+               cur_mode == 15 || cur_mode == 18 || cur_mode == 21 ||
+               cur_mode == 25 || cur_mode == 29) {
         bot_scr = SC_MENU_BOT_CHARSEL;
+    } else if (cur_mode >= 13 && cur_mode <= 30) {
+        bot_scr = SC_MENU_BOT_UB;
     }
     uint32_t touch_btn = 0u;
     held |= sc_input_menu_touch_ps2_mask(bot_scr,
                                          in3ds.touch_active || (k & SC_3DS_KEY_TOUCH),
                                          in3ds.touch_x, in3ds.touch_y, &touch_btn);
     sc_input_draw_menu_bottom(bot_scr, touch_btn, 0);
+
+    /* Temporary Title bottom-touch jump into Ultimate Battle until MainMenu (mode 4) is linked. */
+    if (cur_mode == 1 && !g_sc_title_copyright_phase && !Sc_MenuModeEnabled(4) && touch_btn == 2u) {
+        g_sc_app.title_shortcut_mode = 13;
+        longjmp(g_sc_app.menu_exit_jmp, 1);
+    }
 
     /* Natural Nintendo 3DS menu controls -> PS2 BT3 menu buttons:
      * D-Pad / Circle Pad = cursor, A = Cross (confirm), B = Triangle (back/cancel),
@@ -386,11 +396,10 @@ void sc_scene_game_loop_run(void) {
             break;
         }
         g_sc_app.uds_lobby_requested = 0;
+        g_sc_app.title_shortcut_mode = 0;
         if (setjmp(g_sc_app.menu_exit_jmp) != 0) {
-            if (g_sc_app.uds_lobby_requested) {
-                if (gDuelMenu != NULL) {
-                    DuelMenu_Term();
-                }
+            if (g_sc_app.uds_lobby_requested || g_sc_app.title_shortcut_mode != 0) {
+                sc_menu_bridge_cleanup_progress_abort();
             } else {
                 sc_menu_gfx_set_active(0);
                 sc_menu_gfx_clear_cache();
@@ -414,6 +423,13 @@ void sc_scene_game_loop_run(void) {
 
         if (!aptMainLoop() || g_sc_app.menu_user_quit) {
             break;
+        }
+
+        if (g_sc_app.title_shortcut_mode != 0) {
+            int target_mode = g_sc_app.title_shortcut_mode;
+            g_sc_app.title_shortcut_mode = 0;
+            sc_menu_bridge_set_boot_mode(target_mode);
+            continue;
         }
 
         (void)sc_menu_bridge_save_prefs(SC_BASE_SD_DIR);
@@ -467,8 +483,9 @@ void sc_scene_game_loop_run(void) {
             cfg.costume[1] = (uint8_t)(sel.costume[1] >= 0 ? sel.costume[1] : 0);
 
             if (!sc_assets_load_match(&cfg)) {
-                /* Return cleanly to CharSel if a selected asset is missing on SDMC. */
-                sc_menu_bridge_set_boot_mode(39);
+                /* Return cleanly to the originating mode menu if a selected asset is missing on SDMC. */
+                int32_t cur_m = sc_menu_bridge_get_mode();
+                sc_menu_bridge_set_boot_mode((cur_m >= 13 && cur_m <= 30) ? 13 : 39);
                 continue;
             }
         }
@@ -499,7 +516,8 @@ void sc_scene_game_loop_run(void) {
                     fclose(tfp);
                 }
             }
-            sc_menu_bridge_set_boot_mode(39);
+            int32_t cur_m = sc_menu_bridge_get_mode();
+            sc_menu_bridge_set_boot_mode((cur_m >= 13 && cur_m <= 30) ? 13 : 39);
         } else {
             Battle_Main();
         }
@@ -508,14 +526,23 @@ void sc_scene_game_loop_run(void) {
         sc_menu_gfx_set_active(0);
         sc_menu_gfx_clear_cache();
         Dma_ResetBuffers();
+        (void)sc_menu_bridge_save_prefs(SC_BASE_SD_DIR);
 
         if (g_sc_app.uds_active) {
             sc_uds_fini(&g_sc_app.uds_ctx);
             g_sc_app.uds_active = 0;
             sc_menu_bridge_set_boot_mode(38);
         } else if (g_sc_app.live_user_quit) {
-            /* START+SELECT quick-exit returns to CharSel (mode 39) rather than quitting the app. */
-            sc_menu_bridge_set_boot_mode(39);
+            /* START+SELECT quick-exit returns to the active mode's select screen rather than quitting the app. */
+            int32_t cur_m = sc_menu_bridge_get_mode();
+            int32_t back_m = 39;
+            if (cur_m == 16) back_m = 14;       /* Mission 100 list */
+            else if (cur_m == 19) back_m = 17;  /* Survival select */
+            else if (cur_m == 23) back_m = 20;  /* Sim Dragon top */
+            else if (cur_m == 27) back_m = 26;  /* Ranking ladder */
+            else if (cur_m == 30) back_m = 28;  /* Ultimate Battle Z courses */
+            else if (cur_m >= 13 && cur_m <= 30) back_m = 13;
+            sc_menu_bridge_set_boot_mode(back_m);
         }
     }
 
