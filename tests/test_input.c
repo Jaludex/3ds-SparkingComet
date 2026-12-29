@@ -98,27 +98,41 @@ static void test_physical_and_touch_combinations(void) {
     ScInputPs2 out;
     memset(&in, 0, sizeof(in));
 
-    // Face buttons + shoulders + D-Pad hybrid shortcuts + Start/Select.
+    // Face buttons + shoulders + 1:1 PS2 D-Pad + Start/Select.
     in.keys_held = SC_3DS_KEY_Y | SC_3DS_KEY_X | SC_3DS_KEY_L | SC_3DS_KEY_R |
-                   SC_3DS_KEY_DUP | SC_3DS_KEY_DDOWN | SC_3DS_KEY_DLEFT | SC_3DS_KEY_START;
+                   SC_3DS_KEY_DUP | SC_3DS_KEY_DDOWN | SC_3DS_KEY_DLEFT | SC_3DS_KEY_DRIGHT |
+                   SC_3DS_KEY_ZL | SC_3DS_KEY_ZR | SC_3DS_KEY_START;
     sc_input_map_3ds_to_ps2(&in, &cfg, &out);
     assert((out.held & SC_PS2_SQUARE) != 0u);
     assert((out.held & SC_PS2_TRIANGLE) != 0u);
     assert((out.held & SC_PS2_L2) != 0u);
     assert((out.held & SC_PS2_R1) != 0u);
+    assert((out.held & SC_PS2_UP) != 0u);
+    assert((out.held & SC_PS2_DOWN) != 0u);
+    assert((out.held & SC_PS2_LEFT) != 0u);
+    assert((out.held & SC_PS2_RIGHT) != 0u);
     assert((out.held & SC_PS2_L1) != 0u);
     assert((out.held & SC_PS2_R2) != 0u);
-    assert((out.held & SC_PS2_RSTICK_UP) != 0u);
-    assert(out.ry == 0u);
+    assert((out.held & SC_PS2_RSTICK_UP) == 0u);
+    assert((out.held & SC_PS2_RSTICK_DOWN) == 0u);
+    assert(out.ry == SC_PS2_STICK_CENTER);
     assert((out.held & SC_PS2_START) != 0u);
     assert(out.touch_zones_mask == 0u);
 
-    // D-Pad Right -> R-Stick Down (Next 5v5 teammate).
+    // Ultimate Blast input via D-Pad Down + L + X (L2 + Down + Triangle) must NOT trigger Descend (R2).
     memset(&in, 0, sizeof(in));
-    in.keys_held = SC_3DS_KEY_DRIGHT;
+    in.keys_held = SC_3DS_KEY_DDOWN | SC_3DS_KEY_L | SC_3DS_KEY_X;
     sc_input_map_3ds_to_ps2(&in, &cfg, &out);
-    assert((out.held & SC_PS2_RSTICK_DOWN) != 0u);
-    assert(out.ry == 255u);
+    assert((out.held & (SC_PS2_DOWN | SC_PS2_L2 | SC_PS2_TRIANGLE)) ==
+           (SC_PS2_DOWN | SC_PS2_L2 | SC_PS2_TRIANGLE));
+    assert((out.held & SC_PS2_R2) == 0u);
+    assert((out.held & SC_PS2_L1) == 0u);
+
+    // D-Pad Up alone must map to PS2 Up (not L1 Lock-On).
+    memset(&in, 0, sizeof(in));
+    in.keys_held = SC_3DS_KEY_DUP;
+    sc_input_map_3ds_to_ps2(&in, &cfg, &out);
+    assert(out.held == SC_PS2_UP);
 
     // Touch Switch zone (5v5 tag L3+R3) + physical B (Cross) simultaneously.
     memset(&in, 0, sizeof(in));
