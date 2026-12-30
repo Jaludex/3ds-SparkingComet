@@ -340,6 +340,7 @@ void sc_scene_game_loop_run(void) {
     PadWatch_Init();
 
     sc_input_draw_boot_loading(90u, "SCANNING ROSTER & STAGES...");
+    sc_menu_bridge_set_save_dir(SC_BASE_SD_DIR);
     uint32_t unlocked_fighters = 0u;
     uint32_t unlocked_stages = 0u;
     sc_menu_bridge_sync_unlocks(SC_BASE_SD_DIR, &unlocked_fighters, &unlocked_stages);

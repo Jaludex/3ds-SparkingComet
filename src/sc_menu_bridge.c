@@ -40,6 +40,7 @@ typedef struct ScSaveFileV1 {
 
 static int g_saved_rules_valid = 0;
 static int32_t g_saved_rules[6];
+static char g_save_dir[256] = "";
 
 #define SC_MAX_CHARA_ID 161u
 #define SC_MAX_STAGE_ID 35u
@@ -176,6 +177,35 @@ void sc_menu_bridge_sync_unlocks(const char *base_sd_dir,
     }
 }
 
+void sc_menu_bridge_set_save_dir(const char *base_sd_dir) {
+    if (base_sd_dir == NULL) {
+        g_save_dir[0] = '\0';
+        return;
+    }
+    snprintf(g_save_dir, sizeof(g_save_dir), "%s", base_sd_dir);
+}
+
+const char *sc_menu_bridge_get_save_dir(void) {
+    return g_save_dir;
+}
+
+int sc_menu_bridge_save_exists(const char *base_sd_dir) {
+    if (base_sd_dir == NULL || base_sd_dir[0] == '\0') {
+        return 0;
+    }
+    char path[384];
+    int n = snprintf(path, sizeof(path), "%s/save.bin", base_sd_dir);
+    if (n <= 0 || (size_t)n >= sizeof(path)) {
+        return 0;
+    }
+    FILE *fp = fopen(path, "rb");
+    if (fp == NULL) {
+        return 0;
+    }
+    fclose(fp);
+    return 1;
+}
+
 int sc_menu_bridge_load_save(const char *base_sd_dir) {
     if (gSaveData == NULL || base_sd_dir == NULL) {
         return 0;
@@ -205,19 +235,19 @@ int sc_menu_bridge_load_save(const char *base_sd_dir) {
     if (gProgress != NULL) {
         int32_t flags = 0;
         memcpy(&flags, gProgress + SC_PROG_OFS_FLAGS, sizeof(flags));
-        flags |= 0x08; /* MPROG_SAVE_LOADED: default Title cursor to Continue */
+        flags |= 0x08; /* MPROG_SAVE_LOADED: enable Continue and default cursor to Continue */
         memcpy(gProgress + SC_PROG_OFS_FLAGS, &flags, sizeof(flags));
     }
     return 1;
 }
 
-int sc_menu_bridge_save_prefs(const char *base_sd_dir) {
+static int save_prefs_internal(const char *base_sd_dir, int force) {
     if (gSaveData == NULL || base_sd_dir == NULL) {
         return 0;
     }
     int32_t cur_rules[6];
     memcpy(cur_rules, gSaveData + SC_SAVE_OFS_DUELRULES, sizeof(cur_rules));
-    if (g_saved_rules_valid && memcmp(cur_rules, g_saved_rules, sizeof(cur_rules)) == 0) {
+    if (!force && g_saved_rules_valid && memcmp(cur_rules, g_saved_rules, sizeof(cur_rules)) == 0) {
         return 1;
     }
     char path[384];
@@ -251,7 +281,21 @@ int sc_menu_bridge_save_prefs(const char *base_sd_dir) {
     }
     memcpy(g_saved_rules, cur_rules, sizeof(g_saved_rules));
     g_saved_rules_valid = 1;
+    if (gProgress != NULL) {
+        int32_t flags = 0;
+        memcpy(&flags, gProgress + SC_PROG_OFS_FLAGS, sizeof(flags));
+        flags |= 0x08; /* MPROG_SAVE_LOADED */
+        memcpy(gProgress + SC_PROG_OFS_FLAGS, &flags, sizeof(flags));
+    }
     return 1;
+}
+
+int sc_menu_bridge_save_prefs(const char *base_sd_dir) {
+    return save_prefs_internal(base_sd_dir, 0);
+}
+
+int sc_menu_bridge_force_save(const char *base_sd_dir) {
+    return save_prefs_internal(base_sd_dir, 1);
 }
 
 void sc_menu_bridge_clear_selection(void) {
@@ -314,9 +358,9 @@ __attribute__((weak)) int32_t Dc_Main(void) { fallback_return_to_duel(); return 
 __attribute__((weak)) void CharRefMode_Main(void) { fallback_return_to_duel(); }
 __attribute__((weak)) void OptMode_Main(void) { fallback_return_to_duel(); }
 
-/* Weak stubs for PS2 Memory Card flow referenced by Shen_Main (mode 70). */
-__attribute__((weak)) void McFlow_Init(void) {}
+/* Weak fallback stubs for McFlow_* (overridden by src/sc_mcflow.c on 3DS). */
+__attribute__((weak)) void McFlow_Init(int32_t unused) { (void)unused; }
 __attribute__((weak)) void McFlow_Term(void) {}
-__attribute__((weak)) void McFlow_SetDoneCb(int32_t kind, void *cb) { (void)kind; (void)cb; }
-__attribute__((weak)) void McFlow_Start(int32_t kind) { (void)kind; }
-__attribute__((weak)) int32_t McFlow_Update(void) { return 1; }
+__attribute__((weak)) void McFlow_SetDoneCb(int32_t idx, void *cb, void *arg) { (void)idx; (void)cb; (void)arg; }
+__attribute__((weak)) void McFlow_Start(int32_t mode) { (void)mode; }
+__attribute__((weak)) int32_t McFlow_Update(void) { return 0; }

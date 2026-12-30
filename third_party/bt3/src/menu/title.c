@@ -97,11 +97,6 @@ void Title_Init(s32 section) {
     Flash_Play(&gTitle->flash[0], 1);
     Dialog_Init(MPACK_AT(gTitle->res, 12), NULL, 0);
     McFlow_Init(1);
-#ifdef __3DS__
-    /* Show both New Game and Continue (default cursor to Continue when save.bin exists). */
-    gTitle->itemCount = 2;
-    gTitle->cursor = (gProgress->flags & MPROG_SAVE_LOADED) ? 1 : 0;
-#else
     if (gProgress->flags & MPROG_SAVE_LOADED) {
         gTitle->itemCount = 2;
         gTitle->cursor = 1;
@@ -109,7 +104,6 @@ void Title_Init(s32 section) {
         gTitle->itemCount = 1;
         gTitle->cursor = 0;
     }
-#endif
     gTitle->voice = Rand_Range(6);
 }
 
@@ -282,14 +276,9 @@ void Title_Input(s32 *result) {
             }
 #ifdef __3DS__
         } else if (gPad[0].gamePressed & (0x200 | 0x1000)) {
-            gTitle->idle = 0;
-            Title_ClipGoto(0, 2, "fl_ok");
-            /* Part 1: both New Game (0) and Continue (1) enter DuelMenu cleanly without PS2 McFlow. */
-            *result = 0;
-            TITLE_LEAVE();
-            Snd_PlaySe(1, 1);
 #else
         } else if (gPad[0].gamePressed & 0x200) {
+#endif
             gTitle->idle = 0;
             Title_ClipGoto(0, 2, "fl_ok");
             switch (gTitle->cursor) {
@@ -304,7 +293,6 @@ void Title_Input(s32 *result) {
                 break;
             }
             Snd_PlaySe(1, 1);
-#endif
         } else {
             Title_Idle(result);
         }
@@ -371,11 +359,7 @@ s32 Title_Run(s32 section) {
             Title_Update();
         }
         Title_Draw();
-#ifdef __3DS__
-        gTitle->mcState = 0;
-#else
         gTitle->mcState = McFlow_Update();
-#endif
         ColorFade_Draw();
         Gfx_EndFrame(1);
         Dma_Flush();
