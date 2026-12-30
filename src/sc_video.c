@@ -141,8 +141,8 @@ int sc_video_play_file(const char *path, int skippable) {
         }
     }
 
-    /* Clean bottom screen during Opening Movie. */
-    sc_input_draw_menu_bottom(SC_MENU_BOT_TITLE, 0u, 1);
+    /* Keep the Sparking Comet port info screen constant across boot logos and Opening Movie. */
+    sc_input_draw_menu_bottom(SC_MENU_BOT_PORT_INFO, 0u, 0);
     gfxFlushBuffers();
 
     /* Load frame 0 before starting playback clock. */

@@ -32,7 +32,7 @@ static int menu_pad_hook(int32_t socket, uint8_t data[18]) {
     /* Dual-screen BT3 menu bottom UI + touch shortcuts matching the active screen. */
     int32_t cur_mode = sc_menu_bridge_get_mode();
     ScMenuBottomScreen bot_scr = SC_MENU_BOT_DUEL;
-    if (gLogo != NULL) {
+    if (gLogo != NULL || cur_mode == 0 || cur_mode == 2) {
         bot_scr = SC_MENU_BOT_PORT_INFO;
     } else if (cur_mode == 1) {
         bot_scr = g_sc_title_copyright_phase ? SC_MENU_BOT_PORT_INFO : SC_MENU_BOT_TITLE;
@@ -303,6 +303,7 @@ int sc_scene_uds_lobby_run(ScMatchConfig *out_cfg, ScNetHandshake *out_hs) {
 }
 
 void sc_scene_game_loop_run(void) {
+    sc_input_draw_boot_loading(72u, "INITIALIZING BT3 ENGINE...");
     sc_vfs_clear_missing();
     sc_vfs_set_root(SC_SIM_SD_DIR);
     sc_bt3_set_wide_factor(1.25f);
@@ -314,6 +315,7 @@ void sc_scene_game_loop_run(void) {
     Snd_Init();
     File_Init();
     Common_Init();
+    sc_input_draw_boot_loading(80u, "LOADING BOOT ARCHIVES...");
     Common_LoadBoot();
     Common_Reload();
     Progress_Init();
@@ -330,24 +332,29 @@ void sc_scene_game_loop_run(void) {
     Fade_Init();
     PadWatch_Init();
 
+    sc_input_draw_boot_loading(90u, "SCANNING ROSTER & STAGES...");
     uint32_t unlocked_fighters = 0u;
     uint32_t unlocked_stages = 0u;
     sc_menu_bridge_sync_unlocks(SC_BASE_SD_DIR, &unlocked_fighters, &unlocked_stages);
     (void)sc_menu_bridge_load_save(SC_BASE_SD_DIR);
     sc_menu_bridge_set_boot_mode(1); /* Boot: FirstRun (6 logos + Opening Movie) -> Title Screen (mode 1). */
+    int has_boot_sequence = 0;
     {
         FILE *lfp = fopen(SC_SIM_SD_DIR "/pzs3us1/00473.bin", "rb");
         if (lfp != NULL) {
             fclose(lfp);
             sc_menu_bridge_set_first_run(1);
+            has_boot_sequence = 1;
         } else {
             FILE *vfp = fopen(SC_BASE_SD_DIR "/intro.scvid", "rb");
             if (vfp != NULL) {
                 fclose(vfp);
                 sc_menu_bridge_set_boot_mode(2); /* No 0x1DA logos: play Opening Movie -> Title Screen. */
+                has_boot_sequence = 1;
             }
         }
     }
+    sc_input_draw_boot_loading(100u, "STARTING GAME...");
 
     if (g_sc_app.telemetry_enabled) {
         FILE *tfp = fopen(SC_BASE_SD_DIR "/live_telemetry.txt", "a");
@@ -359,9 +366,15 @@ void sc_scene_game_loop_run(void) {
     }
 
     g_sc_app.menu_user_quit = 0;
+    int first_menu_entry = 1;
     while (aptMainLoop() && !g_sc_app.menu_user_quit) {
         /* 1. Authentic BT3 Menu phase on top screen + BT3 menu-styled touch UI on bottom screen. */
-        sc_input_draw_menu_bottom(SC_MENU_BOT_NONE, 0u, 0);
+        if (first_menu_entry && has_boot_sequence) {
+            sc_input_draw_menu_bottom(SC_MENU_BOT_PORT_INFO, 0u, 1);
+        } else {
+            sc_input_draw_menu_bottom(SC_MENU_BOT_NONE, 0u, 0);
+        }
+        first_menu_entry = 0;
         sc_assets_unload_combat_for_menu();
         C3D_FrameRate(60.0f);
 
