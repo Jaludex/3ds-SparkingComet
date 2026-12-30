@@ -45,7 +45,7 @@ void sc_menu_bridge_sync_unlocks(const char *base_sd_dir,
                                  uint32_t *out_fighters,
                                  uint32_t *out_stages);
 
-/* Load / persist DuelMenu rule preferences (gSaveData + 0x0C34) to <base_sd_dir>/save.bin. */
+/* Load / persist DuelMenu rule preferences (gSaveData + 0x0C34) to <base_sd_dir>/save/save.bin. */
 void sc_menu_bridge_set_save_dir(const char *base_sd_dir);
 const char *sc_menu_bridge_get_save_dir(void);
 int sc_menu_bridge_save_exists(const char *base_sd_dir);

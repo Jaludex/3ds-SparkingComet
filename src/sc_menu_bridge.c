@@ -5,6 +5,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
 
 /* ---- Minimal opaque views of BT3 global state (offsets verified against BT3-Decompiled) ---- */
 
@@ -194,7 +195,7 @@ int sc_menu_bridge_save_exists(const char *base_sd_dir) {
         return 0;
     }
     char path[384];
-    int n = snprintf(path, sizeof(path), "%s/save.bin", base_sd_dir);
+    int n = snprintf(path, sizeof(path), "%s/save/save.bin", base_sd_dir);
     if (n <= 0 || (size_t)n >= sizeof(path)) {
         return 0;
     }
@@ -211,7 +212,7 @@ int sc_menu_bridge_load_save(const char *base_sd_dir) {
         return 0;
     }
     char path[384];
-    snprintf(path, sizeof(path), "%s/save.bin", base_sd_dir);
+    snprintf(path, sizeof(path), "%s/save/save.bin", base_sd_dir);
     FILE *fp = fopen(path, "rb");
     if (fp == NULL) {
         return 0;
@@ -250,14 +251,18 @@ static int save_prefs_internal(const char *base_sd_dir, int force) {
     if (!force && g_saved_rules_valid && memcmp(cur_rules, g_saved_rules, sizeof(cur_rules)) == 0) {
         return 1;
     }
+    char dir_path[384];
     char path[384];
     char tmp_path[392];
-    int n_path = snprintf(path, sizeof(path), "%s/save.bin", base_sd_dir);
-    int n_tmp = snprintf(tmp_path, sizeof(tmp_path), "%s/save.bin.tmp", base_sd_dir);
-    if (n_path <= 0 || (size_t)n_path >= sizeof(path) ||
+    int n_dir = snprintf(dir_path, sizeof(dir_path), "%s/save", base_sd_dir);
+    int n_path = snprintf(path, sizeof(path), "%s/save/save.bin", base_sd_dir);
+    int n_tmp = snprintf(tmp_path, sizeof(tmp_path), "%s/save/save.bin.tmp", base_sd_dir);
+    if (n_dir <= 0 || (size_t)n_dir >= sizeof(dir_path) ||
+        n_path <= 0 || (size_t)n_path >= sizeof(path) ||
         n_tmp <= 0 || (size_t)n_tmp >= sizeof(tmp_path)) {
         return 0;
     }
+    (void)mkdir(dir_path, 0755);
     FILE *fp = fopen(tmp_path, "wb");
     if (fp == NULL) {
         return 0;
