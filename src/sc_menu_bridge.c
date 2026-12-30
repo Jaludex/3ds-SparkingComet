@@ -42,6 +42,10 @@ typedef struct ScSaveFileV1 {
 static int g_saved_rules_valid = 0;
 static int32_t g_saved_rules[6];
 static char g_save_dir[256] = "";
+static int g_cached_unlocks_valid = 0;
+static uint64_t g_cached_chara_bits[3] = { 0ull, 0ull, 0ull };
+static uint64_t g_cached_stage_bits = 0ull;
+static uint32_t g_cached_bgm_bits = 0x000FFFFFu;
 
 #define SC_MAX_CHARA_ID 161u
 #define SC_MAX_STAGE_ID 35u
@@ -166,6 +170,11 @@ void sc_menu_bridge_sync_unlocks(const char *base_sd_dir,
 
     uint32_t bgm_bits = 0x000FFFFFu; /* All 20 disc BGM slots selectable. */
 
+    memcpy(g_cached_chara_bits, chara_bits, sizeof(chara_bits));
+    g_cached_stage_bits = stage_bits;
+    g_cached_bgm_bits = bgm_bits;
+    g_cached_unlocks_valid = 1;
+
     memcpy(gSaveData + SC_SAVE_OFS_CHARABITS, chara_bits, sizeof(chara_bits));
     memcpy(gSaveData + SC_SAVE_OFS_STAGEBITS, &stage_bits, sizeof(stage_bits));
     memcpy(gSaveData + SC_SAVE_OFS_BGMBITS, &bgm_bits, sizeof(bgm_bits));
@@ -176,6 +185,15 @@ void sc_menu_bridge_sync_unlocks(const char *base_sd_dir,
     if (out_stages != NULL) {
         *out_stages = s_count;
     }
+}
+
+void sc_menu_bridge_apply_cached_unlocks(void) {
+    if (gSaveData == NULL || !g_cached_unlocks_valid) {
+        return;
+    }
+    memcpy(gSaveData + SC_SAVE_OFS_CHARABITS, g_cached_chara_bits, sizeof(g_cached_chara_bits));
+    memcpy(gSaveData + SC_SAVE_OFS_STAGEBITS, &g_cached_stage_bits, sizeof(g_cached_stage_bits));
+    memcpy(gSaveData + SC_SAVE_OFS_BGMBITS, &g_cached_bgm_bits, sizeof(g_cached_bgm_bits));
 }
 
 void sc_menu_bridge_set_save_dir(const char *base_sd_dir) {

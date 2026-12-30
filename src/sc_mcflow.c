@@ -1,9 +1,9 @@
 /*
  * Native 3DS McFlow implementation driving BT3's authentic Dialog_* UI (third_party/bt3/src/menu/dialog.c).
  *
- * Replaces PS2 Memory Card (PS2) slot checks with direct SDMC save.bin operations while preserving
+ * Replaces PS2 Memory Card (PS2) slot checks with direct SDMC save/save.bin operations while preserving
  * BT3's exact English prompt strings (from Dialog_GetTitleTable(), without "MEMORY CARD slot 1" headers),
- * Yes/No confirmation controls, SFX, and callback contract (McFlow_Start / McFlow_SetDoneCb / McFlow_Update).
+ * non-blocking busy-message staging, Yes/No confirmation controls, SFX, and callback contract.
  */
 
 #include <stddef.h>
@@ -20,7 +20,6 @@
 #define SC_DIALOG_RESULT_CANCEL (-1)
 
 /* Authentic English message indices inside Dialog_GetTitleTable() (0x1C2 sec 0 sub[11] part 6). */
-#define SC_MSG_NEW_GAME_LOST    3   /* "Current settings will be lost\nif you begin a new game. OK?" */
 #define SC_MSG_LOAD_LOST        4   /* "Current settings will be lost\nif you load this save data. OK?" */
 #define SC_MSG_CREATED_OK       11  /* "Save file successfully created." */
 #define SC_MSG_SAVE_ASK         13  /* "Save game data?" */
@@ -29,11 +28,18 @@
 #define SC_MSG_SAVE_FAIL        18  /* "Save failed..." */
 #define SC_MSG_LOAD_OK          21  /* "Load successful." */
 
+/* Clean 3DS-specific busy messages (replaces PS2 "Do not remove memory card (PS2)" wording). */
+#define SC_BUSY_CREATING        0
+#define SC_BUSY_SAVING          1
+#define SC_BUSY_LOADING         2
+
 #define SC_MCFLOW_MODE_SAVE     0
 #define SC_MCFLOW_MODE_LOAD     1
 #define SC_MCFLOW_MODE_NEW_SAVE 3
 #define SC_MCFLOW_MODE_SAVE_ALT 4
 
+#define SC_BUSY_PRE_IO_FRAMES   10
+#define SC_BUSY_POST_IO_FRAMES  22
 #define SC_NOTICE_MIN_FRAMES    12
 #define SC_NOTICE_AUTO_FRAMES   50
 
@@ -60,46 +66,88 @@ extern void Snd_PlaySe(uint32_t mask, int32_t id);
 extern uint8_t gPad[];
 #define SC_PAD0_PRESSED() (*(const uint32_t *)(const void *)(gPad + 0x18Cu))
 
+/* Small in-RAM BT3 UTF-16LE message table (same layout as Dialog_GetTitleTable()). */
+static uint32_t g_busy_msg_tbl[128];
+static int g_busy_msg_ready = 0;
+
+static void mcf_build_busy_table(void) {
+    if (g_busy_msg_ready) {
+        return;
+    }
+    static const char *const k_msgs[3] = {
+        "Creating save data...\nPlease do not power off.",
+        "Saving data...\nPlease do not power off.",
+        "Loading data...\nPlease wait."
+    };
+    memset(g_busy_msg_tbl, 0, sizeof(g_busy_msg_tbl));
+    g_busy_msg_tbl[0] = 3u;
+    uint32_t byte_ofs = 4u * 4u; /* header: count + 3 offsets */
+    uint8_t *base = (uint8_t *)g_busy_msg_tbl;
+    for (uint32_t i = 0u; i < 3u; ++i) {
+        byte_ofs = (byte_ofs + 3u) & ~3u;
+        g_busy_msg_tbl[i + 1u] = byte_ofs;
+        uint16_t *dst = (uint16_t *)(void *)(base + byte_ofs);
+        uint32_t pos = 0u;
+        dst[pos++] = 0xFEFFu;
+        for (const char *s = k_msgs[i]; *s != '\0'; ++s) {
+            dst[pos++] = (uint16_t)(unsigned char)(*s);
+        }
+        dst[pos++] = 0x0000u;
+        byte_ofs += pos * 2u;
+    }
+    g_busy_msg_ready = 1;
+}
+
 typedef enum ScMcFlowState {
     SC_MCF_IDLE = 0,
     SC_MCF_START_DEFERRED = 1,
     SC_MCF_ASK_WAIT = 2,
     SC_MCF_ASK_DELAY = 3,
-    SC_MCF_NOTICE_WAIT = 4,
-    SC_MCF_CLOSING = 5
+    SC_MCF_BUSY_PRE_IO = 4,
+    SC_MCF_BUSY_POST_IO = 5,
+    SC_MCF_NOTICE_WAIT = 6,
+    SC_MCF_CLOSING = 7
 } ScMcFlowState;
 
 static struct {
     int inited;
     ScMcFlowState state;
     int32_t mode;
-    int32_t msg_idx;
     int32_t pending_cb; /* 0 = done, 1 = cancelled */
+    int32_t done_msg;
     int32_t timer;
     ScMcFlowCb done_cb[4];
     void *done_arg[4];
 } g_mcf;
 
-static void mcf_configure_dialog(int32_t msg_idx, int32_t choices, int32_t cursor) {
-    uint32_t *tbl = Dialog_GetTitleTable();
-    Dialog_SetLayout(0); /* Centered single message without "MEMORY CARD slot 1" PS2 header */
+static void mcf_show_bt3_msg(int32_t msg_idx, int32_t choices, int32_t cursor) {
+    Dialog_SetLayout(0); /* Centered single message without PS2 "MEMORY CARD slot 1" header */
     Dialog_SetTitle(-1);
-    Dialog_SetMsgTable(tbl);
+    Dialog_SetMsgTable(Dialog_GetTitleTable());
     Dialog_SetMsg(msg_idx);
     Dialog_SetChoices(choices);
     if (choices) {
         Dialog_SetCursor(cursor);
     }
-    g_mcf.msg_idx = msg_idx;
+}
+
+static void mcf_show_busy_msg(int32_t busy_idx) {
+    mcf_build_busy_table();
+    Dialog_SetLayout(0);
+    Dialog_SetTitle(-1);
+    Dialog_SetMsgTable(g_busy_msg_tbl);
+    Dialog_SetMsg(busy_idx);
+    Dialog_SetChoices(0);
 }
 
 static int mcf_perform_new_save(void) {
     const char *dir = sc_menu_bridge_get_save_dir();
     if (gSaveData != NULL) {
         Save_SetDefaults(gSaveData);
+        /* O(1) RAM copy of boot-scanned unlocks (zero SD directory scan, zero audio stutter). */
+        sc_menu_bridge_apply_cached_unlocks();
     }
     if (dir != NULL && dir[0] != '\0') {
-        sc_menu_bridge_sync_unlocks(dir, NULL, NULL);
         return sc_menu_bridge_force_save(dir);
     }
     return 0;
@@ -121,6 +169,16 @@ static int mcf_perform_load(void) {
     return 0;
 }
 
+static int32_t mcf_busy_idx_for_mode(int32_t mode) {
+    if (mode == SC_MCFLOW_MODE_NEW_SAVE) {
+        return SC_BUSY_CREATING;
+    }
+    if (mode == SC_MCFLOW_MODE_LOAD) {
+        return SC_BUSY_LOADING;
+    }
+    return SC_BUSY_SAVING;
+}
+
 static void mcf_begin_deferred_flow(void) {
     const char *dir = sc_menu_bridge_get_save_dir();
     int exists = sc_menu_bridge_save_exists(dir);
@@ -128,27 +186,25 @@ static void mcf_begin_deferred_flow(void) {
     switch (g_mcf.mode) {
     case SC_MCFLOW_MODE_NEW_SAVE:
         if (exists) {
-            /* Existing save found: warn before overwriting (default cursor on No). */
-            mcf_configure_dialog(SC_MSG_NEW_GAME_LOST, 1, 1);
+            /* Existing save found: ask clearly before overwriting (default cursor on No). */
+            mcf_show_bt3_msg(SC_MSG_OVERWRITE_ASK, 1, 1);
             Dialog_Start(SC_DIALOG_CMD_OPEN);
             g_mcf.state = SC_MCF_ASK_WAIT;
         } else {
-            /* No save yet: create clean save immediately and show brief confirmation. */
-            int ok = mcf_perform_new_save();
-            mcf_configure_dialog(ok ? SC_MSG_CREATED_OK : SC_MSG_SAVE_FAIL, 0, 0);
+            /* No save yet: open "Creating save data..." first, then write save without stalling music. */
+            mcf_show_busy_msg(SC_BUSY_CREATING);
             Dialog_Start(SC_DIALOG_CMD_OPEN);
-            g_mcf.pending_cb = ok ? 0 : 1;
             g_mcf.timer = 0;
-            g_mcf.state = SC_MCF_NOTICE_WAIT;
+            g_mcf.state = SC_MCF_BUSY_PRE_IO;
         }
         break;
 
     case SC_MCFLOW_MODE_SAVE:
     case SC_MCFLOW_MODE_SAVE_ALT:
         if (exists) {
-            mcf_configure_dialog(SC_MSG_OVERWRITE_ASK, 1, 1);
+            mcf_show_bt3_msg(SC_MSG_OVERWRITE_ASK, 1, 1);
         } else {
-            mcf_configure_dialog(SC_MSG_SAVE_ASK, 1, 0);
+            mcf_show_bt3_msg(SC_MSG_SAVE_ASK, 1, 0);
         }
         Dialog_Start(SC_DIALOG_CMD_OPEN);
         g_mcf.state = SC_MCF_ASK_WAIT;
@@ -156,7 +212,7 @@ static void mcf_begin_deferred_flow(void) {
 
     case SC_MCFLOW_MODE_LOAD:
         if (exists) {
-            mcf_configure_dialog(SC_MSG_LOAD_LOST, 1, 1);
+            mcf_show_bt3_msg(SC_MSG_LOAD_LOST, 1, 1);
             Dialog_Start(SC_DIALOG_CMD_OPEN);
             g_mcf.state = SC_MCF_ASK_WAIT;
         } else {
@@ -169,7 +225,6 @@ static void mcf_begin_deferred_flow(void) {
         break;
 
     default:
-        /* Unsupported PS2-specific flow (e.g. Memory Card boot probe): complete cleanly. */
         g_mcf.pending_cb = 0;
         g_mcf.state = SC_MCF_IDLE;
         if (g_mcf.done_cb[0] != NULL) {
@@ -183,7 +238,6 @@ void McFlow_Init(int32_t unused) {
     (void)unused;
     memset(&g_mcf, 0, sizeof(g_mcf));
     g_mcf.inited = 1;
-    g_mcf.msg_idx = -1;
 }
 
 void McFlow_Term(void) {
@@ -200,6 +254,7 @@ void McFlow_SetDoneCb(int32_t idx, void *cb, void *arg) {
 void McFlow_Start(int32_t mode) {
     g_mcf.mode = mode;
     g_mcf.pending_cb = 1;
+    g_mcf.done_msg = SC_MSG_SAVE_OK;
     g_mcf.timer = 0;
     /* Defer opening until next McFlow_Update() so callers can register McFlow_SetDoneCb() right after Start(). */
     g_mcf.state = SC_MCF_START_DEFERRED;
@@ -221,12 +276,10 @@ int32_t McFlow_Update(void) {
     case SC_MCF_ASK_WAIT: {
         int32_t res = Dialog_Input(1);
         if (res == SC_DIALOG_RESULT_FIRST) {
-            /* User chose Yes: wait briefly for button ok flash animation before applying. */
             g_mcf.pending_cb = 0;
             g_mcf.timer = 10;
             g_mcf.state = SC_MCF_ASK_DELAY;
         } else if (res == SC_DIALOG_RESULT_SECOND || res == SC_DIALOG_RESULT_CANCEL) {
-            /* User chose No or pressed B: close dialog and invoke cancel callback. */
             g_mcf.pending_cb = 1;
             Dialog_SetChoices(0);
             Dialog_Start(SC_DIALOG_CMD_CLOSE);
@@ -237,22 +290,40 @@ int32_t McFlow_Update(void) {
 
     case SC_MCF_ASK_DELAY:
         if (--g_mcf.timer <= 0) {
-            int ok = 0;
-            int32_t done_msg = SC_MSG_SAVE_OK;
-            if (g_mcf.mode == SC_MCFLOW_MODE_NEW_SAVE) {
-                ok = mcf_perform_new_save();
-                done_msg = ok ? SC_MSG_CREATED_OK : SC_MSG_SAVE_FAIL;
-            } else if (g_mcf.mode == SC_MCFLOW_MODE_LOAD) {
-                ok = mcf_perform_load();
-                done_msg = ok ? SC_MSG_LOAD_OK : SC_MSG_SAVE_FAIL;
-            } else {
-                ok = mcf_perform_save();
-                done_msg = ok ? SC_MSG_SAVE_OK : SC_MSG_SAVE_FAIL;
+            mcf_show_busy_msg(mcf_busy_idx_for_mode(g_mcf.mode));
+            g_mcf.timer = 0;
+            g_mcf.state = SC_MCF_BUSY_PRE_IO;
+        }
+        break;
+
+    case SC_MCF_BUSY_PRE_IO:
+        /* Wait until the dialog is fully open and visible before performing the tiny 36-byte SD write. */
+        if (Dialog_IsOpen()) {
+            g_mcf.timer++;
+            if (g_mcf.timer >= SC_BUSY_PRE_IO_FRAMES) {
+                int ok = 0;
+                if (g_mcf.mode == SC_MCFLOW_MODE_NEW_SAVE) {
+                    ok = mcf_perform_new_save();
+                    g_mcf.done_msg = ok ? SC_MSG_CREATED_OK : SC_MSG_SAVE_FAIL;
+                } else if (g_mcf.mode == SC_MCFLOW_MODE_LOAD) {
+                    ok = mcf_perform_load();
+                    g_mcf.done_msg = ok ? SC_MSG_LOAD_OK : SC_MSG_SAVE_FAIL;
+                } else {
+                    ok = mcf_perform_save();
+                    g_mcf.done_msg = ok ? SC_MSG_SAVE_OK : SC_MSG_SAVE_FAIL;
+                }
+                g_mcf.pending_cb = ok ? 0 : 1;
+                g_mcf.timer = 0;
+                g_mcf.state = SC_MCF_BUSY_POST_IO;
             }
-            g_mcf.pending_cb = ok ? 0 : 1;
-            Dialog_SetChoices(0);
-            Dialog_SetMsg(done_msg);
-            g_mcf.msg_idx = done_msg;
+        }
+        break;
+
+    case SC_MCF_BUSY_POST_IO:
+        /* Keep "Creating save data..." legible briefly while music & animations run smoothly. */
+        g_mcf.timer++;
+        if (g_mcf.timer >= SC_BUSY_POST_IO_FRAMES) {
+            mcf_show_bt3_msg(g_mcf.done_msg, 0, 0);
             g_mcf.timer = 0;
             g_mcf.state = SC_MCF_NOTICE_WAIT;
         }

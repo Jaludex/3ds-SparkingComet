@@ -45,6 +45,9 @@ void sc_menu_bridge_sync_unlocks(const char *base_sd_dir,
                                  uint32_t *out_fighters,
                                  uint32_t *out_stages);
 
+/* Re-apply cached SDMC unlock bits to gSaveData in O(1) RAM time (0 SD I/O, audio-safe). */
+void sc_menu_bridge_apply_cached_unlocks(void);
+
 /* Load / persist DuelMenu rule preferences (gSaveData + 0x0C34) to <base_sd_dir>/save/save.bin. */
 void sc_menu_bridge_set_save_dir(const char *base_sd_dir);
 const char *sc_menu_bridge_get_save_dir(void);
