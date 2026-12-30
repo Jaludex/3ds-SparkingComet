@@ -670,7 +670,7 @@ int sc_scene_battle_run_standalone(const ScMatchConfig *cfg) {
     sc_vfs_set_root(SC_SIM_SD_DIR);
     sc_bt3_set_wide_factor(1.25f);
     sc_bt3_set_heap_size(20u * 1024u * 1024u);
-    sc_bt3_set_seed(0x12345678u);
+    sc_bt3_set_seed(g_sc_app.cap_enabled ? 0x12345678u : 0u);
     sc_scene_battle_attach_hooks();
 
     if (setjmp(g_sc_app.live_missing_jmp) != 0) {
@@ -698,7 +698,13 @@ int sc_scene_battle_run_standalone(const ScMatchConfig *cfg) {
     Save_Init();
     Job_Init();
     Vu0_Init();
-    Rand_SeedFloat(0.1234141f);
+    if (g_sc_app.cap_enabled) {
+        Rand_SeedFloat(0.1234141f);
+    } else {
+        uint64_t tk = (uint64_t)svcGetSystemTick() ^ (uint64_t)osGetTime();
+        uint32_t frac = (uint32_t)((tk ^ (tk >> 17)) & 0xFFFFFu);
+        Rand_SeedFloat(0.05f + ((float)frac / (float)0x100000u) * 0.90f);
+    }
     Rand_Init();
     Dma_InitBuffers();
     Dbg_Init();

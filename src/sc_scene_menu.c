@@ -308,12 +308,8 @@ void sc_scene_game_loop_run(void) {
     sc_vfs_set_root(SC_SIM_SD_DIR);
     sc_bt3_set_wide_factor(1.25f);
     sc_bt3_set_heap_size(20u * 1024u * 1024u);
-    /* Seed PRNG from hardware clock so Attract Demo rotates randomly across all 9 PS2 pairings. */
-    uint32_t boot_seed = (uint32_t)(svcGetSystemTick() ^ (uint64_t)osGetTime());
-    if (boot_seed == 0u) {
-        boot_seed = 0x12345678u;
-    }
-    sc_bt3_set_seed(boot_seed);
+    /* Use live 3DS hardware clock entropy for single-player menus/battles (matching PS2 Rand_Init). */
+    sc_bt3_set_seed(0u);
 
     Heap_Init();
     Gfx_Init();
@@ -327,7 +323,13 @@ void sc_scene_game_loop_run(void) {
     Save_Init();
     Job_Init();
     Vu0_Init();
-    Rand_SeedFloat(0.1234141f);
+    /* Seed both the VU0 float RNG (randf.c) and MT19937 (rand.c) from live 3DS hardware clock. */
+    {
+        uint64_t tk = (uint64_t)svcGetSystemTick() ^ (uint64_t)osGetTime();
+        uint32_t frac = (uint32_t)((tk ^ (tk >> 17)) & 0xFFFFFu);
+        float fseed = 0.05f + ((float)frac / (float)0x100000u) * 0.90f;
+        Rand_SeedFloat(fseed);
+    }
     Rand_Init();
     Dma_InitBuffers();
     Dbg_Init();
@@ -567,6 +569,9 @@ void sc_scene_game_loop_run(void) {
         if (g_sc_app.uds_active) {
             sc_uds_fini(&g_sc_app.uds_ctx);
             g_sc_app.uds_active = 0;
+            /* Restore live hardware clock RNG when leaving deterministic UDS 2P lockstep. */
+            sc_bt3_set_seed(0u);
+            Rand_Init();
             sc_menu_bridge_set_boot_mode(38);
         } else if (was_demo) {
             /* Attract Demo always returns to Title Screen (mode 1). */
