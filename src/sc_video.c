@@ -156,10 +156,12 @@ int sc_video_play_file(const char *path, int skippable) {
     C3D_Mtx ortho;
     Mtx_OrthoTilt(&ortho, 0.0f, 400.0f, 240.0f, 0.0f, -1.0f, 1.0f, false);
 
+    /* tex3ds encodes PNGs top-to-bottom (row 0 in tile row 0), whereas PICA200 samples V=1 at tile
+     * row 0 and V=0 at the bottom tile row (where the 16-px black padding sits). */
     float u_max = (float)hdr.active_w / (float)hdr.tex_w;
-    float v_max = (float)hdr.active_h / (float)hdr.tex_h;
-    float v_top = (hdr.flags & SC_SCVD_FLAG_VFLIP) ? v_max : 0.0f;
-    float v_bot = (hdr.flags & SC_SCVD_FLAG_VFLIP) ? 0.0f : v_max;
+    float v_pad = 1.0f - ((float)hdr.active_h / (float)hdr.tex_h);
+    float v_top = (hdr.flags & SC_SCVD_FLAG_VFLIP) ? v_pad : 1.0f;
+    float v_bot = (hdr.flags & SC_SCVD_FLAG_VFLIP) ? 1.0f : v_pad;
 
     /* Pre-fill both audio halves and anchor wall clock to playback start. */
     if (audio_active) {
