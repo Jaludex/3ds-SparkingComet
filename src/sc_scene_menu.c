@@ -308,7 +308,12 @@ void sc_scene_game_loop_run(void) {
     sc_vfs_set_root(SC_SIM_SD_DIR);
     sc_bt3_set_wide_factor(1.25f);
     sc_bt3_set_heap_size(20u * 1024u * 1024u);
-    sc_bt3_set_seed(0x12345678u);
+    /* Seed PRNG from hardware clock so Attract Demo rotates randomly across all 9 PS2 pairings. */
+    uint32_t boot_seed = (uint32_t)(svcGetSystemTick() ^ (uint64_t)osGetTime());
+    if (boot_seed == 0u) {
+        boot_seed = 0x12345678u;
+    }
+    sc_bt3_set_seed(boot_seed);
 
     Heap_Init();
     Gfx_Init();

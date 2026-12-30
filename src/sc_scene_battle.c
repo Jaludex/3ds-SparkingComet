@@ -406,10 +406,11 @@ static int32_t live_frame_hook(void) {
     }
 
     int32_t seq_now = (gBtlSeq != NULL) ? gBtlSeq->state : -1;
+    int is_demo_mode = (Battle_GetMode() == 7);
     if (!burst_active && stage_ready) {
-        if (sc_renderer_bt3_hud_ready() && gHud != NULL && seq_now >= 2) {
+        if (sc_renderer_bt3_hud_ready() && gHud != NULL && (seq_now >= 2 || is_demo_mode)) {
             sc_renderer_draw_bt3_native_hud();
-        } else if (g_sc_app.hud_ok && seq_now >= 2 && seq_now <= 4) {
+        } else if (g_sc_app.hud_ok && seq_now >= 2 && seq_now <= 4 && !is_demo_mode) {
             ScHudState hud;
             memset(&hud, 0, sizeof(hud));
             hud.visible = 1u;
