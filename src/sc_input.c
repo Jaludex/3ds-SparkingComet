@@ -857,12 +857,17 @@ static uint32_t get_menu_bottom_buttons(ScMenuBottomScreen screen, const ScMenuB
         { 166u,  66u, 134u, 56u, SC_PS2_TRIANGLE, "BACK",    "B", 0 },
         {  60u, 134u, 200u, 50u, SC_PS2_START,    "RESUME BATTLE", "START", 1 },
     };
+    static const ScMenuBotBtn k_main[2] = {
+        {  20u, 88u, 134u, 62u, SC_PS2_CROSS,    "CONFIRM", "A", 1 },
+        { 166u, 88u, 134u, 62u, SC_PS2_TRIANGLE, "BACK",    "B", 0 },
+    };
     static const ScMenuBotBtn k_demo[1] = {
         { 36u, 86u, 248u, 64u, SC_PS2_START, "RETURN TO TITLE", "ANY BUTTON", 1 },
     };
 
     switch (screen) {
     case SC_MENU_BOT_TITLE:   *out_btns = k_title;   return 1u;
+    case SC_MENU_BOT_MAIN:    *out_btns = k_main;    return 2u;
     case SC_MENU_BOT_DUEL:    *out_btns = k_duel;    return 3u;
     case SC_MENU_BOT_CHARSEL: *out_btns = k_charsel; return 2u;
     case SC_MENU_BOT_LOADING: *out_btns = k_loading; return 1u;
@@ -1184,7 +1189,8 @@ void sc_input_draw_menu_bottom(ScMenuBottomScreen screen, uint32_t pressed_btn_m
             fill_rect_bottom(fb, fmt, 0u, 0u, SC_BOTTOM_SCREEN_W, 1u, 0xFFF0A0u);
 
             const char *title = "DUEL MENU";
-            if (screen == SC_MENU_BOT_CHARSEL)      title = "FIGHTER & STAGE SELECT";
+            if (screen == SC_MENU_BOT_MAIN)         title = "MAIN MENU";
+            else if (screen == SC_MENU_BOT_CHARSEL) title = "FIGHTER & STAGE SELECT";
             else if (screen == SC_MENU_BOT_LOADING) title = "NOW LOADING...";
             else if (screen == SC_MENU_BOT_PAUSE)   title = "BATTLE MENU";
             else if (screen == SC_MENU_BOT_DEMO)    title = "ATTRACT DEMO";
@@ -1194,7 +1200,9 @@ void sc_input_draw_menu_bottom(ScMenuBottomScreen screen, uint32_t pressed_btn_m
             fill_rect_bottom(fb, fmt, 0u, 214u, SC_BOTTOM_SCREEN_W, 26u, 0x0A1E4Cu);
             fill_rect_bottom(fb, fmt, 0u, 214u, SC_BOTTOM_SCREEN_W, 2u, 0x62B8FCu);
             const char *hint = "D-PAD / C-PAD: MOVE   A: OK   B: BACK";
-            if (screen == SC_MENU_BOT_LOADING) {
+            if (screen == SC_MENU_BOT_MAIN) {
+                hint = "D-PAD / C-PAD: SELECT   A: ENTER   B: TITLE";
+            } else if (screen == SC_MENU_BOT_LOADING) {
                 hint = "Y:ATK  X:KI  B:DSH  A:GRD  L:CHG  R:UP";
             } else if (screen == SC_MENU_BOT_PAUSE) {
                 hint = "D-PAD: MOVE   A: OK   B: BACK   START: RESUME";

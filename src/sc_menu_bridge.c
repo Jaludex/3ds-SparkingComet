@@ -56,6 +56,7 @@ int32_t Sc_MenuModeEnabled(int32_t mode) {
     switch (mode) {
     case 1:  /* Title Screen (title.c) */
     case 2:  /* Opening Movie (sc_video.c) */
+    case 4:  /* Main Menu (main_menu.c) */
     case 38: /* DuelMenu (duel_menu.c) */
     case 39: /* CharSel  (char_select.c) */
     case 40: /* TeamSel  (team_select.c) */
@@ -362,24 +363,23 @@ void sc_menu_bridge_get_selection(ScMenuBattleSelection *out) {
 
 /* ---- Weak fallback stubs for Progress_Main modes not yet imported ---- */
 
-static void fallback_return_to_duel(void) {
+static void fallback_return_to_main(void) {
     if (gProgress != NULL) {
-        int32_t mode = 38;
+        int32_t mode = 4;
         memcpy(gProgress + SC_PROG_OFS_MODE, &mode, sizeof(mode));
     }
 }
 
 __attribute__((weak)) void FirstRun_Main(void) {}
-__attribute__((weak)) void Movie_PlayOpening(void) { fallback_return_to_duel(); }
-__attribute__((weak)) int32_t MainMenu_Run(int32_t section) { (void)section; fallback_return_to_duel(); return 1; }
-__attribute__((weak)) int32_t Hist_Main(void) { fallback_return_to_duel(); return 0; }
-__attribute__((weak)) int32_t Ub_Main(void) { fallback_return_to_duel(); return 0; }
-__attribute__((weak)) int32_t Tour_Main(void) { fallback_return_to_duel(); return 0; }
-__attribute__((weak)) int32_t TrainMode_Main(void) { fallback_return_to_duel(); return 0; }
-__attribute__((weak)) void EvoMode_Main(void) { fallback_return_to_duel(); }
-__attribute__((weak)) int32_t Dc_Main(void) { fallback_return_to_duel(); return 0; }
-__attribute__((weak)) void CharRefMode_Main(void) { fallback_return_to_duel(); }
-__attribute__((weak)) void OptMode_Main(void) { fallback_return_to_duel(); }
+__attribute__((weak)) void Movie_PlayOpening(void) { fallback_return_to_main(); }
+__attribute__((weak)) int32_t Hist_Main(void) { fallback_return_to_main(); return 0; }
+__attribute__((weak)) int32_t Ub_Main(void) { fallback_return_to_main(); return 0; }
+__attribute__((weak)) int32_t Tour_Main(void) { fallback_return_to_main(); return 0; }
+__attribute__((weak)) int32_t TrainMode_Main(void) { fallback_return_to_main(); return 0; }
+__attribute__((weak)) void EvoMode_Main(void) { fallback_return_to_main(); }
+__attribute__((weak)) int32_t Dc_Main(void) { fallback_return_to_main(); return 0; }
+__attribute__((weak)) void CharRefMode_Main(void) { fallback_return_to_main(); }
+__attribute__((weak)) void OptMode_Main(void) { fallback_return_to_main(); }
 
 /* Weak fallback stubs for McFlow_* (overridden by src/sc_mcflow.c on 3DS). */
 __attribute__((weak)) void McFlow_Init(int32_t unused) { (void)unused; }
