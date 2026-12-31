@@ -91,6 +91,13 @@ class CookCiaTests(unittest.TestCase):
                 with self.assertRaises(RuntimeError):
                     cook_cia.build_user_cia(pathlib.Path(tmp) / "x.iso", pathlib.Path(tmp) / "out.cia")
 
+    def test_cook_video_uses_find_bundled_tool_ffmpeg(self) -> None:
+        import cook_video
+
+        with mock.patch.object(cook_cia, "find_bundled_tool", return_value="/bundle/bin/ffmpeg") as m:
+            self.assertEqual(cook_video._find_ffmpeg(), "/bundle/bin/ffmpeg")
+        m.assert_called_once_with("ffmpeg")
+
     def test_cook_scdb_packs_header_payload_and_crc(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             td = pathlib.Path(tmp)

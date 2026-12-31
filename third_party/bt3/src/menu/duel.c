@@ -51,6 +51,15 @@ s32 Duel_Main(void) {
                 Adx_StopAll();
                 bgm = 0;
                 gProgress->mode = 38;
+#ifdef __3DS__
+                {
+                    extern s32 Sc_UdsCharSelMode(void);
+                    if (Sc_UdsCharSelMode() != 0) {
+                        /* Exit Progress_Main cleanly with g_sel.valid == 0 on UDS CharSel cancel. */
+                        done = 1;
+                    }
+                }
+#endif
             }
             break;
         case 40:

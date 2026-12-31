@@ -57,6 +57,10 @@ int main(void) {
     gfxInitDefault();
     gfxSet3D(false); /* Old 3DS target: 2D mono top screen only. */
     consoleInit(GFX_BOTTOM, NULL); /* Depthless bottom console. */
+    bool is_n3ds = false;
+    APT_CheckNew3DS(&is_n3ds);
+    g_sc_app.is_new_3ds = is_n3ds ? 1 : 0;
+    g_sc_app.high_visuals = g_sc_app.is_new_3ds;
 
     C3D_Init(SC_C3D_CMDBUF_BYTES);
 

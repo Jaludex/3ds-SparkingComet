@@ -27,6 +27,7 @@ typedef struct ScVfxStats {
 
 int sc_vfx_init(void);
 void sc_vfx_free(void);
+void sc_vfx_set_high_visuals(int enabled);
 
 int sc_vfx_burst_active(void);
 void sc_vfx_burst_release_idle(void);

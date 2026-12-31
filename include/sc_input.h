@@ -180,7 +180,9 @@ typedef enum ScMenuBottomScreen {
     SC_MENU_BOT_LOADING   = 5,
     SC_MENU_BOT_PAUSE     = 6,
     SC_MENU_BOT_DEMO      = 7,
-    SC_MENU_BOT_MAIN      = 8
+    SC_MENU_BOT_TOUR      = 8,
+    SC_MENU_BOT_UB        = 9,
+    SC_MENU_BOT_MAIN      = 10
 } ScMenuBottomScreen;
 
 /* Hit-test touch (tx, ty) on a menu bottom screen; returns PS2 button mask (0 if none) and optional button bitmask. */
@@ -190,6 +192,7 @@ uint32_t sc_input_menu_touch_ps2_mask(ScMenuBottomScreen screen,
 
 /* Draw the BT3 menu-styled bottom screen (0 extra VRAM; only redraws when screen or pressed button changes). */
 void sc_input_draw_menu_bottom(ScMenuBottomScreen screen, uint32_t pressed_btn_mask, int force_redraw);
+void sc_input_set_visuals_mode_label(int high_visuals);
 
 /* Draw the boot loading screen with real progress bar (0..100%) on the bottom screen (0 extra VRAM). */
 void sc_input_draw_boot_loading(uint32_t percent, const char *stage_label);
@@ -199,14 +202,13 @@ void sc_input_apply_menu_bottom_fade(uint8_t r, uint8_t g, uint8_t b, uint8_t a)
 
 /* DS/3DS-style Local Wireless (nwm:UDS) lobby renderer on the bottom screen (0 extra VRAM). */
 typedef struct ScUdsLobbyView {
-    int mode;              /* 0=role select, 1=hosting/waiting, 2=scanning/join list, 3=connected ready */
+    int mode;              /* 0=role select, 1=hosting/waiting, 2=scanning/join list, 3=syncing post-CharSel */
     int cursor;            /* selected option/room index */
     int room_count;
     const char *room_names[4];
-    const char *fighter_name;
-    const char *stage_name;
     const char *status_line;
-    int can_start;         /* 1 when host can press A to launch match */
+    int is_host;           /* 1 for host, 0 for client (used in mode 3 sync screen) */
+    int peer_ready;        /* 1 when rival finished CharSel */
 } ScUdsLobbyView;
 
 void sc_input_draw_uds_lobby(const ScUdsLobbyView *view);

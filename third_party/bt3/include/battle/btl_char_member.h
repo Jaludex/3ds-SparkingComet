@@ -188,6 +188,7 @@ typedef struct BtlMemberHitFxReq {
     /* 0x20 */ s32 kind;       /* 0..13 */
     /* 0x24 */ s32 objId;
     /* 0x28 */ s32 unk28;      /* 0 */
+    /* 0x2C */ s32 unk2C;      /* tail padding matching EftImpactArg (0x30) */
 } BtlMemberHitFxReq;
 
 /* Register use: a0 chr, a1 member, a2 init, a3 variant, f12 healthPct. */
