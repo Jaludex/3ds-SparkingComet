@@ -90,6 +90,7 @@ Milestones follow a strict **kill-gate** discipline: each phase must pass its ob
    - [x] **Visuals (Attack Props / BtlObj):** Cook and render all 44 auxiliary 3D battle models (`BTL_FILE_OBJECT` `0x0D1C..0x0D47` — e.g. Dragon Fist dragon, Majin Buu chocolate candy)
    - [ ] **Visuals (3D `EftObj`):** Hook and cook effect-embedded 3D models (`EftObj_Create` `type == 1`) if any attack still needs them
    - [ ] **Visuals (Laser/Beam OT Zigzag):** Fix perspective warping on straight OT laser/beam `TRIANGLE_STRIP` effects in `src/sc_vfx.c` (pass `w = 1/Q` for PICA200 perspective-correct UV interpolation and defer `ST * inv_q` to `XYZ2`/`XYZF2`)
+   - [ ] **Bugfix (Visuals — Vegeta Scouter):** Investigate and fix visual glitches on Vegeta (Scouter)'s skin/model
 2. **Physical Hardware Kill Gates (Old 3DS / 2DS)** *(deferred until hardware is available)*
    - [ ] 10-match stress test + transformations + `.cia` install (FBI) on physical Old 3DS (`< 64 KiB` memory drift, 10 min continuous `ndsp` audio, `< 52 MiB` FCRAM, full-roster check)
    - [x] Verify `v0.2.3` multiplicative underwater filter (`GfxWater_Draw`) on physical Old 3DS *(confirmed looking good on physical Old 3DS)*
