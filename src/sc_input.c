@@ -951,6 +951,9 @@ static uint32_t get_menu_bottom_buttons(ScMenuBottomScreen screen, const ScMenuB
     static const ScMenuBotBtn k_demo[1] = {
         { 36u, 86u, 248u, 64u, SC_PS2_START, "RETURN TO TITLE", "ANY BUTTON", 1 },
     };
+    static const ScMenuBotBtn k_chrview[1] = {
+        { 56u, 86u, 208u, 64u, SC_PS2_TRIANGLE, "BACK TO LIST", "B", 0 },
+    };
 
     switch (screen) {
     case SC_MENU_BOT_TITLE:   *out_btns = k_title;   return 1u;
@@ -958,6 +961,8 @@ static uint32_t get_menu_bottom_buttons(ScMenuBottomScreen screen, const ScMenuB
     case SC_MENU_BOT_HISTORY:  *out_btns = k_main;    return 2u;
     case SC_MENU_BOT_TRAINING: *out_btns = k_main;    return 2u;
     case SC_MENU_BOT_OPTIONS:  *out_btns = k_main;    return 2u;
+    case SC_MENU_BOT_CHARREF:  *out_btns = k_main;    return 2u;
+    case SC_MENU_BOT_CHRVIEW:  *out_btns = k_chrview; return 1u;
     case SC_MENU_BOT_DUEL:     *out_btns = k_duel;    return 4u;
     case SC_MENU_BOT_CHARSEL: *out_btns = k_charsel; return 2u;
     case SC_MENU_BOT_TOUR:    *out_btns = k_charsel; return 2u;
@@ -1293,6 +1298,8 @@ void sc_input_draw_menu_bottom(ScMenuBottomScreen screen, uint32_t pressed_btn_m
             else if (screen == SC_MENU_BOT_HISTORY)  title = "DRAGON HISTORY";
             else if (screen == SC_MENU_BOT_TRAINING) title = "ULTIMATE TRAINING";
             else if (screen == SC_MENU_BOT_OPTIONS)  title = "OPTIONS";
+            else if (screen == SC_MENU_BOT_CHARREF)  title = "CHARACTER REFERENCE";
+            else if (screen == SC_MENU_BOT_CHRVIEW)  title = "3D MODEL VIEWER";
             else if (screen == SC_MENU_BOT_CHARSEL)  title = "FIGHTER & STAGE SELECT";
             else if (screen == SC_MENU_BOT_TOUR)    title = "WORLD TOURNAMENT";
             else if (screen == SC_MENU_BOT_UB)      title = "ULTIMATE BATTLE";
@@ -1308,8 +1315,10 @@ void sc_input_draw_menu_bottom(ScMenuBottomScreen screen, uint32_t pressed_btn_m
             if (screen == SC_MENU_BOT_MAIN) {
                 hint = "D-PAD / C-PAD: SELECT   A: ENTER   B: TITLE";
             } else if (screen == SC_MENU_BOT_HISTORY || screen == SC_MENU_BOT_TRAINING ||
-                       screen == SC_MENU_BOT_OPTIONS) {
+                       screen == SC_MENU_BOT_OPTIONS || screen == SC_MENU_BOT_CHARREF) {
                 hint = "D-PAD / C-PAD: SELECT   A: OK   B: BACK";
+            } else if (screen == SC_MENU_BOT_CHRVIEW) {
+                hint = "C-PAD/D-PAD: ROTATE   L/R: ZOOM   B: BACK";
             } else if (screen == SC_MENU_BOT_LOADING) {
                 hint = "Y:ATK  X:KI  B:DSH  A:GRD  L:CHG  R:UP";
             } else if (screen == SC_MENU_BOT_PAUSE) {

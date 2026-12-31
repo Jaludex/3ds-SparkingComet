@@ -102,14 +102,15 @@ Milestones follow a strict **kill-gate** discipline: each phase must pass its ob
    - [x] Review & integrate Windows Cooker fixes from collaborator PR *(merged in PR `#20`, `b6265da`)*
    - [x] Run local Linux `-m32` ASan/UBSan 1,800-frame real-ISO determinism check *(passed 2x 1,800 frames with 0 ASan errors and bit-identical `SHA-256=6f3c4884...`)*
 4. **Additional Game Modes**
-   - [ ] **Story Mode (*Dragon History*):** Port story mode progression *(currently in progress by Kiwiezz)*
-   - [ ] **Main Menu (`MainMenu_Run`, mode `4`):** Connect Title Screen to the authentic main mode selector *(currently in progress by Kiwiezz; temporary Title bottom-touch shortcuts auto-hide once enabled)*
+   - [x] **Story Mode (*Dragon History*):** Port story mode progression *(merged in PR `#37`)*
+   - [x] **Main Menu (`MainMenu_Run`, mode `4`):** Connect Title Screen to the authentic main mode selector *(merged in PR `#35`/`#36`)*
    - [x] **World Tournament (*Tenkaichi Budokai*, modes `33–35`):** Port `Tour_Main`, opening the possibility of `nwm:UDS` multiplayer brackets *(merged in PR `#30`)*
    - [x] **Ultimate Battle (*Mission 100*, *Sim Dragon*, *Survival*, *UBZ*, modes `13–30`):** Port `Ub_Main` *(merged in PR `#31`)*
-   - [ ] **Training Mode (`TrainMode_Main`, modes `44–45`):** Port practice mode (`training.c`) reusing `CharSel`
-   - [ ] **Options (`OptMode_Main`, mode `62`):** Port audio/control options (`option.c` / `option_mode.c`) persisted in `save.bin`
+   - [x] **Training Mode (`TrainMode_Main`, modes `44–45`):** Port practice mode (`training.c`) reusing `CharSel` *(merged in PR `#38`)*
+   - [x] **Options (`OptMode_Main`, mode `62`):** Port audio/control options (`option.c` / `option_mode.c`) persisted in `save.bin` *(merged in PR `#40`)*
    - [ ] **Evolution Z & Item Shop (`EvoMode_Main`, modes `48–50`):** Port Z-Item shop, fusion, and custom equipping (`evo_mode.c`, `evo_top.c`, `evo_z_1..3.c`, `shop.c`)
    - [ ] **Data Center & Replays (`Dc_Main`, modes `53–56`):** Port custom character passwords and battle replay menu (`dc*.c`, `replay_menu.c`)
-   - [ ] **Character Reference (`CharRefMode_Main`, mode `60`):** Port character encyclopedia/showcase (`char_reference.c`)
+   - [ ] **Character Reference (`CharRefMode_Main`, mode `60`):** Port character encyclopedia/showcase (`char_reference.c`) + 3D `ChrView` model viewer
    - [ ] **Dragon Balls / Shenron (`Shen_Main`, mode `70`):** Port Shenron wish screen
+   - [ ] **Authentic Unlock Progression + Konami Code (End-of-Port):** Switch `sc_menu_bridge_sync_unlocks()` / `sc_menu_bridge_apply_cached_unlocks()` from overwriting `gSaveData` bits (`=`) to masking (`&=`) so Story/Tournament/Shenron unlock progression works authentically by default, and add a Konami-code shortcut on Title/Main Menu calling `Save_UnlockAll(gSaveData)` (masked to cooked SD assets) for players who want the full roster immediately
    - [ ] **World Tournament `nwm:UDS` Multiplayer Brackets:** Wire `Sc_TourOnPvpMatchSetup` to `sc_uds` for multi-console wireless tournament play

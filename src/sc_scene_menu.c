@@ -25,6 +25,151 @@ static void apply_visuals_profile(void) {
 
 static uint32_t g_prev_duel_fx_touch = 0u;
 
+/* ---- Character Reference 3D Model Viewer (ChrView, mode 60) ---- */
+extern void *gChrView;
+extern void *gBtlCamView;
+extern int32_t ChrView_IsVisible(void);
+
+static ScFighterAsset g_cv_fighter;
+static int32_t        g_cv_chara = -1;
+static int32_t        g_cv_costume = -1;
+static ScStageAsset   g_cv_stage;
+static int            g_cv_stage_loaded = 0;
+static int            g_cv_stage_tried = 0;
+
+static int chrview_is_active(void) {
+    return (gChrView != NULL && ChrView_IsVisible() != 0);
+}
+
+static void chrview_release_fighter(void) {
+    if (g_cv_chara >= 0) {
+        C3D_FrameSync();
+        C3D_TexBind(0, NULL);
+        sc_fighter_free(&g_cv_fighter);
+        memset(&g_cv_fighter, 0, sizeof(g_cv_fighter));
+        g_cv_chara = -1;
+        g_cv_costume = -1;
+    }
+}
+
+static void chrview_release_all(void) {
+    chrview_release_fighter();
+    if (g_cv_stage_loaded) {
+        C3D_FrameSync();
+        C3D_TexBind(0, NULL);
+        sc_stage_free(&g_cv_stage);
+        memset(&g_cv_stage, 0, sizeof(g_cv_stage));
+        g_cv_stage_loaded = 0;
+    }
+    g_cv_stage_tried = 0;
+}
+
+static uint8_t clamp_stick_u8(int val) {
+    if (val < 0) return 0u;
+    if (val > 255) return 255u;
+    return (uint8_t)val;
+}
+
+static int chrview_render_frame(void) {
+    if (gChrView != NULL) {
+        /* Enable camera zoom range (3..100) in ChrView_SetupCamera so L/R zoom works on 3DS. */
+        int32_t zoom_on = 1;
+        memcpy((uint8_t *)gChrView + 0x38u, &zoom_on, sizeof(zoom_on));
+    }
+    if (!chrview_is_active()) {
+        if (g_cv_chara >= 0) {
+            chrview_release_fighter();
+        }
+        if (gChrView == NULL && (g_cv_stage_loaded || g_cv_stage_tried)) {
+            chrview_release_all();
+        }
+        return 0;
+    }
+    if (gBtlCamView == NULL) {
+        return 0;
+    }
+
+    const uint8_t *cv = (const uint8_t *)gChrView;
+    int32_t chara = -1;
+    int32_t costume = 0;
+    const uint8_t *cur_slot = NULL;
+    memcpy(&chara, cv + 0x10u, sizeof(chara));
+    memcpy(&costume, cv + 0x14u, sizeof(costume));
+    memcpy(&cur_slot, cv + 0x3Cu, sizeof(cur_slot));
+    int32_t oid = -1;
+    if (cur_slot != NULL) {
+        memcpy(&oid, cur_slot + 0x04u, sizeof(oid));
+    }
+
+    if (chara >= 0 && (g_cv_chara != chara || g_cv_costume != costume)) {
+        chrview_release_fighter();
+        /* Free transient 2D menu texture cache so ChrView 3D model + backdrop stay comfortably inside VRAM. */
+        sc_menu_gfx_clear_cache();
+        char p_geo[128], p_tex[128];
+        int ok = 0;
+        if (costume > 0) {
+            snprintf(p_geo, sizeof(p_geo), SC_BASE_SD_DIR "/fighter_%03d_c%d.scmdl", (int)chara, (int)costume);
+            snprintf(p_tex, sizeof(p_tex), SC_BASE_SD_DIR "/fighter_%03d_c%d.sctex", (int)chara, (int)costume);
+            ok = sc_fighter_load(p_geo, p_tex, &g_cv_fighter);
+        }
+        if (!ok) {
+            snprintf(p_geo, sizeof(p_geo), SC_BASE_SD_DIR "/fighter_%03d.scmdl", (int)chara);
+            snprintf(p_tex, sizeof(p_tex), SC_BASE_SD_DIR "/fighter_%03d.sctex", (int)chara);
+            ok = sc_fighter_load(p_geo, p_tex, &g_cv_fighter);
+        }
+        if (ok) {
+            g_cv_chara = chara;
+            g_cv_costume = costume;
+        }
+    }
+
+    if (!g_cv_stage_tried) {
+        g_cv_stage_tried = 1;
+        if (sc_stage_load(SC_BASE_SD_DIR "/stage_chrview.scstg",
+                          SC_BASE_SD_DIR "/stage_chrview.sctex",
+                          &g_cv_stage)) {
+            g_cv_stage_loaded = 1;
+        }
+    }
+
+    C3D_FrameBegin(C3D_FRAME_SYNCDRAW);
+    C3D_RenderTargetClear(g_sc_app.top_target, C3D_CLEAR_ALL, 0x3884DCFFu, 0);
+    C3D_FrameDrawOn(g_sc_app.top_target);
+
+    const uint8_t *view_bytes = (const uint8_t *)gBtlCamView;
+    const float *world2view = (const float *)(view_bytes + 0x040);
+    float screen_dist = *(const float *)(view_bytes + 0x234);
+    float aspect_y = *(const float *)(view_bytes + 0x23C);
+    float fovy = 2.0f * atanf(224.0f / ((screen_dist > 1.0f ? screen_dist : 433.0f) *
+                                        (aspect_y > 0.1f ? aspect_y : 1.166667f)));
+    if (fovy < 0.45f) fovy = 0.45f;
+    if (fovy > 1.40f) fovy = 1.40f;
+
+    C3D_Mtx proj_sky, proj_world, view_world, view_sky, mvp_sky, mvp_world;
+    Mtx_PerspTilt(&proj_sky, fovy, C3D_AspectRatioTop, 10.0f, 80000.0f, false);
+    Mtx_PerspTilt(&proj_world, fovy, C3D_AspectRatioTop, 1.5f, 12000.0f, false);
+    sc_ps2_mtx_to_c3d(world2view, &view_world);
+    view_sky = view_world;
+    view_sky.r[0].w = 0.0f;
+    view_sky.r[1].w = 0.0f;
+    view_sky.r[2].w = 0.0f;
+    Mtx_Multiply(&mvp_sky, &proj_sky, &view_sky);
+    Mtx_Multiply(&mvp_world, &proj_world, &view_world);
+
+    if (g_cv_stage_loaded) {
+        (void)sc_renderer_draw_stage_pass(&g_cv_stage, &mvp_sky, &mvp_world, &view_world, 0);
+    }
+    if (g_cv_chara >= 0 && oid >= 0) {
+        (void)sc_renderer_draw_fighter_live(&g_cv_fighter, oid, &mvp_world);
+    }
+    if (g_cv_stage_loaded) {
+        (void)sc_renderer_draw_stage_pass(&g_cv_stage, &mvp_sky, &mvp_world, &view_world, 1);
+    }
+
+    C3D_FrameEnd(0);
+    return 1;
+}
+
 static int menu_pad_hook(int32_t socket, uint8_t data[18]) {
     if (socket != 0) {
         return 0;
@@ -54,6 +199,8 @@ static int menu_pad_hook(int32_t socket, uint8_t data[18]) {
         bot_scr = SC_MENU_BOT_HISTORY;
     } else if (cur_mode == 44) {
         bot_scr = SC_MENU_BOT_TRAINING;
+    } else if (cur_mode == 60) {
+        bot_scr = chrview_is_active() ? SC_MENU_BOT_CHRVIEW : SC_MENU_BOT_CHARREF;
     } else if (cur_mode == 62) {
         bot_scr = SC_MENU_BOT_OPTIONS;
     } else if (cur_mode == 33 || cur_mode == 35) {
@@ -104,10 +251,34 @@ static int menu_pad_hook(int32_t socket, uint8_t data[18]) {
     if (k & SC_3DS_KEY_START)  held |= SC_PS2_START;
     if (k & SC_3DS_KEY_SELECT) held |= SC_PS2_SELECT;
 
-    if (in3ds.cpad_x < -45)      held |= SC_PS2_LEFT;
-    else if (in3ds.cpad_x > 45)  held |= SC_PS2_RIGHT;
-    if (in3ds.cpad_y > 45)       held |= SC_PS2_UP;
-    else if (in3ds.cpad_y < -45) held |= SC_PS2_DOWN;
+    if (chrview_is_active()) {
+        /* 3D Model Viewer: analog Circle Pad (or D-Pad) orbits yaw/pitch; L/R (or C-Stick) zooms. */
+        int lx = (int)SC_PS2_STICK_CENTER;
+        int ly = (int)SC_PS2_STICK_CENTER;
+        if (in3ds.cpad_x < -16 || in3ds.cpad_x > 16 || in3ds.cpad_y < -16 || in3ds.cpad_y > 16) {
+            lx = 128 + ((int)in3ds.cpad_x * 127) / 156;
+            ly = 128 - ((int)in3ds.cpad_y * 127) / 156;
+        } else {
+            if (k & SC_3DS_KEY_DLEFT)  lx = 28;
+            if (k & SC_3DS_KEY_DRIGHT) lx = 228;
+            if (k & SC_3DS_KEY_DUP)    ly = 28;
+            if (k & SC_3DS_KEY_DDOWN)  ly = 228;
+        }
+        int ry = (int)SC_PS2_STICK_CENTER;
+        if (k & SC_3DS_KEY_L)      ry = 28;  /* Zoom in */
+        else if (k & SC_3DS_KEY_R) ry = 228; /* Zoom out */
+        else if (in3ds.cstick_y < -16 || in3ds.cstick_y > 16) {
+            ry = 128 - ((int)in3ds.cstick_y * 127) / 146;
+        }
+        ps2.lx = clamp_stick_u8(lx);
+        ps2.ly = clamp_stick_u8(ly);
+        ps2.ry = clamp_stick_u8(ry);
+    } else {
+        if (in3ds.cpad_x < -45)      held |= SC_PS2_LEFT;
+        else if (in3ds.cpad_x > 45)  held |= SC_PS2_RIGHT;
+        if (in3ds.cpad_y > 45)       held |= SC_PS2_UP;
+        else if (in3ds.cpad_y < -45) held |= SC_PS2_DOWN;
+    }
 
     if (cur_mode == 38 && ((held & SC_PS2_SELECT) != 0u || (in3ds.keys_down & SC_3DS_KEY_SELECT) != 0u)) {
         g_sc_app.uds_lobby_requested = 1;
@@ -138,7 +309,9 @@ static void uds_poll_peer_ready_bg(void) {
 
 static int32_t menu_frame_hook(int32_t vsyncs) {
     (void)vsyncs;
-    sc_menu_gfx_render(g_sc_app.top_target);
+    if (!chrview_render_frame()) {
+        sc_menu_gfx_render(g_sc_app.top_target);
+    }
     g_sc_app.menu_frames++;
 
     sc_menu_gfx_begin_frame();
@@ -596,6 +769,7 @@ void sc_scene_game_loop_run(void) {
                 }
             }
             sc_menu_gfx_set_active(0);
+            chrview_release_all();
             sc_menu_gfx_clear_cache();
             sc_bt3_set_menu_frame_hook(NULL);
             sc_vfs_set_missing_hook(NULL);
@@ -620,6 +794,7 @@ void sc_scene_game_loop_run(void) {
         sc_vfs_set_async(0);
         sc_menu_gfx_set_vram_cap(0u);
         sc_menu_gfx_set_active(0);
+        chrview_release_all();
         sc_menu_gfx_clear_cache();
         sc_bt3_set_menu_frame_hook(NULL);
         sc_vfs_set_missing_hook(NULL);
