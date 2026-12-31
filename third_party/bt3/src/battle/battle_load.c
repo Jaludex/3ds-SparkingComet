@@ -369,6 +369,12 @@ s32 BtlLoad_StepObject(BtlJob *job) {
         case 0:
             gBtlLoadObj = BtlObj_Create(2, BtlRes_GetSlot(gBtlLoadHandle), 1);
             BtlObjAnim_PlayModel(BtlObj_Get(gBtlLoadObj), 0, 2);
+#ifdef __3DS__
+            {
+                extern void Sc_OnPartnerAttach(s32 side, s32 chara, s32 costume, s32 obj_id);
+                Sc_OnPartnerAttach(job->side, job->chara, job->animChara, gBtlLoadObj);
+            }
+#endif
             break;
         case BTL_JOB_KIND_OBJECT:
             gBtlLoadObj = BtlObj_Create(job->costume, BtlRes_GetSlot(gBtlLoadHandle), 1);
