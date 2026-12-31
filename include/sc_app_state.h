@@ -64,6 +64,7 @@ extern void BattleSetup_SetMember(int32_t side_no, int32_t idx, int32_t chara, i
                                   int32_t variant, int32_t cpu_level, float health, void *items);
 extern void BattleSetup_Finish(void);
 extern int32_t Battle_GetMode(void);
+extern int32_t Battle_GetScript(void);
 extern int32_t Battle_Main(void);
 extern int32_t Progress_Main(int32_t arg);
 extern void *gDuelMenu;

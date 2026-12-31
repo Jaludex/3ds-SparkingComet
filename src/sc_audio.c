@@ -586,7 +586,7 @@ int sc_audio_run_stress_test(const ScAudioBank *bank,
 #include <math.h>
 
 #define SC_ADX_NDSP_BASE_CH   12
-#define SC_ADX_MAX_PACKS      2u
+#define SC_ADX_MAX_PACKS      4u
 #define SC_ADX_BUF_FRAMES     4096u  /* 170 ms per double-buffer half at 24 kHz */
 #define SC_ADX_IO_CHUNK_BLKS  128u   /* 128 * 36 B = 4608 B -> 4096 stereo frames per SD read */
 #define SC_ADX_IO_CHUNK_BYTES (SC_ADX_IO_CHUNK_BLKS * 36u)

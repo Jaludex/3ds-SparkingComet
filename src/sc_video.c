@@ -307,3 +307,10 @@ void Movie_PlayOpening(void) {
         longjmp(g_sc_app.menu_exit_jmp, 1);
     }
 }
+
+void Movie_PlayEnding(void) {
+    int rc = sc_video_play_file(SC_BASE_SD_DIR "/ending.scvid", 1);
+    if (rc < 0) {
+        longjmp(g_sc_app.menu_exit_jmp, 1);
+    }
+}

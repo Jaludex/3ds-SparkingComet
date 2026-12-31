@@ -1094,6 +1094,10 @@ __attribute__((weak)) void Sc_OnBattleSetupMember(int32_t side_no, int32_t idx, 
 }
 __attribute__((weak)) void Sc_LoadingBegin(void) {}
 __attribute__((weak)) void Sc_LoadingEnd(void) {}
+__attribute__((weak)) void Sc_OnStoryScriptLoaded(int32_t stage, int32_t c0, int32_t cost0,
+                                                  int32_t c1, int32_t cost1) {
+    (void)stage; (void)c0; (void)cost0; (void)c1; (void)cost1;
+}
 
 /* ---- Unreferenced PS2 SDK / CRI middleware table-entry placeholders ---- */
 

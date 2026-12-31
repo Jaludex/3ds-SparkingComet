@@ -562,10 +562,10 @@ def cook_adx_voice_pack(
     fids: set[int] = set()
     if include_menu_and_stream_se:
         # USA default language (SaveData.flags bit 0 = 1 -> English = base + VOICE_LANG2_OFFSET 0x55C).
-        fids.update(range(0x85C7 + 0x55C, 0x8620 + 0x55C))  # DuelMenu voices (EN: 0x8B23..0x8B7C)
-        fids.update(range(0x86F9 + 0x55C, 0x8750 + 0x55C))  # Title Screen voices (EN: 0x8C55..0x8CAC)
+        fids.update(range(0x83B4 + 0x55C, 0x8750 + 0x55C))  # All EN menu/story/narrator/duel/title voices
         fids.update(range(0x8C00, 0x8D4E))                  # StreamSe (battle explosions / cinematic SE)
         fids.update(range(0x10B6C, 0x10BA4))                # Announcer EN ("FIGHT!", "K.O.!", "YOU WIN!")
+        fids.update(range(0x10BC4, 0x10BE8))                # Story/menu StreamSe (jingles, ambient wind)
     for cid in fighter_ids:
         base = voice_base + cid * 100
         fids.update(range(base, base + 100))

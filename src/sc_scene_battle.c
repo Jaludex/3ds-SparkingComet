@@ -613,6 +613,22 @@ void Sc_LoadingEnd(void) {
     g_sc_app.drawn_touch_mask = 0u;
 }
 
+void Sc_OnStoryScriptLoaded(int32_t stage, int32_t c0, int32_t cost0,
+                            int32_t c1, int32_t cost1) {
+    ScMatchConfig cfg;
+    memset(&cfg, 0, sizeof(cfg));
+    cfg.stage_id   = (uint16_t)(stage >= 0 ? stage : 0);
+    cfg.chara[0]   = (uint16_t)(c0 >= 0 ? c0 : 0);
+    cfg.chara[1]   = (uint16_t)(c1 >= 0 ? c1 : 1);
+    cfg.costume[0] = (uint8_t)(cost0 >= 0 ? cost0 : 0);
+    cfg.costume[1] = (uint8_t)(cost1 >= 0 ? cost1 : 0);
+    if (!sc_assets_load_match(&cfg)) {
+        g_sc_app.live_missing_pt = -1;
+        g_sc_app.live_missing_id = stage;
+        longjmp(g_sc_app.live_missing_jmp, 1);
+    }
+}
+
 int sc_scene_battle_is_loading_active(void) {
     return g_loading_active;
 }

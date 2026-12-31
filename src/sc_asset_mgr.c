@@ -72,6 +72,8 @@ int sc_assets_init_audio(void) {
         (void)sc_adx_init(SC_BASE_SD_DIR "/voices_en.scvpk");
         sc_input_draw_boot_loading(51u, "INDEXING BGM PACK...");
         (void)sc_adx_add_pack(SC_BASE_SD_DIR "/bgm.scvpk");
+        /* Optional story/menu voice add-on pack (if installed alongside an older voices_en.scvpk). */
+        (void)sc_adx_add_pack(SC_BASE_SD_DIR "/voices_story_en.scvpk");
     }
     return g_audio_ok;
 }

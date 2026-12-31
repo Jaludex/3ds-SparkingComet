@@ -868,6 +868,7 @@ static uint32_t get_menu_bottom_buttons(ScMenuBottomScreen screen, const ScMenuB
     switch (screen) {
     case SC_MENU_BOT_TITLE:   *out_btns = k_title;   return 1u;
     case SC_MENU_BOT_MAIN:    *out_btns = k_main;    return 2u;
+    case SC_MENU_BOT_HISTORY: *out_btns = k_main;    return 2u;
     case SC_MENU_BOT_DUEL:    *out_btns = k_duel;    return 3u;
     case SC_MENU_BOT_CHARSEL: *out_btns = k_charsel; return 2u;
     case SC_MENU_BOT_LOADING: *out_btns = k_loading; return 1u;
@@ -1190,6 +1191,7 @@ void sc_input_draw_menu_bottom(ScMenuBottomScreen screen, uint32_t pressed_btn_m
 
             const char *title = "DUEL MENU";
             if (screen == SC_MENU_BOT_MAIN)         title = "MAIN MENU";
+            else if (screen == SC_MENU_BOT_HISTORY) title = "DRAGON HISTORY";
             else if (screen == SC_MENU_BOT_CHARSEL) title = "FIGHTER & STAGE SELECT";
             else if (screen == SC_MENU_BOT_LOADING) title = "NOW LOADING...";
             else if (screen == SC_MENU_BOT_PAUSE)   title = "BATTLE MENU";
@@ -1202,6 +1204,8 @@ void sc_input_draw_menu_bottom(ScMenuBottomScreen screen, uint32_t pressed_btn_m
             const char *hint = "D-PAD / C-PAD: MOVE   A: OK   B: BACK";
             if (screen == SC_MENU_BOT_MAIN) {
                 hint = "D-PAD / C-PAD: SELECT   A: ENTER   B: TITLE";
+            } else if (screen == SC_MENU_BOT_HISTORY) {
+                hint = "D-PAD / C-PAD: SELECT   A: OK   B: BACK";
             } else if (screen == SC_MENU_BOT_LOADING) {
                 hint = "Y:ATK  X:KI  B:DSH  A:GRD  L:CHG  R:UP";
             } else if (screen == SC_MENU_BOT_PAUSE) {

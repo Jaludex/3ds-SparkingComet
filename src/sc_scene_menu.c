@@ -32,12 +32,14 @@ static int menu_pad_hook(int32_t socket, uint8_t data[18]) {
     /* Dual-screen BT3 menu bottom UI + touch shortcuts matching the active screen. */
     int32_t cur_mode = sc_menu_bridge_get_mode();
     ScMenuBottomScreen bot_scr = SC_MENU_BOT_DUEL;
-    if (gLogo != NULL || cur_mode == 0 || cur_mode == 2) {
+    if (gLogo != NULL || cur_mode == 0 || cur_mode == 2 || cur_mode == 3) {
         bot_scr = SC_MENU_BOT_PORT_INFO;
     } else if (cur_mode == 1) {
         bot_scr = g_sc_title_copyright_phase ? SC_MENU_BOT_PORT_INFO : SC_MENU_BOT_TITLE;
     } else if (cur_mode == 4) {
         bot_scr = SC_MENU_BOT_MAIN;
+    } else if (cur_mode >= 6 && cur_mode <= 10) {
+        bot_scr = SC_MENU_BOT_HISTORY;
     } else if (cur_mode == 39 || cur_mode == 40) {
         bot_scr = SC_MENU_BOT_CHARSEL;
     }
@@ -462,6 +464,7 @@ void sc_scene_game_loop_run(void) {
         g_sc_app.uds_active = 0;
 
         volatile int was_demo = 0;
+        volatile int was_story = 0;
         if (g_sc_app.uds_lobby_requested) {
             g_sc_app.uds_lobby_requested = 0;
             if (!sc_scene_uds_lobby_run(&cfg, &uds_hs)) {
@@ -495,6 +498,10 @@ void sc_scene_game_loop_run(void) {
             sc_lockstep_init(&g_sc_app.uds_peer, g_sc_app.uds_is_host, uds_hs.frame_delay,
                              sc_uds_as_transport(&g_sc_app.uds_ctx));
             g_sc_app.uds_active = 1;
+        } else if (Battle_GetScript() >= 0) {
+            /* Dragon History battle: the .gsc script runs action 1000 inside Load_RunBlocking()
+             * and invokes Sc_OnStoryScriptLoaded() with the exact stage & lead fighters. */
+            was_story = 1;
         } else {
             /* 2. Load cooked 3D models/costumes/stage for what CharSel_Run or Demo_SetupBattle wrote. */
             ScMenuBattleSelection sel;
@@ -559,7 +566,7 @@ void sc_scene_game_loop_run(void) {
                     fclose(tfp);
                 }
             }
-            sc_menu_bridge_set_boot_mode(was_demo ? 1 : 39);
+            sc_menu_bridge_set_boot_mode(was_demo ? 1 : (was_story ? 7 : 39));
         } else {
             Battle_Main();
         }
@@ -580,8 +587,8 @@ void sc_scene_game_loop_run(void) {
             /* Attract Demo always returns to Title Screen (mode 1). */
             sc_menu_bridge_set_boot_mode(1);
         } else if (g_sc_app.live_user_quit) {
-            /* START+SELECT quick-exit returns to CharSel (mode 39) rather than quitting the app. */
-            sc_menu_bridge_set_boot_mode(39);
+            /* START+SELECT quick-exit returns to ModeMenu (mode 7) for Story or CharSel (mode 39) for Duel. */
+            sc_menu_bridge_set_boot_mode(was_story ? 7 : 39);
         }
     }
 
