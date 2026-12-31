@@ -13,9 +13,10 @@ extern uint8_t *gProgress;
 extern uint8_t *gSaveData;
 
 /* gProgress offsets from third_party/bt3/include/menu/overlay_common.h & ub.h */
-#define SC_PROG_OFS_FLAGS   0x014u
-#define SC_PROG_OFS_MODE    0x018u
-#define SC_PROG_OFS_UBFLAGS 0x684u /* UB_DISC_0 (1) | UB_DISC_1 (2) */
+#define SC_PROG_OFS_FLAGS      0x014u
+#define SC_PROG_OFS_MODE       0x018u
+#define SC_PROG_OFS_UBFLAGS    0x684u /* UB_DISC_0 (1) | UB_DISC_1 (2) */
+#define SC_PROG_OFS_TRAINFLAGS 0x7D4u /* MenuProgressTrain.flags (MPTRAIN_*) */
 #define SC_MPROG_FIRST_RUN  0x40
 #define SC_UB_DISC_ALL      0x03   /* Unlock Disc Fusion (UBZ / Ranking) on 3DS without PS2 DVD swap. */
 
@@ -161,6 +162,8 @@ int32_t Sc_MenuModeEnabled(int32_t mode) {
     case 39: /* CharSel  (char_select.c) */
     case 40: /* TeamSel  (team_select.c) */
     case 41: /* Duel_Mode41 (duel.c) */
+    case 44: /* Ultimate Training Menu (training.c) */
+    case 45: /* Ultimate Training CharSel (CharSel_Run(2)) */
         return 1;
     default:
         return 0;
@@ -199,6 +202,14 @@ void sc_menu_bridge_set_first_run(int enable) {
         flags &= ~SC_MPROG_FIRST_RUN;
     }
     memcpy(gProgress + SC_PROG_OFS_FLAGS, &flags, sizeof(flags));
+}
+
+void sc_menu_bridge_clear_train_session(void) {
+    if (gProgress == NULL) {
+        return;
+    }
+    int32_t zero = 0;
+    memcpy(gProgress + SC_PROG_OFS_TRAINFLAGS, &zero, sizeof(zero));
 }
 
 void sc_menu_bridge_sync_unlocks(const char *base_sd_dir,
@@ -641,6 +652,8 @@ extern void *gTitle;
 extern void Title_Term(void);
 extern void *gDuelMenu;
 extern void DuelMenu_Term(void);
+extern void *gTrain;
+extern void Train_Term(void);
 extern void Adx_StopAll(void);
 extern void Pad_SetRepeat(int32_t delay, int32_t interval);
 extern void Snd_UnloadBank(uint32_t mask);
@@ -655,6 +668,9 @@ void sc_menu_bridge_cleanup_progress_abort(void) {
     }
     if (gDuelMenu != NULL) {
         DuelMenu_Term();
+    }
+    if (gTrain != NULL) {
+        Train_Term();
     }
     Adx_StopAll();
     Pad_SetRepeat(0x14, 1);
@@ -693,7 +709,6 @@ static void fallback_return_to_main(void) {
 
 __attribute__((weak)) void FirstRun_Main(void) {}
 __attribute__((weak)) void Movie_PlayOpening(void) { fallback_return_to_main(); }
-__attribute__((weak)) int32_t TrainMode_Main(void) { fallback_return_to_main(); return 0; }
 __attribute__((weak)) void EvoMode_Main(void) { fallback_return_to_main(); }
 __attribute__((weak)) int32_t Dc_Main(void) { fallback_return_to_main(); return 0; }
 __attribute__((weak)) void CharRefMode_Main(void) { fallback_return_to_main(); }
