@@ -308,8 +308,8 @@ void EftKiObj_DrawFrags(EftTask *task) {
 
 /* Picks the two texture entries of the effect from its set. */
 void EftChain_SetTex(EftArc *w, EftArcTexSet *set, s32 a, s32 b) {
-    w->texA = ((EftSTexEntry *)set)[a];
-    w->texB = ((EftSTexEntry *)set)[b];
+    memcpy(&w->texA, &((EftSTexEntry *)set)[a], sizeof(EftSTexEntry));
+    memcpy(&w->texB, &((EftSTexEntry *)set)[b], sizeof(EftSTexEntry));
     w->arg.texIdx = b;
 }
 
