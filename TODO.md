@@ -84,9 +84,10 @@ Milestones follow a strict **kill-gate** discipline: each phase must pass its ob
 - [ ] **Kill gate:** Full-roster cooker completes cleanly from a legal USA ISO, any fighter/stage/BGM combination boots and plays at locked 30 FPS on Old 3DS within `< 5.5 MiB` VRAM and `< 52 MiB` FCRAM *(verified in Azahar across all 35 stages, 161 fighters + 188 costumes, 199 audio banks, 16,233 ADX voices, and 84 BGM tracks; worst-case VRAM `2.91 MiB / 5.50 MiB`, heaviest 8 matchups at `28.12–29.27 FPS`, `sim=3.77–8.35 ms`, `lin_free=3.77–4.47 MiB`; physical Old 3DS pass pending)*
 
 ## Phase 7 — Real-Hardware Performance, UDS UX & Pending Polish (Prioritized)
-1. **Old 3DS Performance Optimization Pass** *(deferred until physical Old 3DS hardware is available again; last Old 3DS test showed water rendering cleanly, with some remaining lag spikes; `v0.2.3` already runs at full 30 FPS on physical New 3DS XL)*
-   - [ ] Capture `live_telemetry.txt` on physical Old 3DS (`telemetry.flag`) after `vu0_a`/`vu0_b` IEEE fast paths, `3×4` bone uniforms, `ibo_baked`, and outline removal
-   - [ ] Optimize remaining lag spikes on Old 3DS (e.g., cold VFX texture decode spikes `dec_us` in `src/sc_menu_gfx.c` via fast T8/T4 Morton swizzle, `BtlChars_UpdateMain()` hotspots, and optional anime-outline toggle)
+1. **Old 3DS Performance Optimization Pass** *(verified on physical Old 3DS in PR `#29`: 29.7 FPS avg in 5,010-frame test, 0 crashes, `v0.2.3` already full speed on physical New 3DS XL)*
+   - [x] Capture `live_telemetry.txt` on physical Old 3DS (`telemetry.flag`) after `vu0_a`/`vu0_b` IEEE fast paths, `3×4` bone uniforms, `ibo_baked`, and outline removal *(RAM-buffered `live_telemetry.txt` flushed on battle exit in PR `#29`)*
+   - [x] Optimize remaining lag spikes on Old 3DS (e.g., cold VFX texture decode spikes `dec_us` in `src/sc_menu_gfx.c` via fast T8/T4 Morton swizzle, `BtlChars_UpdateMain()` hotspots, and optional anime-outline toggle) *(PR `#29`: batched OT VFX, fast T8/T4 Morton swizzle, 2-stage async transform/voice prefetch, `0x0D1C..0x0D47` BtlObj cooker/SPU crash guard, and N3DS high-visuals/outline toggle)*
+   - [ ] **Visuals (Attack Props / BtlObj):** Cook and render auxiliary 3D battle models (`BTL_FILE_OBJECT` `0x0D1C..0x0D47` — e.g. Dragon Fist dragon, Majin Buu chocolate candy) and 3D `EftObj` effect models
 2. **Physical Hardware Kill Gates (Old 3DS / 2DS)** *(deferred until hardware is available)*
    - [ ] 10-match stress test + transformations + `.cia` install (FBI) on physical Old 3DS (`< 64 KiB` memory drift, 10 min continuous `ndsp` audio, `< 52 MiB` FCRAM, full-roster check)
    - [x] Verify `v0.2.3` multiplicative underwater filter (`GfxWater_Draw`) on physical Old 3DS *(confirmed looking good on physical Old 3DS)*
