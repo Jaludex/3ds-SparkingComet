@@ -152,6 +152,7 @@ typedef struct ScAppState {
     /* Scene control & diagnostics / frame capture */
     int               live_user_quit;
     int               menu_user_quit;
+    int32_t           title_shortcut_mode;
     uint32_t          menu_frames;
     jmp_buf           menu_exit_jmp;
 

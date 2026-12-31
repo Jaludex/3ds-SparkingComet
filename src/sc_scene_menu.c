@@ -48,7 +48,9 @@ static int menu_pad_hook(int32_t socket, uint8_t data[18]) {
         bot_scr = SC_MENU_BOT_PORT_INFO;
     } else if (cur_mode == 1) {
         bot_scr = g_sc_title_copyright_phase ? SC_MENU_BOT_PORT_INFO : SC_MENU_BOT_TITLE;
-    } else if (cur_mode == 39 || cur_mode == 40) {
+    } else if (cur_mode == 33 || cur_mode == 35) {
+        bot_scr = SC_MENU_BOT_TOUR;
+    } else if (cur_mode == 34 || cur_mode == 39 || cur_mode == 40) {
         bot_scr = SC_MENU_BOT_CHARSEL;
     }
     uint32_t touch_btn = 0u;
@@ -73,6 +75,12 @@ static int menu_pad_hook(int32_t socket, uint8_t data[18]) {
         g_prev_duel_fx_touch = 0u;
     }
     sc_input_draw_menu_bottom(bot_scr, touch_btn, force_bot_redraw);
+
+    /* Temporary Title Screen bottom-touch entry into World Tournament while MainMenu (mode 4) is disabled. */
+    if (bot_scr == SC_MENU_BOT_TITLE && !Sc_MenuModeEnabled(4) && (touch_btn & (1u << 1)) != 0u) {
+        g_sc_app.title_shortcut_mode = 33;
+        longjmp(g_sc_app.menu_exit_jmp, 1);
+    }
 
     /* Natural Nintendo 3DS menu controls -> PS2 BT3 menu buttons:
      * D-Pad / Circle Pad = cursor, A = Cross (confirm), B = Triangle (back/cancel),
@@ -375,6 +383,7 @@ void sc_scene_game_loop_run(void) {
     sc_menu_bridge_sync_unlocks(SC_BASE_SD_DIR, &unlocked_fighters, &unlocked_stages);
     (void)sc_menu_bridge_load_save(SC_BASE_SD_DIR);
     apply_visuals_profile();
+    sc_input_set_title_shortcuts(!Sc_MenuModeEnabled(4), 0);
     sc_menu_bridge_set_boot_mode(1); /* Boot: FirstRun (6 logos + Opening Movie) -> Title Screen (mode 1). */
     int has_boot_sequence = 0;
     {
@@ -452,12 +461,10 @@ void sc_scene_game_loop_run(void) {
             break;
         }
         g_sc_app.uds_lobby_requested = 0;
+        g_sc_app.title_shortcut_mode = 0;
         if (setjmp(g_sc_app.menu_exit_jmp) != 0) {
-            if (g_sc_app.uds_lobby_requested) {
-                if (gDuelMenu != NULL) {
-                    DuelMenu_Term();
-                }
-            } else {
+            sc_menu_bridge_cleanup_progress_abort();
+            if (!g_sc_app.uds_lobby_requested && g_sc_app.title_shortcut_mode == 0) {
                 sc_menu_gfx_set_active(0);
                 sc_menu_gfx_clear_cache();
                 sc_bt3_set_menu_frame_hook(NULL);
@@ -468,7 +475,7 @@ void sc_scene_game_loop_run(void) {
             Progress_Main(0);
         }
 
-        /* Free 100% of menu VRAM/FCRAM cache before loading 3D battle assets. */
+        /* Free 100% of menu VRAM/FCRAM cache before loading 3D battle assets or switching modes. */
         sc_vfs_set_async(0);
         sc_menu_gfx_set_vram_cap(0u);
         sc_menu_gfx_set_active(0);
@@ -480,6 +487,12 @@ void sc_scene_game_loop_run(void) {
 
         if (!aptMainLoop() || g_sc_app.menu_user_quit) {
             break;
+        }
+        if (g_sc_app.title_shortcut_mode != 0) {
+            int32_t next_mode = g_sc_app.title_shortcut_mode;
+            g_sc_app.title_shortcut_mode = 0;
+            sc_menu_bridge_set_boot_mode(next_mode);
+            continue;
         }
 
         (void)sc_menu_bridge_save_prefs(SC_BASE_SD_DIR);
@@ -554,8 +567,9 @@ void sc_scene_game_loop_run(void) {
                     BattleSetup_SetMember(1, 0, 29, 0, 0, CpuLevel_FromSetting(2), 100.0f, NULL);
                     BattleSetup_Finish();
                 } else {
-                    /* Return cleanly to CharSel if a selected asset is missing on SDMC. */
-                    sc_menu_bridge_set_boot_mode(39);
+                    /* Return cleanly to Tournament or CharSel if a selected asset is missing on SDMC. */
+                    int32_t cur_m = sc_menu_bridge_get_mode();
+                    sc_menu_bridge_set_boot_mode((cur_m >= 33 && cur_m <= 35) ? 33 : 39);
                     continue;
                 }
             }
@@ -604,6 +618,8 @@ void sc_scene_game_loop_run(void) {
         sc_menu_gfx_clear_cache();
         Dma_ResetBuffers();
 
+        (void)sc_menu_bridge_save_prefs(SC_BASE_SD_DIR);
+
         if (g_sc_app.uds_active) {
             sc_uds_fini(&g_sc_app.uds_ctx);
             g_sc_app.uds_active = 0;
@@ -615,8 +631,9 @@ void sc_scene_game_loop_run(void) {
             /* Attract Demo always returns to Title Screen (mode 1). */
             sc_menu_bridge_set_boot_mode(1);
         } else if (g_sc_app.live_user_quit) {
-            /* START+SELECT quick-exit returns to CharSel (mode 39) rather than quitting the app. */
-            sc_menu_bridge_set_boot_mode(39);
+            /* START+SELECT quick-exit returns to TourMenu (33) or CharSel (39) rather than quitting. */
+            int32_t cur_m = sc_menu_bridge_get_mode();
+            sc_menu_bridge_set_boot_mode((cur_m >= 33 && cur_m <= 35) ? 33 : 39);
         }
     }
 

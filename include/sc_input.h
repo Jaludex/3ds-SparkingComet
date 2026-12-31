@@ -179,7 +179,8 @@ typedef enum ScMenuBottomScreen {
     SC_MENU_BOT_CHARSEL   = 4,
     SC_MENU_BOT_LOADING   = 5,
     SC_MENU_BOT_PAUSE     = 6,
-    SC_MENU_BOT_DEMO      = 7
+    SC_MENU_BOT_DEMO      = 7,
+    SC_MENU_BOT_TOUR      = 8
 } ScMenuBottomScreen;
 
 /* Hit-test touch (tx, ty) on a menu bottom screen; returns PS2 button mask (0 if none) and optional button bitmask. */
@@ -189,6 +190,8 @@ uint32_t sc_input_menu_touch_ps2_mask(ScMenuBottomScreen screen,
 
 /* Draw the BT3 menu-styled bottom screen (0 extra VRAM; only redraws when screen or pressed button changes). */
 void sc_input_draw_menu_bottom(ScMenuBottomScreen screen, uint32_t pressed_btn_mask, int force_redraw);
+/* Enable temporary Title Screen mode shortcuts while MainMenu (mode 4) is not yet enabled. */
+void sc_input_set_title_shortcuts(int tour_enabled, int ub_enabled);
 void sc_input_set_visuals_mode_label(int high_visuals);
 
 /* Draw the boot loading screen with real progress bar (0..100%) on the bottom screen (0 extra VRAM). */
