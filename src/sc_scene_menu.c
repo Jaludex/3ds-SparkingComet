@@ -189,7 +189,9 @@ static int menu_pad_hook(int32_t socket, uint8_t data[18]) {
     /* Dual-screen BT3 menu bottom UI + touch shortcuts matching the active screen. */
     int32_t cur_mode = sc_menu_bridge_get_mode();
     ScMenuBottomScreen bot_scr = SC_MENU_BOT_DUEL;
-    if (gLogo != NULL || cur_mode == 0 || cur_mode == 2 || cur_mode == 3) {
+    if (g_sc_app.menu_loading_active) {
+        bot_scr = SC_MENU_BOT_LOADING;
+    } else if (gLogo != NULL || cur_mode == 0 || cur_mode == 2 || cur_mode == 3) {
         bot_scr = SC_MENU_BOT_PORT_INFO;
     } else if (cur_mode == 1) {
         bot_scr = g_sc_title_copyright_phase ? SC_MENU_BOT_PORT_INFO : SC_MENU_BOT_TITLE;
@@ -243,6 +245,9 @@ static int menu_pad_hook(int32_t socket, uint8_t data[18]) {
     if (k & SC_3DS_KEY_DLEFT)  held |= SC_PS2_LEFT;
     if (k & SC_3DS_KEY_DRIGHT) held |= SC_PS2_RIGHT;
     if (k & SC_3DS_KEY_A)      held |= SC_PS2_CROSS;
+    if (g_sc_app.menu_loading_active && (k & (SC_3DS_KEY_B | SC_3DS_KEY_X | SC_3DS_KEY_Y))) {
+        held |= SC_PS2_CROSS;
+    }
     if (k & SC_3DS_KEY_B)      held |= SC_PS2_TRIANGLE;
     if (k & SC_3DS_KEY_X)      held |= SC_PS2_SQUARE;
     if (k & SC_3DS_KEY_Y)      held |= SC_PS2_CIRCLE;
@@ -757,8 +762,12 @@ void sc_scene_game_loop_run(void) {
         sc_menu_gfx_set_fcram_cap(5120u * 1024u);
         sc_menu_gfx_set_active(1);
         sc_menu_gfx_begin_frame();
+        g_sc_app.in_menu_loop = 1;
+        g_sc_app.menu_loading_active = 0;
 
         if (setjmp(g_sc_app.live_missing_jmp) != 0) {
+            g_sc_app.in_menu_loop = 0;
+            g_sc_app.menu_loading_active = 0;
             sc_menu_bridge_cleanup_progress_abort();
             if (g_sc_app.telemetry_enabled) {
                 FILE *tfp = fopen(SC_BASE_SD_DIR "/live_telemetry.txt", "a");
@@ -777,10 +786,13 @@ void sc_scene_game_loop_run(void) {
         }
         g_sc_app.uds_lobby_requested = 0;
         if (setjmp(g_sc_app.menu_exit_jmp) != 0) {
+            g_sc_app.in_menu_loop = 0;
+            g_sc_app.menu_loading_active = 0;
             /* Mirror Progress_Main epilogue (Snd_UnloadBank(2) + gMenuArc0..11 free) before UDS or exit. */
             sc_menu_bridge_cleanup_progress_abort();
             if (!g_sc_app.uds_lobby_requested) {
                 sc_menu_gfx_set_active(0);
+                chrview_release_all();
                 sc_menu_gfx_clear_cache();
                 sc_bt3_set_menu_frame_hook(NULL);
                 sc_vfs_set_missing_hook(NULL);
@@ -789,6 +801,8 @@ void sc_scene_game_loop_run(void) {
         } else {
             Progress_Main(0);
         }
+        g_sc_app.in_menu_loop = 0;
+        g_sc_app.menu_loading_active = 0;
 
         /* Free 100% of menu VRAM/FCRAM cache before loading 3D battle assets or switching modes. */
         sc_vfs_set_async(0);
