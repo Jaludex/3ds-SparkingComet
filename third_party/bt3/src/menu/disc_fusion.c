@@ -539,9 +539,16 @@ void DiscFusion_Input(s32 *result) {
                 gDiscFusion->flags |= UBRES_LEAVING;
                 gDiscFusion->timer = 15;
             } else {
+#ifdef __3DS__
+                UO_PROG->ubFlags |= (gDiscFusion->cursor[0] == 0) ? UB_DISC_0 : UB_DISC_1;
+                DiscFusion_UpdateHave();
+                gDiscFusion->flags |= UBRES_DONE | UBRES_LEAVING;
+                gDiscFusion->timer = 15;
+#else
                 gDiscFusion->chosen = gDiscFusion->cursor[0];
                 gDiscFusion->dlgStep = DISCFUSION_DLG_ASK;
                 Voice_StopWithLip();
+#endif
             }
             Snd_PlaySe_ret(1, 1);
             gDiscFusion->idle = 0;
