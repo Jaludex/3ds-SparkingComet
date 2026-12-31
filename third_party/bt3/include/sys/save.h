@@ -79,9 +79,9 @@ typedef struct SaveData {
     /* 0x0210 */ u8 unk210[0x77C - 0x210]; /* menu 0x37F5F8 / 0x385268 / 0x387F90 use 0x210-0x28D */
     /* 0x077C */ s32 unk77C;        /* 99 by default */
     /* 0x0780 */ u8 unk780[0xA08 - 0x780]; /* byte records at 0x780.. (menu 0x372E98 / 0x3760C8) */
-    /* 0x0A08 */ s32 unkA08;        /* flag bits (0x20, 0x40, 1 << n), menu 0x362160..0x364B18 */
-    /* 0x0A0C */ s32 unkA0C;        /* counter kept in 0..23 by menu Tour_Main */
-    /* 0x0A10 */ s32 unkA10;
+    /* 0x0A08 */ s32 tourFlags;     /* flag bits (0x20, 0x40, 1 << n), menu Tour_Main */
+    /* 0x0A0C */ s32 tourHour;      /* counter kept in 0..23 by menu Tour_Main */
+    /* 0x0A10 */ s32 tourLevel;
     /* 0x0A14 */ u8 unkA14[0xC10 - 0xA14];
     /* 0x0C10 */ u64 charaBits[SAVE_CHARA_WORDS]; /* bit id: character unlocked (ChrGrid_Build, BattleSetup_InitCharaBits) */
     /* 0x0C28 */ u64 stageBits;     /* bit id: stage unlocked (StgGrid_ApplyUnlocks turns locked ids into 0x24) */

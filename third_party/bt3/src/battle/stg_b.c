@@ -1710,14 +1710,13 @@ void StgFog_Draw(void) {
 
 /* Takes the three control points from the stage's parameters (defaults when NULL) and rebuilds the table. */
 void StgFog_SetParams(StgFogParams *prm) {
-    u8 *pt = prm->pt;
-
     if (prm == NULL) {
         gStgFog->clearLast = 1;
         Vec4_Set(&gStgFog->pt[0].v, 0.0f, 0.0f, 0.0f, 1.0f);
         Vec4_Set(&gStgFog->pt[1].v, 222.0f, 0.0f, 23.0f, 1.0f);
         Vec4_Set(&gStgFog->pt[2].v, 255.0f, 0.0f, 255.0f, 1.0f);
     } else {
+        u8 *pt = prm->pt;
         gStgFog->clearLast = (prm->flags >> 1) & 1;
         Vec4_Set(&gStgFog->pt[0].v, pt[0], 0.0f, pt[1], 1.0f);
         Vec4_Set(&gStgFog->pt[1].v, pt[2], 0.0f, pt[3], 1.0f);

@@ -20,6 +20,7 @@
 #define SC_MAGIC_SCST SC_MAKE_MAGIC('S', 'C', 'S', 'T') /* Cooked stage geometry */
 #define SC_MAGIC_SCTX SC_MAKE_MAGIC('S', 'C', 'T', 'X') /* Cooked PICA200 ETC1/RGBA textures */
 #define SC_MAGIC_SCAD SC_MAKE_MAGIC('S', 'C', 'A', 'D') /* Cooked ndsp PCM16 audio */
+#define SC_MAGIC_SCVD SC_MAKE_MAGIC('S', 'C', 'V', 'D') /* Cooked PICA200 ETC1 + PCM16 video stream */
 
 typedef enum ScStatus {
     SC_OK = 0,
@@ -197,6 +198,32 @@ typedef struct ScAudioEntry {
     uint32_t sample_rate;  /* Per-entry rate (Hz) */
 } ScAudioEntry;
 
+#define SC_SCVD_VERSION      1u
+#define SC_SCVD_AUDIO_NONE   0u
+#define SC_SCVD_AUDIO_PCM16  2u
+#define SC_SCVD_FLAG_VFLIP   (1u << 0) /* Texels are stored bottom-up (tex3ds PICA200 default) */
+
+typedef struct ScScvdHeader {
+    uint32_t magic;          /* SC_MAGIC_SCVD */
+    uint32_t version;        /* SC_SCVD_VERSION */
+    uint16_t tex_w;          /* Power-of-two PICA200 texture width (e.g. 256) */
+    uint16_t tex_h;          /* Power-of-two PICA200 texture height (e.g. 256) */
+    uint16_t active_w;       /* Active pixel width (<= tex_w, multiple of 8) */
+    uint16_t active_h;       /* Active pixel height (<= tex_h, multiple of 8) */
+    uint16_t fps_num;        /* Frame rate numerator (e.g. 20) */
+    uint16_t fps_den;        /* Frame rate denominator (e.g. 1) */
+    uint32_t frame_count;    /* Total video frames */
+    uint32_t frame_bytes;    /* Bytes per frame: tex_w * tex_h / 2 (full ETC1 4bpp texture) */
+    uint32_t video_offset;   /* File offset to first ETC1 frame (4-byte aligned) */
+    uint32_t audio_offset;   /* File offset to PCM16 audio stream (4-byte aligned) */
+    uint32_t audio_bytes;    /* Total PCM16 audio bytes (0 = silent) */
+    uint32_t audio_rate;     /* Audio sample rate in Hz (e.g. 22050) */
+    uint16_t audio_channels; /* 1 = mono, 2 = stereo */
+    uint16_t audio_format;   /* SC_SCVD_AUDIO_* */
+    uint32_t flags;          /* SC_SCVD_FLAG_* */
+    uint32_t crc32;          /* CRC32 of header bytes [0 .. offsetof(crc32)) */
+} ScScvdHeader;
+
 _Static_assert(sizeof(ScHeader) == 16u, "ScHeader must be exactly 16 bytes");
 _Static_assert(offsetof(ScHeader, magic) == 0u, "ScHeader.magic offset mismatch");
 _Static_assert(offsetof(ScHeader, version) == 4u, "ScHeader.version offset mismatch");
@@ -248,6 +275,14 @@ _Static_assert(offsetof(ScAudioEntry, pcm_offset) == 4u, "ScAudioEntry.pcm_offse
 _Static_assert(offsetof(ScAudioEntry, channels) == 24u, "ScAudioEntry.channels offset mismatch");
 _Static_assert(offsetof(ScAudioEntry, sample_rate) == 28u, "ScAudioEntry.sample_rate offset mismatch");
 
+_Static_assert(sizeof(ScScvdHeader) == 56u, "ScScvdHeader must be exactly 56 bytes");
+_Static_assert(offsetof(ScScvdHeader, tex_w) == 8u, "ScScvdHeader.tex_w offset mismatch");
+_Static_assert(offsetof(ScScvdHeader, frame_count) == 20u, "ScScvdHeader.frame_count offset mismatch");
+_Static_assert(offsetof(ScScvdHeader, video_offset) == 28u, "ScScvdHeader.video_offset offset mismatch");
+_Static_assert(offsetof(ScScvdHeader, audio_offset) == 32u, "ScScvdHeader.audio_offset offset mismatch");
+_Static_assert(offsetof(ScScvdHeader, flags) == 48u, "ScScvdHeader.flags offset mismatch");
+_Static_assert(offsetof(ScScvdHeader, crc32) == 52u, "ScScvdHeader.crc32 offset mismatch");
+
 uint32_t sc_crc32(const uint8_t *data, size_t len);
 ScStatus sc_header_parse(const uint8_t *buf, size_t buf_len, uint32_t expected_magic, ScHeader *out_hdr);
 ScStatus sc_pack_validate(const uint8_t *buf, size_t buf_len, ScPackHeader *out_pack);
@@ -261,5 +296,6 @@ ScStatus sc_scdb_apply_runs(const uint8_t *buf, size_t buf_len,
                             uint64_t expected_manifest_hash);
 ScStatus sc_scad_validate(const uint8_t *buf, size_t buf_len, ScAudioHeader *out_aud);
 ScStatus sc_scad_find(const uint8_t *buf, size_t buf_len, uint32_t sound_id, ScAudioEntry *out_entry);
+ScStatus sc_scvd_validate(const uint8_t *hdr_buf, size_t hdr_len, uint64_t file_size, ScScvdHeader *out_hdr);
 
 #endif /* SC_FORMATS_H */

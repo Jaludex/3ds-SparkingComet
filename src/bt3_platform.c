@@ -5,6 +5,11 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
+#ifdef __3DS__
+#include <3ds.h>
+#else
+#include <time.h>
+#endif
 
 /* ---- Dummy MMIO registers (replaces raw PS2 0x1000xxxx / 0x1200xxxx accesses) ---- */
 
@@ -96,6 +101,8 @@ extern uint64_t gPortRandNext;
 extern uint32_t gPortVu0R;
 extern uint32_t gRandState[624];
 
+/* Seed 0 selects live hardware clock entropy (matching PS2 timer-based Rand_Init);
+ * any non-zero seed pins deterministic execution for host tests and UDS 2P lockstep. */
 static uint32_t g_boot_seed = 0x12345678u;
 
 void sc_bt3_set_seed(uint32_t seed) {
@@ -103,7 +110,18 @@ void sc_bt3_set_seed(uint32_t seed) {
 }
 
 long func_002BB390(void) {
-    return (long)g_boot_seed;
+    if (g_boot_seed != 0u) {
+        return (long)g_boot_seed;
+    }
+#ifdef __3DS__
+    uint64_t ticks = (uint64_t)svcGetSystemTick();
+    uint64_t now_ms = (uint64_t)osGetTime();
+    uint32_t mixed = (uint32_t)(ticks ^ (ticks >> 32) ^ now_ms ^ (now_ms << 13));
+    return (long)(mixed != 0u ? mixed : 0x12345678u);
+#else
+    uint32_t t = (uint32_t)time(NULL);
+    return (long)(t != 0u ? t : 0x12345678u);
+#endif
 }
 
 static uint64_t fnv1a_bytes(uint64_t h, const void *data, size_t len) {
@@ -1008,8 +1026,12 @@ int32_t Sc_HudQuadHook(const void *res, int32_t tex_idx, int32_t tex_w, int32_t 
 
 /* ---- Weak default stubs for 3DS menu/loading hooks (overridden by sc_menu_* / main_3ds) ---- */
 
-__attribute__((weak)) void Sc_OnPartnerAttach(int32_t obj_id, int32_t chara_id, int32_t costume) {
-    (void)obj_id; (void)chara_id; (void)costume;
+__attribute__((weak)) void Sc_OnPartnerAttach(int32_t side, int32_t chara, int32_t costume, int32_t obj_id) {
+    (void)side; (void)chara; (void)costume; (void)obj_id;
+}
+
+__attribute__((weak)) void Sc_OnTransformPrefetch(int32_t side, int32_t chara, int32_t costume) {
+    (void)side; (void)chara; (void)costume;
 }
 
 __attribute__((weak)) void Sc_MenuTexUploadPixelsHook(const void *tex_entry, int32_t tbp) {

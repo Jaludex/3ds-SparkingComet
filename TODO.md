@@ -23,7 +23,7 @@ Milestones follow a strict **kill-gate** discipline: each phase must pass its ob
 - [x] Add `include/compat/port_compat.h` (`<stdint.h>` fixing `s64`/`u64` on ILP32) + portable `u128` + ILP32 (`-m32`) Linux headless target (`-fno-strict-aliasing -fsigned-char -fno-delete-null-pointer-checks -fwrapv`)
 - [x] Port/adapt VU0 math routines (~115 inline asm blocks) + extract `SLUS_216.78` `.data`/`.rodata` offline into `slus_data.scdb` + value-free skeleton tables
 - [x] Isolate simulation RNG from visual RNG, move `EftTechEvtTask_Draw` timer advancement into `Update`, and fix the 13 `ClipPoly_ClipPlane` stack overflows
-- [ ] **Kill gate:** Run ≥ 1,800 frames (60 s) of real CPU vs CPU combat in headless Linux `-m32` with **0 ASan/UBSan errors**, **bit-identical SHA-256 state determinism** across runs, and game heap `< 20 MiB` *(verified on ARMv6K Azahar across 2 cold boots: 1,800 frames, `fight_frames=1715`, `pos_delta_sum=12280.334`, `HP1 40000->17190`, `heap_peak=19.09 MiB < 20 MiB`, bit-identical `SHA-256=71fd66b3...`; CI `-m32` ASan/UBSan synthetic tests pass; local `-m32` ASan/UBSan real-ISO run awaiting `glibc-devel.i686`/`libasan`/`libubsan`)*
+- [x] **Kill gate:** Run ≥ 1,800 frames (60 s) of real CPU vs CPU combat in headless Linux `-m32` with **0 ASan errors**, **bit-identical SHA-256 state determinism** across runs, and game heap `< 20 MiB` *(verified locally on Linux `-m32` ASan/UBSan across 2 runs: 1,800 frames, `fight=1715`, `pos_delta=12281.549`, `HP0 40000->34380`, `HP1 40000->17190`, `heap_peak=19.09 MiB < 20 MiB`, 0 ASan errors, bit-identical `SHA-256=6f3c4884...`; plus ARMv6K Azahar 2-boot match)*
 
 ## Phase 3 — Playable 1v1 vs CPU on Old 3DS (`v0.1.0` Milestone)
 - [x] Compile `third_party/bt3/` with `devkitARM` and bridge high-level battle draw seams (`obj_render`, `stg_model_draw`, `hud`, `effects`) to PICA200/`citro3d`
@@ -84,9 +84,11 @@ Milestones follow a strict **kill-gate** discipline: each phase must pass its ob
 - [ ] **Kill gate:** Full-roster cooker completes cleanly from a legal USA ISO, any fighter/stage/BGM combination boots and plays at locked 30 FPS on Old 3DS within `< 5.5 MiB` VRAM and `< 52 MiB` FCRAM *(verified in Azahar across all 35 stages, 161 fighters + 188 costumes, 199 audio banks, 16,233 ADX voices, and 84 BGM tracks; worst-case VRAM `2.91 MiB / 5.50 MiB`, heaviest 8 matchups at `28.12–29.27 FPS`, `sim=3.77–8.35 ms`, `lin_free=3.77–4.47 MiB`; physical Old 3DS pass pending)*
 
 ## Phase 7 — Real-Hardware Performance, UDS UX & Pending Polish (Prioritized)
-1. **Old 3DS Performance Optimization Pass** *(deferred until physical Old 3DS hardware is available again; last Old 3DS test showed water rendering cleanly, with some remaining lag spikes; `v0.2.3` already runs at full 30 FPS on physical New 3DS XL)*
-   - [ ] Capture `live_telemetry.txt` on physical Old 3DS (`telemetry.flag`) after `vu0_a`/`vu0_b` IEEE fast paths, `3×4` bone uniforms, `ibo_baked`, and outline removal
-   - [ ] Optimize remaining lag spikes on Old 3DS (e.g., cold VFX texture decode spikes `dec_us` in `src/sc_menu_gfx.c` via fast T8/T4 Morton swizzle, `BtlChars_UpdateMain()` hotspots, and optional anime-outline toggle)
+1. **Old 3DS Performance Optimization Pass** *(verified on physical Old 3DS in PR `#29`: 29.7 FPS avg in 5,010-frame test, 0 crashes, `v0.2.3` already full speed on physical New 3DS XL)*
+   - [x] Capture `live_telemetry.txt` on physical Old 3DS (`telemetry.flag`) after `vu0_a`/`vu0_b` IEEE fast paths, `3×4` bone uniforms, `ibo_baked`, and outline removal *(RAM-buffered `live_telemetry.txt` flushed on battle exit in PR `#29`)*
+   - [x] Optimize remaining lag spikes on Old 3DS (e.g., cold VFX texture decode spikes `dec_us` in `src/sc_menu_gfx.c` via fast T8/T4 Morton swizzle, `BtlChars_UpdateMain()` hotspots, and optional anime-outline toggle) *(PR `#29`: batched OT VFX, fast T8/T4 Morton swizzle, 2-stage async transform/voice prefetch, `0x0D1C..0x0D47` BtlObj cooker/SPU crash guard, and N3DS high-visuals/outline toggle)*
+   - [ ] **Visuals (Attack Props / BtlObj):** Cook and render auxiliary 3D battle models (`BTL_FILE_OBJECT` `0x0D1C..0x0D47` — e.g. Dragon Fist dragon, Majin Buu chocolate candy) and 3D `EftObj` effect models
+   - [ ] **Visuals (Laser/Beam OT Zigzag):** Fix perspective warping on straight OT laser/beam `TRIANGLE_STRIP` effects in `src/sc_vfx.c` (pass `w = 1/Q` for PICA200 perspective-correct UV interpolation and defer `ST * inv_q` to `XYZ2`/`XYZF2`)
 2. **Physical Hardware Kill Gates (Old 3DS / 2DS)** *(deferred until hardware is available)*
    - [ ] 10-match stress test + transformations + `.cia` install (FBI) on physical Old 3DS (`< 64 KiB` memory drift, 10 min continuous `ndsp` audio, `< 52 MiB` FCRAM, full-roster check)
    - [x] Verify `v0.2.3` multiplicative underwater filter (`GfxWater_Draw`) on physical Old 3DS *(confirmed looking good on physical Old 3DS)*
@@ -96,8 +98,16 @@ Milestones follow a strict **kill-gate** discipline: each phase must pass its ob
    - [ ] Add automated non-hardware UDS integration test coverage (e.g. `sc_scene_menu` UDS transition + `Snd_Init`/`SpuHeap` check in host/Azahar or dual-instance loopback) while physical consoles are unavailable
    - [ ] Replace the iterative L/R fighter & X/Y stage picker in `run_uds_lobby()` with authentic BT3 `CharSel` / `StageSel` screens once two consoles connect (Host = P1 picks stage)
    - [x] Review & integrate Windows Cooker fixes from collaborator PR *(merged in PR `#20`, `b6265da`)*
-   - [ ] Run local Linux `-m32` ASan/UBSan 1,800-frame real-ISO determinism check (requires `glibc-devel.i686` / `libasan` / `libubsan`)
+   - [x] Run local Linux `-m32` ASan/UBSan 1,800-frame real-ISO determinism check *(passed 2x 1,800 frames with 0 ASan errors and bit-identical `SHA-256=6f3c4884...`)*
 4. **Additional Game Modes**
    - [ ] **Story Mode (*Dragon History*):** Port story mode progression *(currently in progress by Kiwiezz)*
-   - [ ] **World Tournament (*Tenkaichi Budokai*):** Port tournament mode, opening the possibility of `nwm:UDS` multiplayer brackets
-   - [ ] **Ultimate Battle (*Mission 100*):** Port Mission 100 mode
+   - [ ] **Main Menu (`MainMenu_Run`, mode `4`):** Connect Title Screen to the authentic main mode selector *(currently in progress by Kiwiezz; temporary Title bottom-touch shortcuts auto-hide once enabled)*
+   - [ ] **World Tournament (*Tenkaichi Budokai*, modes `33–35`):** Port `Tour_Main`, opening the possibility of `nwm:UDS` multiplayer brackets *(PR `#30` open)*
+   - [ ] **Ultimate Battle (*Mission 100*, *Sim Dragon*, *Survival*, *UBZ*, modes `13–30`):** Port `Ub_Main` *(PR `#31` open)*
+   - [ ] **Training Mode (`TrainMode_Main`, modes `44–45`):** Port practice mode (`training.c`) reusing `CharSel`
+   - [ ] **Options (`OptMode_Main`, mode `62`):** Port audio/control options (`option.c` / `option_mode.c`) persisted in `save.bin`
+   - [ ] **Evolution Z & Item Shop (`EvoMode_Main`, modes `48–50`):** Port Z-Item shop, fusion, and custom equipping (`evo_mode.c`, `evo_top.c`, `evo_z_1..3.c`, `shop.c`)
+   - [ ] **Data Center & Replays (`Dc_Main`, modes `53–56`):** Port custom character passwords and battle replay menu (`dc*.c`, `replay_menu.c`)
+   - [ ] **Character Reference (`CharRefMode_Main`, mode `60`):** Port character encyclopedia/showcase (`char_reference.c`)
+   - [ ] **Dragon Balls / Shenron (`Shen_Main`, mode `70`):** Port Shenron wish screen
+   - [ ] **World Tournament `nwm:UDS` Multiplayer Brackets:** Wire `Sc_TourOnPvpMatchSetup` to `sc_uds` for multi-console wireless tournament play

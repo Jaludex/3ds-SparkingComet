@@ -90,6 +90,12 @@ void BtlChange_RequestChara(s32 player, s32 chara, s32 costume, s32 variant, s32
         req->voiceChara = voiceChara;
         req->kind = BTL_CHANGE_KIND_CHARA;
         req->slot = 0;
+#ifdef __3DS__
+        {
+            extern void Sc_OnTransformPrefetch(s32 side, s32 chara, s32 costume);
+            Sc_OnTransformPrefetch(player, chara, costume);
+        }
+#endif
     }
 }
 
