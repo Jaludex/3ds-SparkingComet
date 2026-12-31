@@ -60,6 +60,7 @@ def build_cook_command(
     out_dir: pathlib.Path,
     build_cia: bool = True,
     force: bool = False,
+    include_jp_voices: bool = True,
 ) -> list[str]:
     """Build the full `cook-all` argv list (dispatches `--run-cooker` when frozen by PyInstaller)."""
     if getattr(sys, "frozen", False):
@@ -78,6 +79,8 @@ def build_cook_command(
     cmd.extend(["--fighters", ",".join(str(i) for i in range(FULL_FIGHTER_COUNT))])
     if not build_cia:
         cmd.append("--no-cia")
+    if not include_jp_voices:
+        cmd.append("--no-jp-voices")
     if force:
         cmd.append("--force")
     return cmd
@@ -91,6 +94,8 @@ def estimate_progress(line: str) -> tuple[float | None, str | None]:
         pct = 2.0 + 16.0 * (idx + 1) / FULL_STAGE_COUNT
         return pct, f"Cooking {m_stg.group(1)}..."
 
+    if line.startswith("stage_chrview:"):
+        return 18.0, "Cooked 3D viewer backdrop"
     m_fgt = re.match(r"^(fighter_(\d+)):", line)
     if m_fgt:
         idx = min(int(m_fgt.group(2)), FULL_FIGHTER_COUNT)
@@ -108,17 +113,26 @@ def estimate_progress(line: str) -> tuple[float | None, str | None]:
     if "sfx_voice_" in line or "sfx_stage_" in line or "sfx_common" in line:
         return 78.0, f"Audio: {line.strip().split(':')[0]}"
     if "voices_en.scvpk:" in line:
-        return 84.0, "Packed voices_en.scvpk"
+        return 82.0, "Packed voices_en.scvpk"
+    if "voices_story_btl_en.scvpk:" in line:
+        return 84.0, "Packed voices_story_btl_en.scvpk"
+    if "voices_jp.scvpk:" in line:
+        return 86.0, "Packed voices_jp.scvpk"
+    if "voices_story_btl_jp.scvpk:" in line:
+        return 87.0, "Packed voices_story_btl_jp.scvpk"
     if "bgm.scvpk:" in line:
         return 88.0, "Packed bgm.scvpk"
     if line.startswith("Encoding ") and "ETC1 frames" in line:
-        return 89.0, "Encoding intro.scvid..."
+        label = "Encoding ending.scvid..." if "ending.scvid" in line else "Encoding intro.scvid..."
+        return 89.0, label
     m_vid = re.match(r"^\s*ETC1 frames:\s*(\d+)/(\d+)", line)
     if m_vid:
         done_f, total_f = int(m_vid.group(1)), max(1, int(m_vid.group(2)))
-        return 89.0 + 7.0 * min(done_f, total_f) / total_f, f"Intro video: {done_f}/{total_f}"
+        return 89.0 + 7.0 * min(done_f, total_f) / total_f, f"Video frames: {done_f}/{total_f}"
     if "intro.scvid" in line:
         return 96.0, "Cooked intro.scvid"
+    if "ending.scvid" in line:
+        return 98.0, "Cooked ending.scvid"
     if "CIA built" in line:
         return 99.0, "Built 3D-banner .cia"
     return None, None
@@ -136,6 +150,7 @@ class CookerApp:
         self.iso_var = tk.StringVar()
         self.out_var = tk.StringVar(value=str(default_azahar_sdmc()))
         self.build_cia_var = tk.BooleanVar(value=True)
+        self.jp_voices_var = tk.BooleanVar(value=True)
         self.force_var = tk.BooleanVar(value=False)
         self.verify_var = tk.StringVar(value="Not verified yet — select your legal USA SLUS-21678 ISO.")
         self.status_var = tk.StringVar(value="Ready.")
@@ -221,13 +236,18 @@ class CookerApp:
         ttk.Label(card3, text="3. Options (Full BT3 Cook)", style="Section.TLabel").pack(anchor="w", pady=(0, 6))
         ttk.Label(
             card3,
-            text="Full cook: 35 stages, 161 fighters + 188 costumes, 44 3D props, intro video, voices & BGM (~2.0 GiB).",
+            text="Full cook: 35 stages + ChrView, 161 fighters + costumes, 44 3D props, intro/ending videos, EN+JP voices & BGM (~2.4 GiB).",
             style="Muted.TLabel",
         ).pack(anchor="w", pady=(0, 6))
         ttk.Checkbutton(
             card3,
             text="Build personalized 3D-banner .cia",
             variable=self.build_cia_var,
+        ).pack(anchor="w", pady=2)
+        ttk.Checkbutton(
+            card3,
+            text="Include Japanese voices (Options → Voice: Japanese)",
+            variable=self.jp_voices_var,
         ).pack(anchor="w", pady=2)
         ttk.Checkbutton(
             card3,
@@ -320,6 +340,7 @@ class CookerApp:
             out_dir,
             build_cia=self.build_cia_var.get(),
             force=self.force_var.get(),
+            include_jp_voices=self.jp_voices_var.get(),
         )
         self.progress["value"] = 0.0
         self.status_var.set("Verifying ISO...")

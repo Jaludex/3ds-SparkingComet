@@ -711,8 +711,14 @@ class RosterScalingCookerTests(unittest.TestCase):
         import cook_audio
 
         ids = cooker.sim_roster_file_ids([0, 8], [0, 1])
-        # Common battle SE, UB archives, auxiliary BtlObj props, stage 0 & 8 SE, and fighter 0, 1 + transform 2 voice banks.
-        for expected in (0x14A, 0x1C4, 0x1DB, 0x1DC, 0x1DD, 0x0D1C, 0x0D2E, 0x0D47, 0x14E + 0, 0x14E + 8, 0xBDA + 0, 0xBDA + 1, 0xBDA + 2):
+        # Common battle SE, all menu/story/training/charref archives, battle scripts, auxiliary BtlObj props,
+        # stage 0 & 8 SE, and fighter 0, 1 + transform 2 EN/JP voice banks.
+        for expected in (
+            0x14A, 0x1C4, 0x1C5, 0x1C6, 0x1CC, 0x1CD, 0x1CE, 0x1D0, 0x197,
+            0x1D1, 0x1D8, 0x1D9, 0x1DB, 0x1DC, 0x1DD,
+            0x1FF, 0x2F8, 0x3CE, 0x3FD, 0x3FE, 0x401,
+            0x0D1C, 0x0D2E, 0x0D47, 0x14E + 0, 0x14E + 8, 0xBDA + 0, 0xBDA + 1, 0xBDA + 2,
+        ):
             self.assertIn(expected, ids)
 
         bank_raw = cook_audio.build_synthetic_vag_bank(sample_rate=22050)
@@ -720,7 +726,7 @@ class RosterScalingCookerTests(unittest.TestCase):
             tmp_path = pathlib.Path(tmp)
             sim_p1 = tmp_path / "sim" / "pzs3us1"
             sim_p1.mkdir(parents=True)
-            for fid in (0x14A, 0x14E + 0, 0xC7B + 0, 0xC7B + 1):
+            for fid in (0x14A, 0x14E + 0, 0xC7B + 0, 0xC7B + 1, 0xBDA + 0, 0xBDA + 1):
                 _, idx = cooker.map_file_id(fid)
                 (sim_p1 / f"{idx:05d}.bin").write_bytes(bank_raw)
 
@@ -728,13 +734,25 @@ class RosterScalingCookerTests(unittest.TestCase):
             banks, total_bytes = cooker.cook_roster_audio(
                 tmp_path / "sim", out_dir, stage_ids=[0], fighter_ids=[0, 1], dst_rate=22050, highpass_hz=120.0
             )
-            self.assertEqual(banks, 4)
+            self.assertEqual(banks, 6)
             self.assertGreater(total_bytes, 0)
-            for fname in ("sfx_common.scaud", "sfx_stage_00.scaud", "sfx_voice_000.scaud", "sfx_voice_001.scaud"):
+            for fname in (
+                "sfx_common.scaud", "sfx_stage_00.scaud",
+                "sfx_voice_000.scaud", "sfx_voice_001.scaud",
+                "sfx_voice_jp_000.scaud", "sfx_voice_jp_001.scaud",
+            ):
                 p = out_dir / fname
                 self.assertTrue(p.is_file(), f"Missing {fname}")
                 res = subprocess.run([str(C_VALIDATOR), "--scad", str(p)], check=False, capture_output=True, text=True)
                 self.assertEqual(res.returncode, 0, res.stderr)
+
+            out_en = tmp_path / "out_en_only"
+            banks_en, _ = cooker.cook_roster_audio(
+                tmp_path / "sim", out_en, stage_ids=[0], fighter_ids=[0, 1],
+                dst_rate=22050, highpass_hz=120.0, include_jp_voices=False,
+            )
+            self.assertEqual(banks_en, 4)
+            self.assertFalse((out_en / "sfx_voice_jp_000.scaud").exists())
 
     def test_stage_destructible_flags_preserved_in_scst(self) -> None:
         import cook_3ds
