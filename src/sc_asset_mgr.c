@@ -7,10 +7,26 @@
 #include "sc_app_state.h"
 #include "sc_vfx.h"
 
+#define SC_MAX_AUX_OBJS 4u
+
+typedef struct ScAuxObjSlot {
+    ScFighterAsset asset;
+    int32_t        oid;
+    int32_t        chara;
+} ScAuxObjSlot;
+
+typedef struct ScAuxPending {
+    int32_t oid;
+    int32_t chara;
+    int32_t costume;
+} ScAuxPending;
+
 static ScStageAsset   g_stage;
 static ScFighterAsset g_fighters[2];
 static ScFighterAsset g_tf_cache[2];
-static ScFighterAsset g_partner_fighter;
+static ScAuxObjSlot   g_aux_slots[SC_MAX_AUX_OBJS];
+static ScAuxPending   g_aux_pending[SC_MAX_AUX_OBJS];
+static uint32_t       g_aux_next_evict = 0u;
 
 static int32_t g_stage_id = -1;
 static int32_t g_tried_stage = -1;
@@ -19,12 +35,6 @@ static int32_t g_loaded_costume[2] = { -1, -1 };
 static int32_t g_tf_chara[2] = { -1, -1 };
 static int32_t g_tf_costume[2] = { -1, -1 };
 static int32_t g_tried_chara[2] = { -1, -1 };
-
-static int32_t g_partner_oid = -1;
-static int32_t g_partner_chara = -1;
-static int32_t g_pending_partner_oid = -1;
-static int32_t g_pending_partner_chara = -1;
-static int32_t g_pending_partner_costume = 0;
 
 static int32_t  g_pending_voice_chara[2] = { -1, -1 };
 static uint8_t  g_pending_voice_delay[2] = { 0u, 0u };
@@ -329,6 +339,11 @@ int sc_assets_init_audio(void) {
 static int load_fighter_with_costume(int32_t chara_id, int32_t costume, ScFighterAsset *out) {
     char p_geo[128];
     char p_tex[128];
+    if (chara_id >= 0x100) {
+        snprintf(p_geo, sizeof(p_geo), SC_BASE_SD_DIR "/btlobj_%03x.scmdl", (unsigned)chara_id);
+        snprintf(p_tex, sizeof(p_tex), SC_BASE_SD_DIR "/btlobj_%03x.sctex", (unsigned)chara_id);
+        return sc_fighter_load(p_geo, p_tex, out);
+    }
     if (costume > 0) {
         snprintf(p_geo, sizeof(p_geo), SC_BASE_SD_DIR "/fighter_%03d_c%d.scmdl", (int)chara_id, (int)costume);
         snprintf(p_tex, sizeof(p_tex), SC_BASE_SD_DIR "/fighter_%03d_c%d.sctex", (int)chara_id, (int)costume);
@@ -461,41 +476,81 @@ static void sync_next_portrait_for_side(int side) {
     }
 }
 
+static void init_aux_pool_once(void) {
+    static int s_aux_inited = 0;
+    if (!s_aux_inited) {
+        for (uint32_t i = 0u; i < SC_MAX_AUX_OBJS; ++i) {
+            g_aux_slots[i].oid = -1;
+            g_aux_slots[i].chara = -1;
+            g_aux_pending[i].oid = -1;
+            g_aux_pending[i].chara = -1;
+            g_aux_pending[i].costume = 0;
+        }
+        s_aux_inited = 1;
+    }
+}
+
 void Sc_OnPartnerAttach(int32_t side, int32_t chara, int32_t costume, int32_t obj_id) {
     (void)side;
-    g_pending_partner_oid = obj_id;
-    g_pending_partner_chara = chara;
-    g_pending_partner_costume = costume;
+    init_aux_pool_once();
+    for (uint32_t i = 0u; i < SC_MAX_AUX_OBJS; ++i) {
+        if (g_aux_pending[i].oid < 0) {
+            g_aux_pending[i].oid = obj_id;
+            g_aux_pending[i].chara = chara;
+            g_aux_pending[i].costume = costume;
+            return;
+        }
+    }
+    g_aux_pending[0].oid = obj_id;
+    g_aux_pending[0].chara = chara;
+    g_aux_pending[0].costume = costume;
 }
 
 static void sync_partner_fighter(void) {
-    if (g_partner_oid >= 0 && BtlObj_Get(g_partner_oid) == NULL) {
-        C3D_FrameSync();
-        C3D_TexBind(0, NULL);
-        if (g_partner_chara >= 0) {
-            sc_fighter_free(&g_partner_fighter);
-            g_partner_chara = -1;
+    init_aux_pool_once();
+    for (uint32_t i = 0u; i < SC_MAX_AUX_OBJS; ++i) {
+        if (g_aux_slots[i].oid >= 0 && BtlObj_Get(g_aux_slots[i].oid) == NULL) {
+            C3D_FrameSync();
+            C3D_TexBind(0, NULL);
+            if (g_aux_slots[i].chara >= 0) {
+                sc_fighter_free(&g_aux_slots[i].asset);
+                g_aux_slots[i].chara = -1;
+            }
+            g_aux_slots[i].oid = -1;
         }
-        g_partner_oid = -1;
     }
-    if (g_pending_partner_oid >= 0 && g_pending_partner_chara >= 0) {
-        int32_t want_oid = g_pending_partner_oid;
-        int32_t want_c = g_pending_partner_chara;
-        int32_t want_cos = g_pending_partner_costume;
-        g_pending_partner_oid = -1;
-        g_pending_partner_chara = -1;
-        if (BtlObj_Get(want_oid) != NULL) {
+    for (uint32_t p = 0u; p < SC_MAX_AUX_OBJS; ++p) {
+        if (g_aux_pending[p].oid >= 0 && g_aux_pending[p].chara >= 0) {
+            int32_t want_oid = g_aux_pending[p].oid;
+            int32_t want_c = g_aux_pending[p].chara;
+            int32_t want_cos = g_aux_pending[p].costume;
+            g_aux_pending[p].oid = -1;
+            g_aux_pending[p].chara = -1;
+            if (BtlObj_Get(want_oid) == NULL) {
+                continue;
+            }
+            int32_t dst = -1;
+            for (uint32_t i = 0u; i < SC_MAX_AUX_OBJS; ++i) {
+                if (g_aux_slots[i].oid == want_oid || g_aux_slots[i].oid < 0) {
+                    dst = (int32_t)i;
+                    break;
+                }
+            }
+            if (dst < 0) {
+                dst = (int32_t)(g_aux_next_evict % SC_MAX_AUX_OBJS);
+                g_aux_next_evict++;
+            }
             C3D_FrameSync();
             C3D_TexBind(0, NULL);
             ScFighterAsset next_p;
             memset(&next_p, 0, sizeof(next_p));
             if (load_fighter_with_costume(want_c, want_cos, &next_p)) {
-                if (g_partner_chara >= 0) {
-                    sc_fighter_free(&g_partner_fighter);
+                if (g_aux_slots[dst].chara >= 0) {
+                    sc_fighter_free(&g_aux_slots[dst].asset);
                 }
-                g_partner_fighter = next_p;
-                g_partner_chara = want_c;
-                g_partner_oid = want_oid;
+                g_aux_slots[dst].asset = next_p;
+                g_aux_slots[dst].chara = want_c;
+                g_aux_slots[dst].oid = want_oid;
             }
         }
     }
@@ -725,13 +780,16 @@ void sc_assets_unload_combat_for_menu(void) {
         g_stage_id = -1;
     }
     g_tried_stage = -1;
-    if (g_partner_chara >= 0) {
-        sc_fighter_free(&g_partner_fighter);
-        g_partner_chara = -1;
+    init_aux_pool_once();
+    for (uint32_t i = 0u; i < SC_MAX_AUX_OBJS; ++i) {
+        if (g_aux_slots[i].chara >= 0) {
+            sc_fighter_free(&g_aux_slots[i].asset);
+            g_aux_slots[i].chara = -1;
+        }
+        g_aux_slots[i].oid = -1;
+        g_aux_pending[i].oid = -1;
+        g_aux_pending[i].chara = -1;
     }
-    g_partner_oid = -1;
-    g_pending_partner_oid = -1;
-    g_pending_partner_chara = -1;
     g_pending_voice_chara[0] = -1;
     g_pending_voice_chara[1] = -1;
     for (int s = 0; s < 2; ++s) {
@@ -929,7 +987,14 @@ void sc_assets_fini_all(void) {
     if (g_next_portrait_chara[1] >= 0) sc_tex_pack_free(&g_next_portraits[1]);
     if (g_tf_chara[0] >= 0) sc_fighter_free(&g_tf_cache[0]);
     if (g_tf_chara[1] >= 0) sc_fighter_free(&g_tf_cache[1]);
-    if (g_partner_chara >= 0) sc_fighter_free(&g_partner_fighter);
+    init_aux_pool_once();
+    for (uint32_t i = 0u; i < SC_MAX_AUX_OBJS; ++i) {
+        if (g_aux_slots[i].chara >= 0) {
+            sc_fighter_free(&g_aux_slots[i].asset);
+            g_aux_slots[i].chara = -1;
+        }
+        g_aux_slots[i].oid = -1;
+    }
     sc_stage_free(&g_stage);
 }
 
@@ -1071,9 +1136,31 @@ int32_t sc_assets_loaded_chara(int side) {
 }
 
 ScFighterAsset *sc_assets_partner_fighter(int32_t *out_oid, int32_t *out_chara) {
-    if (out_oid != NULL) *out_oid = g_partner_oid;
-    if (out_chara != NULL) *out_chara = g_partner_chara;
-    return &g_partner_fighter;
+    init_aux_pool_once();
+    for (uint32_t i = 0u; i < SC_MAX_AUX_OBJS; ++i) {
+        if (g_aux_slots[i].oid >= 0 && g_aux_slots[i].chara >= 0) {
+            if (out_oid != NULL) *out_oid = g_aux_slots[i].oid;
+            if (out_chara != NULL) *out_chara = g_aux_slots[i].chara;
+            return &g_aux_slots[i].asset;
+        }
+    }
+    if (out_oid != NULL) *out_oid = -1;
+    if (out_chara != NULL) *out_chara = -1;
+    return NULL;
+}
+
+uint32_t sc_assets_aux_count(void) {
+    return SC_MAX_AUX_OBJS;
+}
+
+ScFighterAsset *sc_assets_aux(uint32_t idx, int32_t *out_oid) {
+    init_aux_pool_once();
+    if (idx >= SC_MAX_AUX_OBJS || g_aux_slots[idx].oid < 0 || g_aux_slots[idx].chara < 0) {
+        if (out_oid != NULL) *out_oid = -1;
+        return NULL;
+    }
+    if (out_oid != NULL) *out_oid = g_aux_slots[idx].oid;
+    return &g_aux_slots[idx].asset;
 }
 
 C3D_Tex *sc_assets_find_portrait_tex(int side, int is_sub) {

@@ -1026,8 +1026,8 @@ int32_t Sc_HudQuadHook(const void *res, int32_t tex_idx, int32_t tex_w, int32_t 
 
 /* ---- Weak default stubs for 3DS menu/loading hooks (overridden by sc_menu_* / main_3ds) ---- */
 
-__attribute__((weak)) void Sc_OnPartnerAttach(int32_t obj_id, int32_t chara_id, int32_t costume) {
-    (void)obj_id; (void)chara_id; (void)costume;
+__attribute__((weak)) void Sc_OnPartnerAttach(int32_t side, int32_t chara, int32_t costume, int32_t obj_id) {
+    (void)side; (void)chara; (void)costume; (void)obj_id;
 }
 
 __attribute__((weak)) void Sc_OnTransformPrefetch(int32_t side, int32_t chara, int32_t costume) {

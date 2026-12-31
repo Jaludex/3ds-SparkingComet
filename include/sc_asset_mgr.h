@@ -41,6 +41,8 @@ int32_t         sc_assets_stage_id(void);
 ScFighterAsset *sc_assets_fighter(int side);
 int32_t         sc_assets_loaded_chara(int side);
 ScFighterAsset *sc_assets_partner_fighter(int32_t *out_oid, int32_t *out_chara);
+uint32_t        sc_assets_aux_count(void);
+ScFighterAsset *sc_assets_aux(uint32_t idx, int32_t *out_oid);
 C3D_Tex        *sc_assets_find_portrait_tex(int side, int is_sub);
 void            sc_assets_get_vram_totals(uint32_t *out_vram_kb, uint32_t *out_spill_kb);
 

@@ -682,6 +682,12 @@ def _cmd_cook_roster(args: argparse.Namespace) -> int:
         extracted_dir=args.extracted_dir,
         force=args.force,
     )
+    cook_3ds.cook_btl_objects(
+        args.iso,
+        args.out,
+        extracted_dir=args.extracted_dir,
+        force=args.force,
+    )
     return 0
 
 
@@ -887,6 +893,12 @@ def _cmd_cook_all(args: argparse.Namespace) -> int:
         force=args.force,
     )
     cook_3ds.cook_vfx_assets(
+        args.iso,
+        args.out,
+        extracted_dir=args.extracted_dir,
+        force=args.force,
+    )
+    cook_3ds.cook_btl_objects(
         args.iso,
         args.out,
         extracted_dir=args.extracted_dir,

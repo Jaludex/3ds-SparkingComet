@@ -406,11 +406,12 @@ static int32_t live_frame_hook(void) {
             }
             tris += sc_renderer_draw_fighter_live(sc_assets_fighter(0), oid0, &mvp_world);
             tris += sc_renderer_draw_fighter_live(sc_assets_fighter(1), oid1, &mvp_world);
-            int32_t partner_oid = -1;
-            int32_t partner_chara = -1;
-            ScFighterAsset *partner = sc_assets_partner_fighter(&partner_oid, &partner_chara);
-            if (partner != NULL && partner_oid >= 0 && partner_chara >= 0) {
-                tris += sc_renderer_draw_fighter_live(partner, partner_oid, &mvp_world);
+            for (uint32_t ai = 0u; ai < sc_assets_aux_count(); ++ai) {
+                int32_t aux_oid = -1;
+                ScFighterAsset *aux = sc_assets_aux(ai, &aux_oid);
+                if (aux != NULL && aux_oid >= 0) {
+                    tris += sc_renderer_draw_fighter_live(aux, aux_oid, &mvp_world);
+                }
             }
             /* Translucent stage pass (water/waterfalls/haze) draws after fighters so it depth-tests
              * cleanly against fighters, and before VFX so attacks are never washed out by stage blend. */
