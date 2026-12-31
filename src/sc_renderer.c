@@ -7,6 +7,7 @@
 #include "fighter_skin2_shbin.h"
 #include "sc_app_state.h"
 #include "sc_asset_mgr.h"
+#include "sc_menu_gfx.h"
 #include "stage_shbin.h"
 
 typedef struct ScShaderPair {
@@ -706,7 +707,22 @@ static void live_hud_quad_hook(const void *res, int32_t tex_idx, int32_t tex_w, 
         tex = sc_tex_pack_find(&g_hud_res[3], (uint16_t)tex_idx);
     } else if (res == FontIcon_GetRes()) {
         tex = sc_tex_pack_find(&g_hud_icons, (uint16_t)tex_idx);
-    } else if (res != hud_res_ptrs[4]) {
+    } else if (res == hud_res_ptrs[4]) {
+        /* 5th HUD sheet (0x0006 sub[2], HudCaption): Attract Demo top-right DBZ BT3 logo (tex 0, 256x128)
+         * and pulsing bottom "Press START button" (tex 1, 512x32), decoded live from PS2 RAM. */
+        const uint8_t *rf = (const uint8_t *)res;
+        int32_t tex_count = 0;
+        const uint8_t *ent_base = NULL;
+        memcpy(&tex_count, rf + 0x00u, sizeof(tex_count));
+        memcpy(&ent_base, rf + 0x10u, sizeof(ent_base));
+        if (ent_base != NULL && tex_idx >= 0 && tex_idx < tex_count) {
+            const void *entry = ent_base + (size_t)tex_idx * 0x40u;
+            tex = sc_menu_gfx_get_vfx_tex_ex(entry, entry, 512u, 0);
+            if (tex != NULL) {
+                C3D_TexSetWrap(tex, GPU_CLAMP_TO_EDGE, GPU_CLAMP_TO_EDGE);
+            }
+        }
+    } else {
         int side = (v[0][0] + v[1][0]) >= 512.0f ? 1 : 0;
         int is_sub = (v[0][1] + v[2][1]) >= 90.0f;
         tex = sc_assets_find_portrait_tex(side, is_sub);

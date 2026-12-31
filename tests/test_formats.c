@@ -228,6 +228,68 @@ static void test_scad_roundtrip_and_errors(void) {
     free(blob);
 }
 
+static void test_scvd_roundtrip_and_errors(void) {
+    ScScvdHeader h;
+    memset(&h, 0, sizeof(h));
+    h.magic = SC_MAGIC_SCVD;
+    h.version = SC_SCVD_VERSION;
+    h.tex_w = 256u;
+    h.tex_h = 256u;
+    h.active_w = 256u;
+    h.active_h = 240u;
+    h.fps_num = 20u;
+    h.fps_den = 1u;
+    h.frame_count = 10u;
+    h.frame_bytes = 256u * 256u / 2u;
+    h.video_offset = 4096u;
+    h.audio_offset = 4096u + 10u * h.frame_bytes;
+    h.audio_bytes = 44100u;
+    h.audio_rate = 22050u;
+    h.audio_channels = 1u;
+    h.audio_format = SC_SCVD_AUDIO_PCM16;
+    h.flags = SC_SCVD_FLAG_VFLIP;
+    h.crc32 = sc_crc32((const uint8_t *)&h, offsetof(ScScvdHeader, crc32));
+
+    uint64_t total_sz = (uint64_t)h.audio_offset + h.audio_bytes;
+    ScScvdHeader out;
+    assert(sc_scvd_validate((const uint8_t *)&h, sizeof(h), total_sz, &out) == SC_OK);
+    assert(out.frame_count == 10u && out.audio_rate == 22050u);
+
+    // Truncated file -> SC_ERR_BAD_SIZE.
+    assert(sc_scvd_validate((const uint8_t *)&h, sizeof(h), total_sz - 1u, &out) == SC_ERR_BAD_SIZE);
+
+    // Corrupted byte -> SC_ERR_BAD_CRC.
+    ScScvdHeader bad = h;
+    bad.fps_num = 24u;
+    assert(sc_scvd_validate((const uint8_t *)&bad, sizeof(bad), total_sz, &out) == SC_ERR_BAD_CRC);
+
+    // Bad magic / version.
+    bad = h;
+    bad.magic = SC_MAGIC_SCAD;
+    assert(sc_scvd_validate((const uint8_t *)&bad, sizeof(bad), total_sz, &out) == SC_ERR_BAD_MAGIC);
+    bad = h;
+    bad.version = 99u;
+    assert(sc_scvd_validate((const uint8_t *)&bad, sizeof(bad), total_sz, &out) == SC_ERR_BAD_VERSION);
+
+    // Non-pow2 tex_w -> SC_ERR_BAD_SIZE.
+    bad = h;
+    bad.tex_w = 300u;
+    bad.crc32 = sc_crc32((const uint8_t *)&bad, offsetof(ScScvdHeader, crc32));
+    assert(sc_scvd_validate((const uint8_t *)&bad, sizeof(bad), total_sz, &out) == SC_ERR_BAD_SIZE);
+
+    // Overlapping audio/video -> SC_ERR_BAD_SIZE.
+    bad = h;
+    bad.audio_offset = 4096u + h.frame_bytes;
+    bad.crc32 = sc_crc32((const uint8_t *)&bad, offsetof(ScScvdHeader, crc32));
+    assert(sc_scvd_validate((const uint8_t *)&bad, sizeof(bad), total_sz, &out) == SC_ERR_BAD_SIZE);
+
+    // Invalid channels -> SC_ERR_BAD_SIZE.
+    bad = h;
+    bad.audio_channels = 3u;
+    bad.crc32 = sc_crc32((const uint8_t *)&bad, offsetof(ScScvdHeader, crc32));
+    assert(sc_scvd_validate((const uint8_t *)&bad, sizeof(bad), total_sz, &out) == SC_ERR_BAD_SIZE);
+}
+
 static uint8_t *read_whole_file(const char *path, size_t *out_len) {
     FILE *fp = fopen(path, "rb");
     if (fp == NULL) {
@@ -344,6 +406,14 @@ static int verify_cooked_asset(const char *mode, const char *path) {
         if (st == SC_OK) {
             printf("SCAD OK count=%u rate=%u\n", aud.entry_count, aud.sample_rate);
         }
+    } else if (strcmp(mode, "--scvd") == 0) {
+        ScScvdHeader vid;
+        st = sc_scvd_validate(buf, nread, (uint64_t)nread, &vid);
+        if (st == SC_OK) {
+            printf("SCVD OK frames=%u %ux%u fps=%u/%u audio=%u\n",
+                   vid.frame_count, (unsigned)vid.active_w, (unsigned)vid.active_h,
+                   (unsigned)vid.fps_num, (unsigned)vid.fps_den, vid.audio_bytes);
+        }
     } else {
         free(buf);
         return 2;
@@ -364,7 +434,7 @@ int main(int argc, char **argv) {
     if (argc == 3 &&
         (strcmp(argv[1], "--sctx") == 0 || strcmp(argv[1], "--scmd") == 0 ||
          strcmp(argv[1], "--scst") == 0 || strcmp(argv[1], "--scdb") == 0 ||
-         strcmp(argv[1], "--scad") == 0)) {
+         strcmp(argv[1], "--scad") == 0 || strcmp(argv[1], "--scvd") == 0)) {
         return verify_cooked_asset(argv[1], argv[2]);
     }
     if (argc == 3) {
@@ -380,6 +450,7 @@ int main(int argc, char **argv) {
     test_scpk_validate_and_find();
     test_scdb_roundtrip_and_errors();
     test_scad_roundtrip_and_errors();
+    test_scvd_roundtrip_and_errors();
     printf("test_formats: PASS\n");
     return 0;
 }
