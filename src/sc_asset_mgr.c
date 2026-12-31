@@ -58,6 +58,7 @@ typedef struct ScPrefetchSlot {
     uint8_t  voc_ready;
     uint8_t  voc_failed;
     uint8_t  voc_only;
+    uint8_t  voice_jp;
     uint8_t *mdl_buf;
     size_t   mdl_len;
     uint8_t *tex_buf;
@@ -84,6 +85,19 @@ static void pf_free_slot_bufs(ScPrefetchSlot *s) {
     s->voc_ready = 0u;
     s->voc_failed = 0u;
     s->voc_only = 0u;
+    s->voice_jp = 0u;
+}
+
+/* BT3 SaveData.flags sits at +0x1608 (third_party/bt3/include/sys/save.h); bit 0 = SAVE_FLAG_VOICE (1=EN, 0=JP). */
+extern uint8_t *gSaveData;
+
+static int sc_voice_lang_is_jp(void) {
+    if (gSaveData == NULL) {
+        return 0;
+    }
+    int32_t flags = 0;
+    memcpy(&flags, gSaveData + 0x1608u, sizeof(flags));
+    return (flags & 1) == 0;
 }
 
 static uint8_t *pf_read_file_malloc(const char *path, size_t *out_len) {
@@ -125,6 +139,7 @@ static void pf_worker_main(void *arg) {
         int32_t costume = 0;
         uint32_t seq = 0u;
         uint8_t voc_only = 0u;
+        uint8_t voice_jp = 0u;
 
         LightLock_Lock(&g_pf_lock);
         for (int s = 0; s < 2; ++s) {
@@ -134,6 +149,7 @@ static void pf_worker_main(void *arg) {
                 costume = g_pf[s].costume;
                 seq = g_pf[s].seq;
                 voc_only = g_pf[s].voc_only;
+                voice_jp = g_pf[s].voice_jp;
                 found = s;
                 break;
             }
@@ -192,8 +208,14 @@ static void pf_worker_main(void *arg) {
         }
 
         if (voc_only || mdl_ok) {
-            snprintf(p_voc, sizeof(p_voc), SC_BASE_SD_DIR "/sfx_voice_%03d.scaud", (int)chara);
-            voc_buf = pf_read_file_malloc(p_voc, &voc_len);
+            if (voice_jp) {
+                snprintf(p_voc, sizeof(p_voc), SC_BASE_SD_DIR "/sfx_voice_jp_%03d.scaud", (int)chara);
+                voc_buf = pf_read_file_malloc(p_voc, &voc_len);
+            }
+            if (voc_buf == NULL) {
+                snprintf(p_voc, sizeof(p_voc), SC_BASE_SD_DIR "/sfx_voice_%03d.scaud", (int)chara);
+                voc_buf = pf_read_file_malloc(p_voc, &voc_len);
+            }
         }
 
         LightLock_Lock(&g_pf_lock);
@@ -241,9 +263,10 @@ static void pf_request_voice_only(int32_t side, int32_t chara) {
     if (g_pf_thread == NULL) {
         return;
     }
+    uint8_t jp = (uint8_t)sc_voice_lang_is_jp();
     LightLock_Lock(&g_pf_lock);
     ScPrefetchSlot *s = &g_pf[side];
-    if (s->chara == chara &&
+    if (s->chara == chara && s->voice_jp == jp &&
         (s->state == PF_PENDING || s->state == PF_LOADING || s->voc_ready || s->voc_failed)) {
         LightLock_Unlock(&g_pf_lock);
         return;
@@ -252,6 +275,7 @@ static void pf_request_voice_only(int32_t side, int32_t chara) {
     s->chara = chara;
     s->costume = 0;
     s->voc_only = 1u;
+    s->voice_jp = jp;
     s->seq++;
     s->state = PF_PENDING;
     LightLock_Unlock(&g_pf_lock);
@@ -270,10 +294,11 @@ void Sc_OnTransformPrefetch(int32_t side, int32_t chara, int32_t costume) {
     if (g_pf_thread == NULL) {
         return;
     }
+    uint8_t jp = (uint8_t)sc_voice_lang_is_jp();
     LightLock_Lock(&g_pf_lock);
     ScPrefetchSlot *s = &g_pf[side];
     if ((s->state == PF_PENDING || s->state == PF_LOADING || s->state == PF_READY) &&
-        s->chara == chara && s->costume == costume && !s->voc_only) {
+        s->chara == chara && s->costume == costume && s->voice_jp == jp && !s->voc_only) {
         LightLock_Unlock(&g_pf_lock);
         return;
     }
@@ -281,6 +306,7 @@ void Sc_OnTransformPrefetch(int32_t side, int32_t chara, int32_t costume) {
     s->chara = chara;
     s->costume = costume;
     s->voc_only = 0u;
+    s->voice_jp = jp;
     s->seq++;
     s->state = PF_PENDING;
     LightLock_Unlock(&g_pf_lock);
@@ -304,6 +330,8 @@ static ScAudioBank   g_tf_voice_cache[2];
 static int32_t       g_sfx_stage_id = -1;
 static int32_t       g_sfx_voice_id[2] = { -1, -1 };
 static int32_t       g_tf_voice_id[2] = { -1, -1 };
+static int8_t        g_sfx_voice_jp[2] = { -1, -1 };
+static int8_t        g_tf_voice_jp[2] = { -1, -1 };
 static int           g_audio_ok = 0;
 
 int32_t sc_assets_default_transform_target(int32_t chara_id) {
@@ -332,10 +360,12 @@ int sc_assets_init_audio(void) {
         (void)sc_adx_init(SC_BASE_SD_DIR "/voices_en.scvpk");
         sc_input_draw_boot_loading(51u, "INDEXING BGM PACK...");
         (void)sc_adx_add_pack(SC_BASE_SD_DIR "/bgm.scvpk");
-        /* Optional story/training voice add-on packs (if installed alongside an older voices_en.scvpk). */
+        /* Optional story/training/JP voice add-on packs (auto-detected if present on SD; 0 cost if absent). */
         (void)sc_adx_add_pack(SC_BASE_SD_DIR "/voices_story_en.scvpk");
         (void)sc_adx_add_pack(SC_BASE_SD_DIR "/voices_story_btl_en.scvpk");
         (void)sc_adx_add_pack(SC_BASE_SD_DIR "/voices_train_en.scvpk");
+        (void)sc_adx_add_pack(SC_BASE_SD_DIR "/voices_jp.scvpk");
+        (void)sc_adx_add_pack(SC_BASE_SD_DIR "/voices_story_btl_jp.scvpk");
     }
     return g_audio_ok;
 }
@@ -361,31 +391,45 @@ static int load_fighter_with_costume(int32_t chara_id, int32_t costume, ScFighte
 }
 
 static void load_voice_bank_for_side(int side, int32_t chara_id) {
-    if (!g_audio_ok || chara_id < 0 || g_sfx_voice_id[side] == chara_id) {
+    int8_t want_jp = (int8_t)sc_voice_lang_is_jp();
+    if (!g_audio_ok || chara_id < 0 ||
+        (g_sfx_voice_id[side] == chara_id && g_sfx_voice_jp[side] == want_jp)) {
         return;
     }
     uint32_t side_mask = (side == 0) ? 0x10u : 0x20u;
-    if (g_tf_voice_id[side] == chara_id) {
+    if (g_tf_voice_id[side] == chara_id && g_tf_voice_jp[side] == want_jp) {
         sc_audio_stop_bank(&g_audio, side_mask);
         ScAudioBank tmp = g_sfx_voice[side];
         int32_t prev_id = g_sfx_voice_id[side];
+        int8_t prev_jp = g_sfx_voice_jp[side];
         g_sfx_voice[side] = g_tf_voice_cache[side];
         g_sfx_voice_id[side] = chara_id;
+        g_sfx_voice_jp[side] = want_jp;
         g_tf_voice_cache[side] = tmp;
         g_tf_voice_id[side] = prev_id;
+        g_tf_voice_jp[side] = prev_jp;
         return;
     }
     if (g_sfx_voice[side].loaded && linearSpaceFree() < (1536u << 10)) {
         return;
     }
     char path[128];
-    snprintf(path, sizeof(path), SC_BASE_SD_DIR "/sfx_voice_%03d.scaud", (int)chara_id);
     ScAudioBank next_b;
-    if (sc_audio_bank_load_file(path, &next_b) == SC_OK) {
+    int loaded = 0;
+    if (want_jp) {
+        snprintf(path, sizeof(path), SC_BASE_SD_DIR "/sfx_voice_jp_%03d.scaud", (int)chara_id);
+        loaded = (sc_audio_bank_load_file(path, &next_b) == SC_OK);
+    }
+    if (!loaded) {
+        snprintf(path, sizeof(path), SC_BASE_SD_DIR "/sfx_voice_%03d.scaud", (int)chara_id);
+        loaded = (sc_audio_bank_load_file(path, &next_b) == SC_OK);
+    }
+    if (loaded) {
         sc_audio_stop_bank(&g_audio, side_mask);
         sc_audio_bank_free(&g_sfx_voice[side]);
         g_sfx_voice[side] = next_b;
         g_sfx_voice_id[side] = chara_id;
+        g_sfx_voice_jp[side] = want_jp;
     }
 }
 
@@ -696,9 +740,12 @@ static void promote_prefetched_to_tf_cache(void) {
             g_pf[s].mdl_len = g_pf[s].tex_len = g_pf[s].por_len = 0u;
             g_pf[s].mdl_ready = 0u;
         }
+        int8_t pf_voc_jp = (int8_t)sc_voice_lang_is_jp();
         if (g_pf[s].voc_ready && !g_pf[s].voc_only && g_pf[s].chara >= 0 &&
+            (int8_t)g_pf[s].voice_jp == pf_voc_jp &&
             (g_pf[s].chara == pf_chara || g_pf[s].chara == g_tf_chara[s]) &&
-            g_pf[s].chara != g_sfx_voice_id[s] && g_pf[s].chara != g_tf_voice_id[s]) {
+            !(g_pf[s].chara == g_sfx_voice_id[s] && g_sfx_voice_jp[s] == pf_voc_jp) &&
+            !(g_pf[s].chara == g_tf_voice_id[s] && g_tf_voice_jp[s] == pf_voc_jp)) {
             if (pf_chara < 0) {
                 pf_chara = g_pf[s].chara;
             }
@@ -752,13 +799,15 @@ static void promote_prefetched_to_tf_cache(void) {
 
         if (pf_voc != NULL) {
             if (g_audio_ok && pf_chara >= 0 && pf_chara == g_tf_chara[s] &&
-                pf_chara != g_sfx_voice_id[s] && pf_chara != g_tf_voice_id[s] &&
+                !(pf_chara == g_sfx_voice_id[s] && g_sfx_voice_jp[s] == pf_voc_jp) &&
+                !(pf_chara == g_tf_voice_id[s] && g_tf_voice_jp[s] == pf_voc_jp) &&
                 linearSpaceFree() >= (3584u << 10)) {
                 ScAudioBank next_b;
                 if (sc_audio_bank_load_mem(pf_voc, pf_voc_len, &next_b) == SC_OK) {
                     sc_audio_bank_free(&g_tf_voice_cache[s]);
                     g_tf_voice_cache[s] = next_b;
                     g_tf_voice_id[s] = pf_chara;
+                    g_tf_voice_jp[s] = pf_voc_jp;
                 }
                 did_work = 1;
             }
@@ -787,11 +836,12 @@ void sc_assets_hotswap_tick(int32_t oid0, int32_t oid1) {
                 int32_t vc = g_pending_voice_chara[s];
                 uint8_t *vbuf = g_pending_voice_buf[s];
                 size_t vlen = g_pending_voice_len[s];
+                int8_t want_jp = (int8_t)sc_voice_lang_is_jp();
                 if (vbuf == NULL && g_pf_sync_init && g_pf_thread != NULL) {
                     int keep_waiting = 0;
                     int voc_failed = 0;
                     LightLock_Lock(&g_pf_lock);
-                    if (g_pf[s].chara == vc && g_pf[s].voc_ready) {
+                    if (g_pf[s].chara == vc && (int8_t)g_pf[s].voice_jp == want_jp && g_pf[s].voc_ready) {
                         vbuf = g_pf[s].voc_buf;
                         vlen = g_pf[s].voc_len;
                         g_pf[s].voc_buf = NULL;
@@ -800,10 +850,10 @@ void sc_assets_hotswap_tick(int32_t oid0, int32_t oid1) {
                         if (!g_pf[s].mdl_ready && g_pf[s].state == PF_READY) {
                             g_pf[s].state = PF_IDLE;
                         }
-                    } else if (g_pf[s].chara == vc &&
+                    } else if (g_pf[s].chara == vc && (int8_t)g_pf[s].voice_jp == want_jp &&
                                (g_pf[s].state == PF_PENDING || g_pf[s].state == PF_LOADING)) {
                         keep_waiting = 1;
-                    } else if (g_pf[s].chara == vc && g_pf[s].voc_failed) {
+                    } else if (g_pf[s].chara == vc && (int8_t)g_pf[s].voice_jp == want_jp && g_pf[s].voc_failed) {
                         g_pf[s].voc_failed = 0u;
                         voc_failed = 1;
                     }
@@ -823,7 +873,8 @@ void sc_assets_hotswap_tick(int32_t oid0, int32_t oid1) {
                 g_pending_voice_chara[s] = -1;
                 g_pending_voice_buf[s] = NULL;
                 g_pending_voice_len[s] = 0u;
-                if (vbuf != NULL && vlen > 0u && g_audio_ok && g_sfx_voice_id[s] != vc) {
+                if (vbuf != NULL && vlen > 0u && g_audio_ok &&
+                    !(g_sfx_voice_id[s] == vc && g_sfx_voice_jp[s] == want_jp)) {
                     if (!(g_sfx_voice[s].loaded && linearSpaceFree() < (1536u << 10))) {
                         uint32_t side_mask = (s == 0) ? 0x10u : 0x20u;
                         ScAudioBank next_b;
@@ -832,6 +883,7 @@ void sc_assets_hotswap_tick(int32_t oid0, int32_t oid1) {
                             sc_audio_bank_free(&g_sfx_voice[s]);
                             g_sfx_voice[s] = next_b;
                             g_sfx_voice_id[s] = vc;
+                            g_sfx_voice_jp[s] = want_jp;
                         }
                     }
                     free(vbuf);
@@ -928,10 +980,12 @@ void sc_assets_unload_combat_for_menu(void) {
             if (g_sfx_voice_id[s] >= 0) {
                 sc_audio_bank_free(&g_sfx_voice[s]);
                 g_sfx_voice_id[s] = -1;
+                g_sfx_voice_jp[s] = -1;
             }
             if (g_tf_voice_id[s] >= 0) {
                 sc_audio_bank_free(&g_tf_voice_cache[s]);
                 g_tf_voice_id[s] = -1;
+                g_tf_voice_jp[s] = -1;
             }
         }
         if (!g_sfx_menu.loaded) {
