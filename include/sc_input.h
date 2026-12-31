@@ -183,7 +183,8 @@ typedef enum ScMenuBottomScreen {
     SC_MENU_BOT_TOUR      = 8,
     SC_MENU_BOT_UB        = 9,
     SC_MENU_BOT_MAIN      = 10,
-    SC_MENU_BOT_HISTORY   = 11
+    SC_MENU_BOT_HISTORY   = 11,
+    SC_MENU_BOT_TRAINING  = 12
 } ScMenuBottomScreen;
 
 /* Hit-test touch (tx, ty) on a menu bottom screen; returns PS2 button mask (0 if none) and optional button bitmask. */

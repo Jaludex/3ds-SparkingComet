@@ -39,6 +39,7 @@ int32_t Sc_MenuModeEnabled(int32_t mode);
 void sc_menu_bridge_set_boot_mode(int32_t mode);
 void sc_menu_bridge_set_first_run(int enable);
 int32_t sc_menu_bridge_get_mode(void);
+void sc_menu_bridge_clear_train_session(void);
 
 /* Scan base_sd_dir for cooked fighter_%03d.scmdl and stage_%02d.scstg and update gSaveData bits. */
 void sc_menu_bridge_sync_unlocks(const char *base_sd_dir,

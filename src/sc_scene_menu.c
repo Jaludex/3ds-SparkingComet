@@ -52,9 +52,11 @@ static int menu_pad_hook(int32_t socket, uint8_t data[18]) {
         bot_scr = SC_MENU_BOT_MAIN;
     } else if (cur_mode >= 6 && cur_mode <= 10) {
         bot_scr = SC_MENU_BOT_HISTORY;
+    } else if (cur_mode == 44) {
+        bot_scr = SC_MENU_BOT_TRAINING;
     } else if (cur_mode == 33 || cur_mode == 35) {
         bot_scr = SC_MENU_BOT_TOUR;
-    } else if (cur_mode == 34 || cur_mode == 39 || cur_mode == 40 ||
+    } else if (cur_mode == 34 || cur_mode == 39 || cur_mode == 40 || cur_mode == 45 ||
                cur_mode == 15 || cur_mode == 18 || cur_mode == 21 ||
                cur_mode == 25 || cur_mode == 29) {
         bot_scr = SC_MENU_BOT_CHARSEL;
@@ -700,11 +702,15 @@ void sc_scene_game_loop_run(void) {
                     BattleSetup_SetMember(1, 0, 29, 0, 0, CpuLevel_FromSetting(2), 100.0f, NULL);
                     BattleSetup_Finish();
                 } else {
-                    /* Return cleanly to UB, Tournament, or CharSel if a selected asset is missing on SDMC. */
+                    /* Return cleanly to UB, Tournament, Training, or CharSel if a selected asset is missing on SDMC. */
                     int32_t cur_m = sc_menu_bridge_get_mode();
                     int32_t back_m = 39;
                     if (cur_m >= 13 && cur_m <= 30) back_m = 13;
                     else if (cur_m >= 33 && cur_m <= 35) back_m = 33;
+                    else if (cur_m == 44 || cur_m == 45) {
+                        sc_menu_bridge_clear_train_session();
+                        back_m = 44;
+                    }
                     sc_menu_bridge_set_boot_mode(back_m);
                     continue;
                 }
@@ -749,6 +755,10 @@ void sc_scene_game_loop_run(void) {
             if (!was_demo && !was_story) {
                 if (cur_m >= 13 && cur_m <= 30) back_m = 13;
                 else if (cur_m >= 33 && cur_m <= 35) back_m = 33;
+                else if (cur_m == 44 || cur_m == 45) {
+                    sc_menu_bridge_clear_train_session();
+                    back_m = 44;
+                }
             }
             sc_menu_bridge_set_boot_mode(back_m);
         } else {
@@ -783,6 +793,10 @@ void sc_scene_game_loop_run(void) {
                 else if (cur_m == 30) back_m = 28;  /* Ultimate Battle Z courses */
                 else if (cur_m >= 13 && cur_m <= 30) back_m = 13;
                 else if (cur_m >= 33 && cur_m <= 35) back_m = 33;
+                else if (cur_m == 44 || cur_m == 45) {
+                    sc_menu_bridge_clear_train_session();
+                    back_m = 44;
+                }
             }
             sc_menu_bridge_set_boot_mode(back_m);
         }
