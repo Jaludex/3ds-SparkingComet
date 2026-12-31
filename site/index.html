@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#1565c0">
   <title>Sparking Comet — Native Old 3DS Port of Budokai Tenkaichi 3</title>
-  <meta name="description" content="A native Old Nintendo 3DS / 2DS port of the Dragon Ball Z: Budokai Tenkaichi 3 combat engine in C11 and PICA200, running at locked 30 FPS.">
+  <meta name="description" content="A native Old Nintendo 3DS / 2DS port of Dragon Ball Z: Budokai Tenkaichi 3 in C11 and PICA200, running at locked 30 FPS.">
   <link rel="icon" type="image/png" href="assets/favicon-32.png">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -19,7 +19,7 @@
     <a class="brand" href="#">
       <img class="brand-orb" src="assets/logo-orb.png" alt="Sparking Comet 3-Star Blue Orb" width="38" height="38">
       <span class="brand-name">Sparking Comet</span>
-      <span class="badge">v0.2.2</span>
+      <span class="badge">v0.3.0-dev</span>
     </a>
     <nav aria-label="Main navigation">
       <a href="#features">Features</a>
@@ -38,9 +38,9 @@
     <p class="tagline">Budokai Tenkaichi 3, reborn natively for Nintendo 3DS.</p>
 
     <p class="intro">
-      A native C11 + <code>citro3d</code> port of the PlayStation 2 combat engine, engineered from the
-      ground up for Old 3DS memory budgets with cel-shaded 3D battles at locked 30 FPS, dual-screen
-      controls, and an offline PC asset cooker.
+      A native C11 + <code>citro3d</code> port of PlayStation 2 <em>Budokai Tenkaichi 3</em>,
+      engineered for Old 3DS memory budgets with cel-shaded 3D battles at locked 30 FPS, authentic
+      menus &amp; game modes, dual-screen controls, and an offline PC asset cooker.
     </p>
 
     <div class="actions">
@@ -86,17 +86,17 @@
             <span class="card-kicker">Controls</span>
             <h3>Dual-Screen Combat Pad</h3>
             <p>
-              Full moveset mapped to Old 3DS buttons with a tactile bottom-screen pad for
-              Transformations, 5v5 Switch, Descend, and Z-Search, plus custom 3DS button prompts.
+              Full moveset mapped to Old 3DS buttons (1:1 D-Pad combos, rapid <code>A</code> clash
+              mashing) with a tactile bottom pad for Transform, 5v5 Switch, Descend, and Z-Search.
             </p>
           </article>
 
           <article class="feature-card">
             <span class="card-kicker">Content</span>
-            <h3>Full Roster &amp; Audio Stream</h3>
+            <h3>Modes, Full Roster &amp; Audio</h3>
             <p>
-              Supports all 161 fighters, 188 alternate costumes, 35 stages, English ADX voices,
-              announcer lines, and stereo looping BT3 BGM via <code>ndsp</code>.
+              Duel, 5v5 Team Battle, World Tournament, Ultimate Battle (Mission 100), Opening Movie,
+              44 3D battle props, 161 fighters, 188 costumes, 35 stages, 16,495 ADX voices, and 84 BGM tracks.
             </p>
           </article>
 
@@ -104,17 +104,17 @@
             <span class="card-kicker">Setup</span>
             <h3>Visual Offline Cooker</h3>
             <p>
-              Guided desktop GUI (<code>cook_gui.py</code>) verifies your legal USA disc image and
-              packs models, textures, sim data, and audio straight to your SD card.
+              Guided desktop GUI (<code>SparkingComet-Cooker</code>) verifies your legal USA disc
+              image, cooks models, textures, sim data &amp; audio, and builds your 3D-banner <code>.cia</code>.
             </p>
           </article>
 
           <article class="feature-card">
-            <span class="card-kicker">Multiplayer · WIP</span>
+            <span class="card-kicker">Multiplayer · Testing</span>
             <h3>Local Wireless Lockstep</h3>
             <p>
-              Deterministic 30 Hz <code>nwm:UDS</code> transport verified over 5,400-frame loopback
-              stress tests with zero desyncs — wiring into the menu lobby next.
+              Deterministic 30 Hz <code>nwm:UDS</code> transport with DS/3DS-style lobby and authentic
+              <code>CharSel</code> / <code>StageSel</code>, currently undergoing 2-console hardware testing.
             </p>
           </article>
         </div>
@@ -152,9 +152,9 @@
             <div>
               <h3>Cook assets to your SD card</h3>
               <p>
-                Run <code>python3 tools/cook_gui.py</code> (or <code>tools/cooker.py cook-all</code>),
-                select your ISO and <code>sdmc:/3ds/SparkingComet</code>, choose Curated or Full
-                Roster, and launch the game.
+                Launch <code>SparkingComet-Cooker</code> (or <code>tools/cooker.py cook-all --full-roster</code>),
+                select your ISO and <code>sdmc:/3ds/SparkingComet</code>, and run the full cook to
+                generate all game assets and your personalized 3D-banner <code>.cia</code>.
               </p>
             </div>
           </li>
@@ -200,9 +200,8 @@
         <details>
           <summary>How much SD card space do I need?</summary>
           <p>
-            The curated starter roster (7 stages, 17 fighters) uses around <strong>220 MiB</strong>,
-            while the full BT3 roster (35 stages, 161 fighters, 188 alternate costumes, full voice
-            and BGM packs) takes roughly <strong>2.0 GiB</strong>.
+            The full BT3 asset pack (35 stages, 161 fighters, 188 alternate costumes, 44 3D battle
+            props, opening movie, full voice and BGM packs) takes roughly <strong>2.1 GiB</strong>.
           </p>
         </details>
       </div>

@@ -92,7 +92,7 @@ jobs:
           rm -rf /tmp/cooker-tools
           python3 -m venv /tmp/venv
           /tmp/venv/bin/pip install --upgrade pip
-          /tmp/venv/bin/pip install pyinstaller pillow gltflib dataclasses-json
+          /tmp/venv/bin/pip install pyinstaller pillow gltflib dataclasses-json imageio-ffmpeg
 
       - name: Build Linux Cooker bundle
         env:
@@ -131,7 +131,7 @@ jobs:
           python-version: "3.12"
 
       - name: Install Python deps
-        run: python -m pip install --upgrade pip pyinstaller pillow gltflib dataclasses-json
+        run: python -m pip install --upgrade pip pyinstaller pillow gltflib dataclasses-json imageio-ffmpeg
 
       - name: Install tex3ds via MSYS2 + devkitPro pacman
         uses: msys2/setup-msys2@v2
@@ -208,7 +208,7 @@ jobs:
       - name: Install Python deps, tex3ds, makerom & bannertool
         run: |
           set -euo pipefail
-          python3 -m pip install --upgrade pip pyinstaller pillow gltflib dataclasses-json
+          python3 -m pip install --upgrade pip pyinstaller pillow gltflib dataclasses-json imageio-ffmpeg
           brew install cmake
           mkdir -p /tmp/cooker-tools
 

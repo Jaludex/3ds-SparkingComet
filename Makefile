@@ -2,8 +2,9 @@
 
 TARGET      := 3ds-SparkingComet
 APP_TITLE   := SparkingComet
-APP_DESC    := Native Old 3DS combat engine port/demake
+APP_DESC    := Native Old 3DS port of DBZ: Budokai Tenkaichi 3
 APP_AUTHOR  := Jaludex
+APP_VERSION ?= 0.3.0-DEV
 
 BUILD_3DS   := build/3ds
 BUILD_HOST  := build/host
@@ -36,7 +37,7 @@ SHBIN_OBJS  := $(patsubst src/%.v.pica,$(BUILD_3DS)/%_shbin.o,$(3DS_SHADERS))
 3DS_DEPS    := $(3DS_OBJS:.o=.d)
 
 3DS_ARCH    := -march=armv6k -mtune=mpcore -mfloat-abi=hard -mtp=soft
-3DS_CFLAGS  := -std=c11 -O2 -g $(3DS_ARCH) -D__3DS__ -DSPARKING_3DS \
+3DS_CFLAGS  := -std=c11 -O2 -g $(3DS_ARCH) -D__3DS__ -DSPARKING_3DS -DSC_APP_VERSION=\"$(APP_VERSION)\" \
                -Iinclude -Isrc -Ithird_party/bt3/data -I$(BUILD_3DS) -I$(DEVKITPRO)/libctru/include \
                -Wall -Wextra -Werror -ffunction-sections -fdata-sections -MMD -MP
 3DS_LDFLAGS := -specs=3dsx.specs -g $(3DS_ARCH) -Wl,--gc-sections -Wl,-z,noexecstack -L$(DEVKITPRO)/libctru/lib
@@ -67,7 +68,7 @@ else
   endif
 endif
 
-HOST_CFLAGS := -std=c11 -O1 -g $(HOST_ARCH_FLAGS) -Iinclude -Wall -Wextra -Werror $(SAN_FLAGS) -MMD -MP
+HOST_CFLAGS := -std=c11 -O1 -g $(HOST_ARCH_FLAGS) -DSC_APP_VERSION=\"$(APP_VERSION)\" -Iinclude -Wall -Wextra -Werror $(SAN_FLAGS) -MMD -MP
 HOST_SRCS   := tests/test_formats.c src/sc_formats.c
 HOST_OBJS   := $(patsubst %.c,$(BUILD_HOST)/%.o,$(HOST_SRCS))
 HOST_DEPS   := $(HOST_OBJS:.o=.d)

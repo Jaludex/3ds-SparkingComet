@@ -562,7 +562,11 @@ def cook_adx_voice_pack(
     fids: set[int] = set()
     if include_menu_and_stream_se:
         # USA default language (SaveData.flags bit 0 = 1 -> English = base + VOICE_LANG2_OFFSET 0x55C).
-        fids.update(range(0x83B4 + 0x55C, 0x8750 + 0x55C))  # All EN menu/story/narrator/duel/title voices
+        # Covers Dragon History guides/narrator (0x83B4..0x85B6), Shenron (0x85B7), DuelMenu (0x85C7),
+        # World Tournament / Entry / Bracket (0x85D3), Title Screen (0x86F9),
+        # Ultimate Battle / Solo / Training guides (0x8765..0x8864),
+        # plus StreamSe battle/cinematic SE (0x8C00..0x8D4E).
+        fids.update(range(0x83B4 + 0x55C, 0x8864 + 0x55C))  # 0x8910..0x8DC0 (includes StreamSe)
         fids.update(range(0x8C00, 0x8D4E))                  # StreamSe (battle explosions / cinematic SE)
         fids.update(range(0x10B6C, 0x10BA4))                # Announcer EN ("FIGHT!", "K.O.!", "YOU WIN!")
         fids.update(range(0x10BC4, 0x10BE8))                # Story/menu StreamSe (jingles, ambient wind)

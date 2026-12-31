@@ -14,6 +14,8 @@
 
 int  sc_renderer_init(void);
 void sc_renderer_fini(void);
+void sc_renderer_set_high_visuals(int enabled);
+int  sc_renderer_get_high_visuals(void);
 
 shaderProgram_s *sc_renderer_stage_prog(void);
 C3D_AttrInfo    *sc_renderer_stage_attr(void);

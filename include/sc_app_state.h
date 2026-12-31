@@ -78,6 +78,8 @@ typedef struct ScBtlSeqView {
 extern ScBtlSeqView *gBtlSeq;
 extern void *gBtlCamView;
 extern void BtlCam_SelectView(int32_t idx);
+extern int32_t BtlCam_GetPriorityView(void);
+extern int32_t DemoCam_IsActive(void);
 extern void *gHud;
 extern void Dma_ResetBuffers(void);
 extern void Hud_Draw(void);
@@ -137,6 +139,8 @@ typedef struct ScAppState {
     C3D_Mtx           proj_world;
     int               assets_ok;
     int               hud_ok;
+    int               is_new_3ds;
+    int               high_visuals;
 
     /* Input configuration & bottom combat pad state */
     ScInputConfig     input_cfg;
@@ -150,6 +154,7 @@ typedef struct ScAppState {
     ScLockstepPeer    uds_peer;
     ScNetInputPacket  uds_p1_pkt;
     ScNetInputPacket  uds_p2_pkt;
+    uint32_t          uds_rng_seed;
     uint32_t          uds_last_hash;
 
     /* Scene control & diagnostics / frame capture */

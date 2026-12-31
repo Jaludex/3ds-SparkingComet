@@ -133,6 +133,10 @@ static const uint8_t k_col4_first[4][32] = {
 static uint8_t  g_col8[16][16];
 static uint16_t g_col4[16][32];
 static uint8_t  g_morton_lut[64];
+static uint8_t  g_morton_t8_1x[4][64];
+static uint8_t  g_morton_t8_2x[64];
+static uint16_t g_morton_t4_1x[8][64];
+static uint16_t g_morton_t4_2x[2][64];
 static int      g_tables_ready = 0;
 
 static void init_lut_tables(void) {
@@ -154,6 +158,19 @@ static void init_lut_tables(void) {
         uint32_t x = (i & 1u) | ((i & 4u) >> 1) | ((i & 16u) >> 2);
         uint32_t y = ((i & 2u) >> 1) | ((i & 8u) >> 2) | ((i & 32u) >> 3);
         g_morton_lut[i] = (uint8_t)((y << 3) | x);
+        uint32_t fy = 7u - y;
+        g_morton_t8_2x[i] = g_col8[fy << 1][x << 1];
+        for (uint32_t qy = 0u; qy < 2u; ++qy) {
+            uint32_t ly = (qy << 3) | fy;
+            for (uint32_t qx = 0u; qx < 2u; ++qx) {
+                g_morton_t8_1x[(qy << 1) | qx][i] = g_col8[ly][(qx << 3) | x];
+            }
+            for (uint32_t qx = 0u; qx < 4u; ++qx) {
+                g_morton_t4_1x[(qy << 2) | qx][i] = g_col4[ly][(qx << 3) | x];
+            }
+        }
+        g_morton_t4_2x[0][i] = g_col4[fy << 1][x << 1];
+        g_morton_t4_2x[1][i] = g_col4[fy << 1][16u | (x << 1)];
     }
     g_tables_ready = 1;
 }
@@ -291,10 +308,17 @@ static uint16_t expand_gs_color_rgba4(uint32_t val, uint32_t psm, int scale_rgb_
     return (uint16_t)(((r >> 4) << 12) | ((g >> 4) << 8) | ((b >> 4) << 4) | (a >> 4));
 }
 
-static int gs_upload_packet_to_buf(uint8_t *mem, uint32_t mem_bytes,
-                                   const uint8_t *pkt, uint32_t pkt_len,
-                                   uint32_t dbp, uint32_t dbw, uint32_t dpsm) {
-    if (pkt == NULL || pkt_len < 0x40u) {
+typedef struct ScGsLinearPkt {
+    const uint8_t *raw;
+    uint32_t       raw_bytes;
+    uint32_t       dsax;
+    uint32_t       dsay;
+    uint32_t       rrw;
+    uint32_t       rrh;
+} ScGsLinearPkt;
+
+static int gs_parse_packet_linear(const uint8_t *pkt, uint32_t pkt_len, ScGsLinearPkt *out) {
+    if (pkt == NULL || pkt_len < 0x40u || out == NULL) {
         return 0;
     }
     uint32_t pos = 0x10u; /* Skip 16-byte DMA tag header present in BT3 TexEntry packets. */
@@ -354,7 +378,28 @@ static int gs_upload_packet_to_buf(uint8_t *mem, uint32_t mem_bytes,
     if ((uint32_t)data_ofs + raw_bytes > pkt_len) {
         raw_bytes = pkt_len - (uint32_t)data_ofs;
     }
-    const uint8_t *raw = pkt + (uint32_t)data_ofs;
+    out->raw = pkt + (uint32_t)data_ofs;
+    out->raw_bytes = raw_bytes;
+    out->dsax = dsax;
+    out->dsay = dsay;
+    out->rrw = rrw;
+    out->rrh = rrh;
+    return 1;
+}
+
+static int gs_upload_packet_to_buf(uint8_t *mem, uint32_t mem_bytes,
+                                   const uint8_t *pkt, uint32_t pkt_len,
+                                   uint32_t dbp, uint32_t dbw, uint32_t dpsm) {
+    ScGsLinearPkt lp;
+    if (!gs_parse_packet_linear(pkt, pkt_len, &lp)) {
+        return 0;
+    }
+    const uint8_t *raw = lp.raw;
+    uint32_t raw_bytes = lp.raw_bytes;
+    uint32_t dsax = lp.dsax;
+    uint32_t dsay = lp.dsay;
+    uint32_t rrw = lp.rrw;
+    uint32_t rrh = lp.rrh;
     uint32_t mem_mask = mem_bytes - 1u;
     uint32_t bw = (dbw == 0u) ? 1u : dbw;
     uint32_t zx = ((dpsm & 0x30u) == 0x30u) ? 0x18u : 0u;
@@ -531,6 +576,7 @@ static uint32_t       g_cache_vram_bytes  = 0u;
 static uint32_t       g_cache_vram_cap    = 0u; /* Enabled in menus (3 MiB), 0 in battle */
 static uint32_t       g_cache_fcram_bytes = 0u;
 static uint32_t       g_cache_fcram_cap   = 5120u * 1024u; /* 5.0 MiB default in menus */
+static uint32_t       g_vfx_max_dim       = 128u;          /* 128 on O3DS, 256 on N3DS High */
 static uint32_t       g_cache_high_water  = 0u;
 static uint32_t       g_frame_seq         = 1u;
 static int            g_gpu_synced_frame  = 0;
@@ -786,22 +832,35 @@ static ScMenuTexSlot *cache_get_or_decode(const Bt3TexEntry *pix_e,
         return NULL;
     }
 
-    /* Decode into scratch relative GS VRAM (bp=0 for pixels, bp=0 for CLUT). */
+    /* Direct linear fast-path: skip g_gs_pix_buf memset + GS swizzle + unswizzle for full-image same-format uploads. */
     uint32_t pix_dbw  = pix_e->pix_blt & 0x3Fu;
     uint32_t pix_dpsm = (pix_e->pix_blt >> 8) & 0x3Fu;
     uint32_t bits = gs_psm_bits(psm);
-    uint32_t clear_sz = (((tbw > 0u ? tbw : 1u) * 64u * orig_h * bits) >> 3);
-    if ((uint32_t)pix_e->pix_size > clear_sz) {
-        clear_sz = (uint32_t)pix_e->pix_size;
-    }
-    clear_sz = (clear_sz + 8191u) & ~8191u;
-    if (clear_sz < 8192u) clear_sz = 8192u;
-    if (clear_sz > GS_PIX_BUF_BYTES) clear_sz = GS_PIX_BUF_BYTES;
-    memset(g_gs_pix_buf, 0, clear_sz);
-    if (!gs_upload_packet_to_buf(g_gs_pix_buf, GS_PIX_BUF_BYTES,
-                                 pix_e->pix, (uint32_t)pix_e->pix_size,
-                                 0u, pix_dbw, pix_dpsm)) {
-        return NULL;
+    uint32_t psm_zx = ((psm & 0x30u) == 0x30u) ? 0x18u : 0u;
+    uint32_t psm_base = psm_zx ? (psm & 0x0Fu) : psm;
+    ScGsLinearPkt pix_lp;
+    int pix_direct = 0;
+    if (psm_zx == 0u && pix_dpsm == psm &&
+        (psm_base == GS_PSM_T8 || psm_base == GS_PSM_T4 || psm_base == GS_PSM_CT32) &&
+        gs_parse_packet_linear(pix_e->pix, (uint32_t)pix_e->pix_size, &pix_lp) &&
+        pix_lp.dsax == 0u && pix_lp.dsay == 0u &&
+        pix_lp.rrw == orig_w && pix_lp.rrh == orig_h &&
+        pix_lp.raw_bytes >= ((orig_w * orig_h * bits) >> 3)) {
+        pix_direct = 1;
+    } else {
+        uint32_t clear_sz = (((tbw > 0u ? tbw : 1u) * 64u * orig_h * bits) >> 3);
+        if ((uint32_t)pix_e->pix_size > clear_sz) {
+            clear_sz = (uint32_t)pix_e->pix_size;
+        }
+        clear_sz = (clear_sz + 8191u) & ~8191u;
+        if (clear_sz < 8192u) clear_sz = 8192u;
+        if (clear_sz > GS_PIX_BUF_BYTES) clear_sz = GS_PIX_BUF_BYTES;
+        memset(g_gs_pix_buf, 0, clear_sz);
+        if (!gs_upload_packet_to_buf(g_gs_pix_buf, GS_PIX_BUF_BYTES,
+                                     pix_e->pix, (uint32_t)pix_e->pix_size,
+                                     0u, pix_dbw, pix_dpsm)) {
+            return NULL;
+        }
     }
 
     uint16_t pal[256];
@@ -810,33 +869,71 @@ static ScMenuTexSlot *cache_get_or_decode(const Bt3TexEntry *pix_e,
         if (clut_e->clut != NULL && clut_e->clut_size > 0) {
             uint32_t clut_dbw  = clut_e->clut_blt & 0x3Fu;
             uint32_t clut_dpsm = (clut_e->clut_blt >> 8) & 0x3Fu;
-            memset(g_gs_clut_buf, 0, GS_CLUT_BUF_BYTES);
-            (void)gs_upload_packet_to_buf(g_gs_clut_buf, GS_CLUT_BUF_BYTES,
-                                          clut_e->clut, (uint32_t)clut_e->clut_size,
-                                          0u, clut_dbw, clut_dpsm);
             uint32_t cbp_rel = cbp_delta & 0x3Fu;
             int scale_rgb = (scale_rgb_override >= 0) ? scale_rgb_override : (use_csa_override ? 1 : 0);
-            if (bits == 8u) {
-                for (uint32_t idx = 0u; idx < 256u; ++idx) {
-                    uint32_t swiz = (idx & 0xE7u) | ((idx & 8u) << 1) | ((idx & 0x10u) >> 1);
-                    uint32_t raw = gs_read_pixel(g_gs_clut_buf, GS_CLUT_BUF_BYTES - 1u,
-                                                 cbp_rel, 1u, cpsm, swiz & 15u, swiz >> 4);
-                    pal[idx] = expand_gs_color_rgba4(raw, cpsm, scale_rgb);
-                }
-            } else {
-                uint32_t csa_ofs = (csa & 0x0Fu) * 16u;
-                for (uint32_t idx = 0u; idx < 16u; ++idx) {
-                    uint32_t raw;
-                    if (csa_ofs != 0u) {
-                        uint32_t s = idx + csa_ofs;
-                        uint32_t swiz = (s & 0xE7u) | ((s & 8u) << 1) | ((s & 0x10u) >> 1);
-                        raw = gs_read_pixel(g_gs_clut_buf, GS_CLUT_BUF_BYTES - 1u,
-                                            cbp_rel, 1u, cpsm, swiz & 15u, swiz >> 4);
-                    } else {
-                        raw = gs_read_pixel(g_gs_clut_buf, GS_CLUT_BUF_BYTES - 1u,
-                                            cbp_rel, 1u, cpsm, idx & 7u, idx >> 3);
+            uint32_t c_bpp = (cpsm == GS_PSM_CT32) ? 4u : ((cpsm == GS_PSM_CT16 || cpsm == GS_PSM_CT16S) ? 2u : 0u);
+            ScGsLinearPkt clp;
+            int clut_direct = 0;
+            if (c_bpp != 0u && cbp_rel == 0u && clut_dpsm == cpsm &&
+                gs_parse_packet_linear(clut_e->clut, (uint32_t)clut_e->clut_size, &clp) &&
+                clp.dsax == 0u && clp.dsay == 0u) {
+                if (bits == 8u && clp.rrw == 16u && clp.rrh == 16u && clp.raw_bytes >= 256u * c_bpp) {
+                    clut_direct = 1;
+                    for (uint32_t idx = 0u; idx < 256u; ++idx) {
+                        uint32_t swiz = (idx & 0xE7u) | ((idx & 8u) << 1) | ((idx & 0x10u) >> 1);
+                        uint32_t raw = 0u;
+                        if (c_bpp == 4u) {
+                            memcpy(&raw, clp.raw + swiz * 4u, 4u);
+                        } else {
+                            uint16_t raw16 = 0u;
+                            memcpy(&raw16, clp.raw + swiz * 2u, 2u);
+                            raw = raw16;
+                        }
+                        pal[idx] = expand_gs_color_rgba4(raw, cpsm, scale_rgb);
                     }
-                    pal[idx] = expand_gs_color_rgba4(raw, cpsm, scale_rgb);
+                } else if (bits == 4u && (csa & 0x0Fu) == 0u &&
+                           clp.rrw == 8u && clp.rrh == 2u && clp.raw_bytes >= 16u * c_bpp) {
+                    clut_direct = 1;
+                    for (uint32_t idx = 0u; idx < 16u; ++idx) {
+                        uint32_t raw = 0u;
+                        if (c_bpp == 4u) {
+                            memcpy(&raw, clp.raw + idx * 4u, 4u);
+                        } else {
+                            uint16_t raw16 = 0u;
+                            memcpy(&raw16, clp.raw + idx * 2u, 2u);
+                            raw = raw16;
+                        }
+                        pal[idx] = expand_gs_color_rgba4(raw, cpsm, scale_rgb);
+                    }
+                }
+            }
+            if (!clut_direct) {
+                memset(g_gs_clut_buf, 0, GS_CLUT_BUF_BYTES);
+                (void)gs_upload_packet_to_buf(g_gs_clut_buf, GS_CLUT_BUF_BYTES,
+                                              clut_e->clut, (uint32_t)clut_e->clut_size,
+                                              0u, clut_dbw, clut_dpsm);
+                if (bits == 8u) {
+                    for (uint32_t idx = 0u; idx < 256u; ++idx) {
+                        uint32_t swiz = (idx & 0xE7u) | ((idx & 8u) << 1) | ((idx & 0x10u) >> 1);
+                        uint32_t raw = gs_read_pixel(g_gs_clut_buf, GS_CLUT_BUF_BYTES - 1u,
+                                                     cbp_rel, 1u, cpsm, swiz & 15u, swiz >> 4);
+                        pal[idx] = expand_gs_color_rgba4(raw, cpsm, scale_rgb);
+                    }
+                } else {
+                    uint32_t csa_ofs = (csa & 0x0Fu) * 16u;
+                    for (uint32_t idx = 0u; idx < 16u; ++idx) {
+                        uint32_t raw;
+                        if (csa_ofs != 0u) {
+                            uint32_t s = idx + csa_ofs;
+                            uint32_t swiz = (s & 0xE7u) | ((s & 8u) << 1) | ((s & 0x10u) >> 1);
+                            raw = gs_read_pixel(g_gs_clut_buf, GS_CLUT_BUF_BYTES - 1u,
+                                                cbp_rel, 1u, cpsm, swiz & 15u, swiz >> 4);
+                        } else {
+                            raw = gs_read_pixel(g_gs_clut_buf, GS_CLUT_BUF_BYTES - 1u,
+                                                cbp_rel, 1u, cpsm, idx & 7u, idx >> 3);
+                        }
+                        pal[idx] = expand_gs_color_rgba4(raw, cpsm, scale_rgb);
+                    }
                 }
             }
         }
@@ -952,43 +1049,187 @@ static ScMenuTexSlot *cache_get_or_decode(const Bt3TexEntry *pix_e,
     uint32_t out_pos = 0u;
     uint32_t pix_mask = GS_PIX_BUF_BYTES - 1u;
     uint32_t eff_bw = (tbw == 0u) ? 1u : tbw;
-    uint32_t psm_zx = ((psm & 0x30u) == 0x30u) ? 0x18u : 0u;
-    uint32_t psm_base = psm_zx ? (psm & 0x0Fu) : psm;
 
-    if (psm_base == GS_PSM_T8) {
-        uint32_t bw_half = eff_bw >> 1;
+    if (pix_direct && psm_base == GS_PSM_T8) {
+        const uint8_t *src = pix_lp.raw;
         for (uint32_t ty = 0u; ty < dst_h; ty += 8u) {
+            uint32_t row_ofs[8];
+            for (uint32_t my = 0u; my < 8u; ++my) {
+                uint32_t sy = (dst_h - 1u - (ty + my)) << sy_shift;
+                if (sy >= orig_h) sy = orig_h - 1u;
+                row_ofs[my] = sy * orig_w;
+            }
             for (uint32_t tx = 0u; tx < dst_w; tx += 8u) {
-                for (uint32_t m = 0u; m < 64u; ++m) {
-                    uint32_t mx = g_morton_lut[m] & 7u;
-                    uint32_t my = g_morton_lut[m] >> 3;
-                    uint32_t sy = (dst_h - 1u - (ty + my)) << sy_shift;
+                uint32_t col_x[8];
+                for (uint32_t mx = 0u; mx < 8u; ++mx) {
                     uint32_t sx = (tx + mx) << sx_shift;
                     if (sx >= orig_w) sx = orig_w - 1u;
-                    if (sy >= orig_h) sy = orig_h - 1u;
-                    uint32_t a = ((((sy >> 1) & ~0x1Fu) * bw_half + ((sx >> 2) & ~0x1Fu) +
-                                   k_blk32[(sy >> 4) & 3u][(sx >> 4) & 7u]) << 8) +
-                                 g_col8[sy & 15u][sx & 15u];
-                    dst_px[out_pos++] = pal[g_gs_pix_buf[a & pix_mask]];
+                    col_x[mx] = sx;
+                }
+                for (uint32_t m = 0u; m < 64u; ++m) {
+                    uint32_t ml = g_morton_lut[m];
+                    dst_px[out_pos++] = pal[src[row_ofs[ml >> 3] + col_x[ml & 7u]]];
+                }
+            }
+        }
+    } else if (pix_direct && psm_base == GS_PSM_T4) {
+        const uint8_t *src = pix_lp.raw;
+        for (uint32_t ty = 0u; ty < dst_h; ty += 8u) {
+            uint32_t row_ofs[8];
+            for (uint32_t my = 0u; my < 8u; ++my) {
+                uint32_t sy = (dst_h - 1u - (ty + my)) << sy_shift;
+                if (sy >= orig_h) sy = orig_h - 1u;
+                row_ofs[my] = sy * orig_w;
+            }
+            for (uint32_t tx = 0u; tx < dst_w; tx += 8u) {
+                uint32_t col_x[8];
+                for (uint32_t mx = 0u; mx < 8u; ++mx) {
+                    uint32_t sx = (tx + mx) << sx_shift;
+                    if (sx >= orig_w) sx = orig_w - 1u;
+                    col_x[mx] = sx;
+                }
+                for (uint32_t m = 0u; m < 64u; ++m) {
+                    uint32_t ml = g_morton_lut[m];
+                    uint32_t lin = row_ofs[ml >> 3] + col_x[ml & 7u];
+                    uint8_t b = src[lin >> 1];
+                    dst_px[out_pos++] = pal[(lin & 1u) ? (b >> 4) : (b & 0x0Fu)];
+                }
+            }
+        }
+    } else if (pix_direct && psm_base == GS_PSM_CT32) {
+        const uint8_t *src = pix_lp.raw;
+        for (uint32_t ty = 0u; ty < dst_h; ty += 8u) {
+            uint32_t row_ofs[8];
+            for (uint32_t my = 0u; my < 8u; ++my) {
+                uint32_t sy = (dst_h - 1u - (ty + my)) << sy_shift;
+                if (sy >= orig_h) sy = orig_h - 1u;
+                row_ofs[my] = sy * orig_w;
+            }
+            for (uint32_t tx = 0u; tx < dst_w; tx += 8u) {
+                uint32_t col_x[8];
+                for (uint32_t mx = 0u; mx < 8u; ++mx) {
+                    uint32_t sx = (tx + mx) << sx_shift;
+                    if (sx >= orig_w) sx = orig_w - 1u;
+                    col_x[mx] = sx;
+                }
+                for (uint32_t m = 0u; m < 64u; ++m) {
+                    uint32_t ml = g_morton_lut[m];
+                    uint32_t v;
+                    memcpy(&v, src + ((row_ofs[ml >> 3] + col_x[ml & 7u]) << 2), 4u);
+                    uint32_t r = v & 0xFFu;
+                    uint32_t g = (v >> 8) & 0xFFu;
+                    uint32_t b = (v >> 16) & 0xFFu;
+                    uint32_t al = (v >> 24) & 0xFFu;
+                    al = (al >= 0x80u) ? 255u : ((al * 255u + 64u) >> 7);
+                    dst_px[out_pos++] = (uint16_t)(((r >> 4) << 12) | ((g >> 4) << 8) | ((b >> 4) << 4) | (al >> 4));
+                }
+            }
+        }
+    } else if (psm_base == GS_PSM_T8) {
+        uint32_t bw_half = eff_bw >> 1;
+        if (sx_shift == 0u && sy_shift == 0u && dst_w == orig_w && dst_h == orig_h &&
+            dst_w >= 8u && dst_h >= 8u) {
+            for (uint32_t ty = 0u; ty < dst_h; ty += 8u) {
+                uint32_t sy_base = dst_h - 8u - ty;
+                uint32_t qy_shift = ((sy_base >> 3) & 1u) << 1;
+                uint32_t y_page = ((sy_base >> 1) & ~0x1Fu) * bw_half;
+                const uint8_t *blk_row = k_blk32[(sy_base >> 4) & 3u];
+                for (uint32_t tx = 0u; tx < dst_w; tx += 8u) {
+                    uint32_t blk_ofs = ((y_page + ((tx >> 2) & ~0x1Fu) + blk_row[(tx >> 4) & 7u]) << 8) & pix_mask;
+                    const uint8_t *blk = g_gs_pix_buf + blk_ofs;
+                    const uint8_t *lut = g_morton_t8_1x[qy_shift | ((tx >> 3) & 1u)];
+                    for (uint32_t m = 0u; m < 64u; ++m) {
+                        dst_px[out_pos++] = pal[blk[lut[m]]];
+                    }
+                }
+            }
+        } else if (sx_shift == 1u && sy_shift == 1u && ((uint32_t)dst_w << 1) == orig_w && ((uint32_t)dst_h << 1) == orig_h &&
+                   orig_w >= 16u && orig_h >= 16u) {
+            for (uint32_t ty = 0u; ty < dst_h; ty += 8u) {
+                uint32_t sy_base = (dst_h - 8u - ty) << 1;
+                uint32_t y_page = ((sy_base >> 1) & ~0x1Fu) * bw_half;
+                const uint8_t *blk_row = k_blk32[(sy_base >> 4) & 3u];
+                for (uint32_t tx = 0u; tx < dst_w; tx += 8u) {
+                    uint32_t sx_base = tx << 1;
+                    uint32_t blk_ofs = ((y_page + ((sx_base >> 2) & ~0x1Fu) + blk_row[(sx_base >> 4) & 7u]) << 8) & pix_mask;
+                    const uint8_t *blk = g_gs_pix_buf + blk_ofs;
+                    for (uint32_t m = 0u; m < 64u; ++m) {
+                        dst_px[out_pos++] = pal[blk[g_morton_t8_2x[m]]];
+                    }
+                }
+            }
+        } else {
+            for (uint32_t ty = 0u; ty < dst_h; ty += 8u) {
+                for (uint32_t tx = 0u; tx < dst_w; tx += 8u) {
+                    for (uint32_t m = 0u; m < 64u; ++m) {
+                        uint32_t mx = g_morton_lut[m] & 7u;
+                        uint32_t my = g_morton_lut[m] >> 3;
+                        uint32_t sy = (dst_h - 1u - (ty + my)) << sy_shift;
+                        uint32_t sx = (tx + mx) << sx_shift;
+                        if (sx >= orig_w) sx = orig_w - 1u;
+                        if (sy >= orig_h) sy = orig_h - 1u;
+                        uint32_t a = ((((sy >> 1) & ~0x1Fu) * bw_half + ((sx >> 2) & ~0x1Fu) +
+                                       k_blk32[(sy >> 4) & 3u][(sx >> 4) & 7u]) << 8) +
+                                     g_col8[sy & 15u][sx & 15u];
+                        dst_px[out_pos++] = pal[g_gs_pix_buf[a & pix_mask]];
+                    }
                 }
             }
         }
     } else if (psm_base == GS_PSM_T4) {
         uint32_t bw_half = eff_bw >> 1;
-        for (uint32_t ty = 0u; ty < dst_h; ty += 8u) {
-            for (uint32_t tx = 0u; tx < dst_w; tx += 8u) {
-                for (uint32_t m = 0u; m < 64u; ++m) {
-                    uint32_t mx = g_morton_lut[m] & 7u;
-                    uint32_t my = g_morton_lut[m] >> 3;
-                    uint32_t sy = (dst_h - 1u - (ty + my)) << sy_shift;
-                    uint32_t sx = (tx + mx) << sx_shift;
-                    if (sx >= orig_w) sx = orig_w - 1u;
-                    if (sy >= orig_h) sy = orig_h - 1u;
-                    uint32_t a = ((((sy >> 2) & ~0x1Fu) * bw_half + ((sx >> 2) & ~0x1Fu) +
-                                   k_blk16[(sy >> 4) & 7u][(sx >> 5) & 3u]) << 9) +
-                                 g_col4[sy & 15u][sx & 31u];
-                    uint8_t b = g_gs_pix_buf[(a >> 1) & pix_mask];
-                    dst_px[out_pos++] = pal[(a & 1u) ? (b >> 4) : (b & 0x0Fu)];
+        if (sx_shift == 0u && sy_shift == 0u && dst_w == orig_w && dst_h == orig_h &&
+            dst_w >= 8u && dst_h >= 8u) {
+            for (uint32_t ty = 0u; ty < dst_h; ty += 8u) {
+                uint32_t sy_base = dst_h - 8u - ty;
+                uint32_t qy_shift = ((sy_base >> 3) & 1u) << 2;
+                uint32_t y_page = ((sy_base >> 2) & ~0x1Fu) * bw_half;
+                const uint8_t *blk_row = k_blk16[(sy_base >> 4) & 7u];
+                for (uint32_t tx = 0u; tx < dst_w; tx += 8u) {
+                    uint32_t blk_ofs = ((y_page + ((tx >> 2) & ~0x1Fu) + blk_row[(tx >> 5) & 3u]) << 8) & pix_mask;
+                    const uint8_t *blk = g_gs_pix_buf + blk_ofs;
+                    const uint16_t *lut = g_morton_t4_1x[qy_shift | ((tx >> 3) & 3u)];
+                    for (uint32_t m = 0u; m < 64u; ++m) {
+                        uint32_t nib = lut[m];
+                        uint8_t b = blk[nib >> 1];
+                        dst_px[out_pos++] = pal[(nib & 1u) ? (b >> 4) : (b & 0x0Fu)];
+                    }
+                }
+            }
+        } else if (sx_shift == 1u && sy_shift == 1u && ((uint32_t)dst_w << 1) == orig_w && ((uint32_t)dst_h << 1) == orig_h &&
+                   orig_w >= 16u && orig_h >= 16u) {
+            for (uint32_t ty = 0u; ty < dst_h; ty += 8u) {
+                uint32_t sy_base = (dst_h - 8u - ty) << 1;
+                uint32_t y_page = ((sy_base >> 2) & ~0x1Fu) * bw_half;
+                const uint8_t *blk_row = k_blk16[(sy_base >> 4) & 7u];
+                for (uint32_t tx = 0u; tx < dst_w; tx += 8u) {
+                    uint32_t sx_base = tx << 1;
+                    uint32_t blk_ofs = ((y_page + ((sx_base >> 2) & ~0x1Fu) + blk_row[(sx_base >> 5) & 3u]) << 8) & pix_mask;
+                    const uint8_t *blk = g_gs_pix_buf + blk_ofs;
+                    const uint16_t *lut = g_morton_t4_2x[(sx_base >> 4) & 1u];
+                    for (uint32_t m = 0u; m < 64u; ++m) {
+                        uint32_t nib = lut[m];
+                        uint8_t b = blk[nib >> 1];
+                        dst_px[out_pos++] = pal[(nib & 1u) ? (b >> 4) : (b & 0x0Fu)];
+                    }
+                }
+            }
+        } else {
+            for (uint32_t ty = 0u; ty < dst_h; ty += 8u) {
+                for (uint32_t tx = 0u; tx < dst_w; tx += 8u) {
+                    for (uint32_t m = 0u; m < 64u; ++m) {
+                        uint32_t mx = g_morton_lut[m] & 7u;
+                        uint32_t my = g_morton_lut[m] >> 3;
+                        uint32_t sy = (dst_h - 1u - (ty + my)) << sy_shift;
+                        uint32_t sx = (tx + mx) << sx_shift;
+                        if (sx >= orig_w) sx = orig_w - 1u;
+                        if (sy >= orig_h) sy = orig_h - 1u;
+                        uint32_t a = ((((sy >> 2) & ~0x1Fu) * bw_half + ((sx >> 2) & ~0x1Fu) +
+                                       k_blk16[(sy >> 4) & 7u][(sx >> 5) & 3u]) << 9) +
+                                     g_col4[sy & 15u][sx & 31u];
+                        uint8_t b = g_gs_pix_buf[(a >> 1) & pix_mask];
+                        dst_px[out_pos++] = pal[(a & 1u) ? (b >> 4) : (b & 0x0Fu)];
+                    }
                 }
             }
         }
@@ -1315,16 +1556,22 @@ void sc_menu_gfx_set_vram_cap(uint32_t max_bytes) {
     g_cache_vram_cap = max_bytes;
 }
 
+void sc_menu_gfx_set_vfx_max_dim(uint32_t max_dim) {
+    if (max_dim < 64u) max_dim = 64u;
+    if (max_dim > 256u) max_dim = 256u;
+    g_vfx_max_dim = max_dim;
+}
+
 C3D_Tex *sc_menu_gfx_get_vfx_tex(const void *pix_entry, const void *clut_entry,
                                  uint32_t csa_override, int use_csa_override) {
     if (!g_mgfx_inited || pix_entry == NULL) {
         return NULL;
     }
-    /* Cap battle VFX at 128x128 (4x less FCRAM & CPU swizzle) and skip per-frame content hash
-     * since gEftVram textures are immutable during a match. */
+    /* Cap battle VFX at g_vfx_max_dim (128x128 on O3DS, 256x256 on N3DS High) and skip per-frame
+     * content hash since gEftVram textures are immutable during a match. */
     ScMenuTexSlot *slot = cache_get_or_decode((const Bt3TexEntry *)pix_entry,
                                               (const Bt3TexEntry *)clut_entry,
-                                              0u, csa_override, use_csa_override, 128u, 1, -1);
+                                              0u, csa_override, use_csa_override, g_vfx_max_dim, 1, -1);
     if (slot == NULL) {
         return NULL;
     }

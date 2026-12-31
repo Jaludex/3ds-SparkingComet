@@ -185,10 +185,12 @@ void EftGlow_BuildTables(void) {
             EftGlow_Spline3(&v, win, (f32)j * 0.5f);
             Vec4_Copy(&gEftGlow->point[i * 2 + j], &v);
         }
-        Vec4_Copy(&win[0], &win[1]);
-        Vec4_Copy(&win[1], &win[2]);
-        Vec4_Copy(&win[2], &win[3]);
-        Vec4_Copy(&win[3], &pts[4 + i]);
+        if (i < 9) {
+            Vec4_Copy(&win[0], &win[1]);
+            Vec4_Copy(&win[1], &win[2]);
+            Vec4_Copy(&win[2], &win[3]);
+            Vec4_Copy(&win[3], &pts[4 + i]);
+        }
     }
     for (i = 0; i < 6; i++) {
         tbl[i] = (f32)i * 0.5f / 6.0f;

@@ -18,6 +18,7 @@ import tempfile
 import zlib
 
 import cook_3ds
+import cook_cia
 import cooker
 
 SC_MAGIC_SCVD = b"SCVD"
@@ -143,10 +144,7 @@ def write_scvd_file(
 
 
 def _find_ffmpeg() -> str | None:
-    found = shutil.which("ffmpeg")
-    if found:
-        return found
-    return None
+    return cook_cia.find_bundled_tool("ffmpeg")
 
 
 def _extract_iso_data_file(iso_path: pathlib.Path, data_name: str, dst: pathlib.Path) -> pathlib.Path:

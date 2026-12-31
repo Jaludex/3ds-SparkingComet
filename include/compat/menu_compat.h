@@ -12,7 +12,6 @@
 #define TextBox_SetNoFlush  TextBox_SetUnk80
 #define TextBox_SetAlign    TextBox_SetUnk50
 #define TextBox_SetClip     TextBox_SetRect
-#define GetWin_IsAnimDone   GetWin_IsAnimating
 #define ChrTbl_GetItemSlots ChrTbl_GetLevel
 
 /* Feature gate queried by DuelMenu to keep unimplemented modes as clean no-ops. */
