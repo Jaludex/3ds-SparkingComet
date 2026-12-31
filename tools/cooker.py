@@ -928,6 +928,11 @@ def _cmd_cook_all(args: argparse.Namespace) -> int:
         print(f"  voices_en.scvpk: {v_cnt} ADX streams ({v_bytes / (1024 * 1024):.2f} MiB)")
         b_cnt, b_bytes = cook_audio.cook_adx_bgm_pack(reader, args.out / "bgm.scvpk")
         print(f"  bgm.scvpk: {b_cnt} ADX tracks ({b_bytes / (1024 * 1024):.2f} MiB)")
+        sb_cnt, sb_bytes = cook_audio.cook_story_battle_voice_pack(
+            reader, args.out / "voices_story_btl_en.scvpk"
+        )
+        if sb_cnt > 0:
+            print(f"  voices_story_btl_en.scvpk: {sb_cnt} ADX lines ({sb_bytes / (1024 * 1024):.2f} MiB)")
     if not getattr(args, "no_video", False):
         import cook_video
 

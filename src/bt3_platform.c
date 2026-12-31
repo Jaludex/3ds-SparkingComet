@@ -37,6 +37,7 @@ static uint32_t g_heap_req_bytes = 19u * 1024u * 1024u;
 static void *g_heap_buf = NULL;
 static void *g_iop_allocs[64];
 static uint32_t g_vblanks = 0u;
+static uint32_t g_adx_frame_seq = 0u;
 static int32_t (*g_vsync_handler)(int32_t) = NULL;
 
 void sc_bt3_set_heap_size(uint32_t bytes) {
@@ -158,6 +159,7 @@ void sc_bt3_set_menu_frame_hook(ScMenuFrameHookFn fn) {
 }
 
 int32_t Sc_MenuEndFrameHook(int32_t vsyncs) {
+    g_adx_frame_seq++;
     if (g_menu_frame_hook != NULL) {
         return g_menu_frame_hook(vsyncs);
     }
@@ -180,6 +182,7 @@ int Sc_IsDrawSkipped(void) {
 
 int32_t Sc_BattleFrameHook(void) {
     g_frames_run++;
+    g_adx_frame_seq++;
     if (g_frame_hook != NULL) {
         return g_frame_hook();
     }
@@ -601,9 +604,10 @@ int32_t ADXF_Stop(void *hn) {
 /* ---- CRI ADXM / ADXT audio stream state machine (for menu voices & Adx_StopAll) ---- */
 
 typedef struct ScAdxtChan {
-    int32_t stat;   /* 0 = STOP, 3 = PLAYING, 5 = PLAYEND */
-    int32_t ticks;
-    int32_t vol;
+    int32_t  stat;   /* 0 = STOP, 3 = PLAYING, 5 = PLAYEND */
+    int32_t  ticks;
+    int32_t  vol;
+    uint32_t last_frame;
 } ScAdxtChan;
 
 static ScAdxtChan g_adxt_chans[8];
@@ -662,9 +666,12 @@ int32_t ADXT_GetStat(void *adxt) {
             return c->stat;
         }
         if (c->ticks > 0) {
-            c->ticks--;
+            if (g_adx_frame_seq != c->last_frame) {
+                c->last_frame = g_adx_frame_seq;
+                c->ticks--;
+            }
         } else {
-            c->stat = 5; /* ADXT_STAT_PLAYEND so DuelMenu_UpdateStart advances naturally */
+            c->stat = 5; /* ADXT_STAT_PLAYEND so scripted dialogues advance naturally */
         }
     }
     return c->stat;
@@ -715,7 +722,10 @@ void ADXT_StartAfs(void *adxt, int32_t patid, int32_t fid) {
             return;
         }
         c->stat = 3;
-        c->ticks = 18;
+        c->last_frame = g_adx_frame_seq;
+        /* When a voice ADX is absent on SDMC, hold ~3 s per line (always skippable with A)
+         * instead of racing through scripted story/guide dialogues in 0.15 s. */
+        c->ticks = (slot == 4u || slot == 5u) ? 180 : 30;
     }
 }
 void ADXT_StartFname(void *adxt, char *fname) {
@@ -723,7 +733,8 @@ void ADXT_StartFname(void *adxt, char *fname) {
     ScAdxtChan *c = (ScAdxtChan *)adxt;
     if (c != NULL) {
         c->stat = 3;
-        c->ticks = 18;
+        c->last_frame = g_adx_frame_seq;
+        c->ticks = 30;
     }
 }
 void ADXT_Init(void) {
@@ -823,6 +834,7 @@ void sceGsPutDrawEnv(void) {}
 int32_t sceGsSyncV(int32_t mode) {
     (void)mode;
     g_vblanks++;
+    g_adx_frame_seq++;
     if (g_vsync_handler != NULL) {
         g_vsync_handler(0);
     }
@@ -1101,6 +1113,10 @@ __attribute__((weak)) void Sc_OnBattleSetupMember(int32_t side_no, int32_t idx, 
 }
 __attribute__((weak)) void Sc_LoadingBegin(void) {}
 __attribute__((weak)) void Sc_LoadingEnd(void) {}
+__attribute__((weak)) void Sc_OnStoryScriptLoaded(int32_t stage, int32_t c0, int32_t cost0,
+                                                  int32_t c1, int32_t cost1) {
+    (void)stage; (void)c0; (void)cost0; (void)c1; (void)cost1;
+}
 
 /* ---- Unreferenced PS2 SDK / CRI middleware table-entry placeholders ---- */
 

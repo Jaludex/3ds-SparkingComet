@@ -634,6 +634,15 @@ s32 BtlLoad_StepInitial(BtlJob *job) {
         BtlScript_ScanEvents(ev->script);
         BtlScript_Nop();
         BattleSetup_Finish();
+#ifdef __3DS__
+        {
+            extern void Sc_OnStoryScriptLoaded(s32, s32, s32, s32, s32);
+            BattleSetup *st = Battle_GetSetup();
+            Sc_OnStoryScriptLoaded(st->rule.stage,
+                                   st->sides[0].startForm.chara, st->sides[0].startForm.costume,
+                                   st->sides[1].startForm.chara, st->sides[1].startForm.costume);
+        }
+#endif
         job->state = 0;
         break;
     default:

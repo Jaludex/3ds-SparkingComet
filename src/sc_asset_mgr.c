@@ -332,6 +332,9 @@ int sc_assets_init_audio(void) {
         (void)sc_adx_init(SC_BASE_SD_DIR "/voices_en.scvpk");
         sc_input_draw_boot_loading(51u, "INDEXING BGM PACK...");
         (void)sc_adx_add_pack(SC_BASE_SD_DIR "/bgm.scvpk");
+        /* Optional story/menu voice add-on packs (if installed alongside an older voices_en.scvpk). */
+        (void)sc_adx_add_pack(SC_BASE_SD_DIR "/voices_story_en.scvpk");
+        (void)sc_adx_add_pack(SC_BASE_SD_DIR "/voices_story_btl_en.scvpk");
     }
     return g_audio_ok;
 }
@@ -416,6 +419,15 @@ static void load_portrait_for_side(int side, int32_t chara_id) {
         g_tf_portrait_chara[side] = prev_id;
         return;
     }
+    if (g_next_portrait_chara[side] == chara_id) {
+        ScTexPack tmp = g_portraits[side];
+        int32_t prev_id = g_portrait_chara[side];
+        g_portraits[side] = g_next_portraits[side];
+        g_portrait_chara[side] = chara_id;
+        g_next_portraits[side] = tmp;
+        g_next_portrait_chara[side] = prev_id;
+        return;
+    }
     char path[128];
     snprintf(path, sizeof(path), SC_BASE_SD_DIR "/portrait_%03d.sctex", (int)chara_id);
     ScTexPack next_p;
@@ -459,7 +471,13 @@ static void sync_next_portrait_for_side(int side) {
         return;
     }
     int32_t cid = m[0]; /* BattleMember.chara at offset 0x00 */
-    if (cid < 0 || cid == g_next_portrait_chara[side]) {
+    int32_t cos = (m[1] >= 0) ? m[1] : 0; /* BattleMember.costume at offset 0x04 */
+    if (cid < 0) {
+        return;
+    }
+    /* Proactively prefetch the next team switch target in the background worker (no-op if cached). */
+    Sc_OnTransformPrefetch(side, cid, cos);
+    if (cid == g_next_portrait_chara[side]) {
         return;
     }
     char path[128];
@@ -912,16 +930,34 @@ int sc_assets_load_match(const ScMatchConfig *cfg) {
                 g_loaded_costume[s] = want_costume;
             }
         }
-        int32_t tf = sc_assets_default_transform_target(want);
-        if (tf >= 0 && (g_tf_chara[s] != tf || g_tf_costume[s] != want_costume)) {
+        int32_t tf = -1;
+        int32_t tf_costume = want_costume;
+        int32_t team_cnt = BattleSide_GetMemberCount(s);
+        if (team_cnt > 1 && team_cnt <= 5) {
+            for (int32_t mi = 0; mi < team_cnt; ++mi) {
+                int32_t mc = BattleSide_GetMemberChara(s, mi);
+                int32_t mcos = BattleSide_GetMemberCostume(s, mi);
+                if (mcos < 0) mcos = 0;
+                if (mc >= 0 && mc < 161 && (mc != want || mcos != want_costume)) {
+                    tf = mc;
+                    tf_costume = mcos;
+                    break;
+                }
+            }
+        }
+        if (tf < 0) {
+            tf = sc_assets_default_transform_target(want);
+            tf_costume = want_costume;
+        }
+        if (tf >= 0 && (g_tf_chara[s] != tf || g_tf_costume[s] != tf_costume)) {
             if (g_tf_chara[s] >= 0) {
                 sc_fighter_free(&g_tf_cache[s]);
                 g_tf_chara[s] = -1;
                 g_tf_costume[s] = -1;
             }
-            if (load_fighter_with_costume(tf, want_costume, &g_tf_cache[s])) {
+            if (load_fighter_with_costume(tf, tf_costume, &g_tf_cache[s])) {
                 g_tf_chara[s] = tf;
-                g_tf_costume[s] = want_costume;
+                g_tf_costume[s] = tf_costume;
             }
         }
         load_portrait_for_side(s, want);

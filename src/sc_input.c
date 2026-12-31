@@ -659,7 +659,13 @@ static void draw_header_bar(uint8_t *fb, GSPGPU_FramebufferFormat fmt, int max_p
     fill_rect_bottom(fb, fmt, 315u, 0u, 5u, 17u, 0x2884ECu);
     draw_text_bottom(fb, fmt, 11u, 6u, "SPARKING COMET", 0x050810u, 1u);
     draw_text_bottom(fb, fmt, 10u, 5u, "SPARKING COMET", 0xF6F9FFu, 1u);
-    if (max_power == 2) {
+    if (max_power == 4) {
+        draw_text_bottom(fb, fmt, 211u, 6u, "TAP STORY EVENT!", 0x1A0600u, 1u);
+        draw_text_bottom(fb, fmt, 210u, 5u, "TAP STORY EVENT!", 0xFFE840u, 1u);
+    } else if (max_power == 3) {
+        draw_text_bottom(fb, fmt, 241u, 6u, "STORY EVENT", 0x1A0C00u, 1u);
+        draw_text_bottom(fb, fmt, 240u, 5u, "STORY EVENT", 0xFFB848u, 1u);
+    } else if (max_power == 2) {
         draw_text_bottom(fb, fmt, 251u, 6u, "CLASH: A!", 0x1A0600u, 1u);
         draw_text_bottom(fb, fmt, 250u, 5u, "CLASH: A!", 0xFFE840u, 1u);
     } else if (max_power) {
@@ -670,20 +676,68 @@ static void draw_header_bar(uint8_t *fb, GSPGPU_FramebufferFormat fmt, int max_p
     }
 }
 
+static void draw_story_tap_icon(uint8_t *fb, GSPGPU_FramebufferFormat fmt,
+                                uint16_t cx, uint16_t cy,
+                                uint32_t main_rgb, uint32_t hi_rgb) {
+    /* Dragon Ball story event "TAP / R3" concentric ripple + 4-point spark star */
+    static const char *const k_tap[21] = {
+        "........HHHHH........",
+        ".....HHH.....HHH.....",
+        "...HH...........HH...",
+        "..H.......W.......H..",
+        ".H........W........H.",
+        ".H.......WWW.......H.",
+        "H.......WWWWW.......H",
+        "H......WMMMMMW......H",
+        "H....WWMMMWMMMWW....H",
+        "H..WWWMMWWWWMMMWWW..H",
+        "H..WWWWWWWWWWWWWWW..H",
+        "H..WWWMMWWWWMMMWWW..H",
+        "H....WWMMMWMMMWW....H",
+        "H......WMMMMMW......H",
+        "H.......WWWWW.......H",
+        ".H.......WWW.......H.",
+        ".H........W........H.",
+        "..H.......W.......H..",
+        "...HH...........HH...",
+        ".....HHH.....HHH.....",
+        "........HHHHH........",
+    };
+    uint16_t x0 = (uint16_t)(cx - 10u);
+    uint16_t y0 = (uint16_t)(cy - 10u);
+    uint32_t core_rgb = (main_rgb == 0x050810u) ? 0x050810u : 0xFFFFFFu;
+    for (uint16_t r = 0u; r < 21u; ++r) {
+        const char *row = k_tap[r];
+        for (uint16_t c = 0u; c < 21u; ++c) {
+            char ch = row[c];
+            if (ch == '.') {
+                continue;
+            }
+            uint32_t col = (ch == 'W') ? core_rgb : ((ch == 'H') ? hi_rgb : main_rgb);
+            put_pixel_bottom(fb, fmt, (uint16_t)(x0 + c), (uint16_t)(y0 + r),
+                             (uint8_t)((col >> 16u) & 0xFFu),
+                             (uint8_t)((col >> 8u) & 0xFFu),
+                             (uint8_t)(col & 0xFFu));
+        }
+    }
+}
+
 static void draw_touch_card(uint8_t *fb, GSPGPU_FramebufferFormat fmt,
                             uint32_t i, const ScTouchZone *z,
-                            int active, int ready) {
+                            int active, int ready, int max_power) {
     static const char *const k_sublabels[SC_TOUCH_ZONE_COUNT] = {
         "FORM / FUSE", "5V5 TAG", "DIVE / ZR", "LOCK / ZL"
     };
     int is_top = (i < 2u);
+    int is_story_cue = (i == SC_TOUCH_TRANSFORM && (max_power == 3 || max_power == 4));
+    int is_story_ready = (i == SC_TOUCH_TRANSFORM && max_power == 4);
     uint16_t press = active ? 1u : 0u;
 
     /* Clear dirty rect (card + 2px shadow margin) with fast solid backdrop match before redraw. */
     uint32_t bg_clear = is_top ? 0x0D1424u : 0x090E1Au;
     fill_rect_bottom(fb, fmt, z->x, z->y, (uint16_t)(z->w + 3u), (uint16_t)(z->h + 3u), bg_clear);
 
-    uint32_t base = z->color_rgb;
+    uint32_t base = is_story_ready ? 0xFF4418u : (is_story_cue ? 0xE89018u : z->color_rgb);
     uint32_t top_col, bot_col, rim_hi, rim_lo, accent;
     if (active) {
         top_col = mix_rgb(base, 0xFFF4B0u, 3u, 5u);
@@ -691,6 +745,13 @@ static void draw_touch_card(uint8_t *fb, GSPGPU_FramebufferFormat fmt,
         rim_hi  = 0xFFFFFFu;
         rim_lo  = 0xFFF0A0u;
         accent  = 0xFFFFFFu;
+    } else if (is_story_ready) {
+        /* High-contrast glowing orange/gold card when Dragon History asks to tap R3 now! */
+        top_col = 0xD83810u;
+        bot_col = 0x681404u;
+        rim_hi  = 0xFFF078u;
+        rim_lo  = 0xFF8820u;
+        accent  = 0xFFE848u;
     } else if (ready) {
         top_col = mix_rgb(0x1C263Cu, base, 2u, 5u);
         bot_col = mix_rgb(0x0B101Cu, base, 1u, 7u);
@@ -714,27 +775,37 @@ static void draw_touch_card(uint8_t *fb, GSPGPU_FramebufferFormat fmt,
     /* Left icon medallion + right-aligned label & sub-badge (horizontal BT3 card layout) */
     uint16_t icon_cx = (uint16_t)(z->x + 28u + press);
     uint16_t icon_cy = (uint16_t)(z->y + z->h / 2u + (is_top ? 2u : 0u) + press);
-    uint32_t icon_main = active ? 0x141824u : (ready ? base : mix_rgb(base, 0x3A4458u, 3u, 5u));
+    uint32_t icon_main = active ? 0x141824u : (is_story_ready ? 0xFFE848u : (ready ? base : mix_rgb(base, 0x3A4458u, 3u, 5u)));
     uint32_t icon_hi = active ? 0xFFFFFFu : mix_rgb(icon_main, 0xFFFFFFu, 3u, 5u);
-    if (!active) {
-        draw_zone_icon(fb, fmt, i, (uint16_t)(icon_cx + 1u), (uint16_t)(icon_cy + 1u), 0x050810u, 0x080C16u);
+    if (is_story_cue) {
+        if (!active) {
+            draw_story_tap_icon(fb, fmt, (uint16_t)(icon_cx + 1u), (uint16_t)(icon_cy + 1u), 0x050810u, 0x080C16u);
+        }
+        draw_story_tap_icon(fb, fmt, icon_cx, icon_cy, icon_main, icon_hi);
+    } else {
+        if (!active) {
+            draw_zone_icon(fb, fmt, i, (uint16_t)(icon_cx + 1u), (uint16_t)(icon_cy + 1u), 0x050810u, 0x080C16u);
+        }
+        draw_zone_icon(fb, fmt, i, icon_cx, icon_cy, icon_main, icon_hi);
     }
-    draw_zone_icon(fb, fmt, i, icon_cx, icon_cy, icon_main, icon_hi);
+
+    const char *card_label = is_story_cue ? "STORY EVENT" : z->label;
+    const char *card_sub = is_story_ready ? "TAP NOW (R3)!" : (is_story_cue ? "WAIT (R3)..." : k_sublabels[i]);
 
     uint16_t text_x = (uint16_t)(z->x + 50u + press);
     uint16_t text_w = (uint16_t)(z->w - 56u);
     uint16_t label_y = (uint16_t)(z->y + (is_top ? 28u : 24u) + press);
-    uint32_t text_rgb = active ? 0x0B0F18u : (ready ? 0xFFFFFFu : 0x8E9AB0u);
-    draw_centered_text(fb, fmt, text_x, text_w, label_y, z->label, text_rgb, 0x050810u, !active);
+    uint32_t text_rgb = active ? 0x0B0F18u : (is_story_ready ? 0xFFF480u : (ready ? 0xFFFFFFu : 0x8E9AB0u));
+    draw_centered_text(fb, fmt, text_x, text_w, label_y, card_label, text_rgb, 0x050810u, !active);
 
     uint16_t pill_x = (uint16_t)(text_x + 4u);
     uint16_t pill_w = (uint16_t)(text_w - 8u);
     uint16_t pill_y = (uint16_t)(label_y + 18u);
-    uint32_t pill_bg = active ? 0x10141Eu : 0x080C14u;
-    uint32_t pill_fg = active ? 0xFFE878u : mix_rgb(accent, 0xDCE8FFu, 1u, 2u);
+    uint32_t pill_bg = active ? 0x10141Eu : (is_story_ready ? 0x260802u : 0x080C14u);
+    uint32_t pill_fg = active ? 0xFFE878u : (is_story_ready ? 0xFFFFFFu : mix_rgb(accent, 0xDCE8FFu, 1u, 2u));
     fill_rect_bottom(fb, fmt, (uint16_t)(pill_x + 1u), pill_y, (uint16_t)(pill_w - 2u), 13u, pill_bg);
     fill_rect_bottom(fb, fmt, pill_x, (uint16_t)(pill_y + 1u), pill_w, 11u, pill_bg);
-    draw_centered_text(fb, fmt, pill_x, pill_w, (uint16_t)(pill_y + 3u), k_sublabels[i], pill_fg, 0u, 0);
+    draw_centered_text(fb, fmt, pill_x, pill_w, (uint16_t)(pill_y + 3u), card_sub, pill_fg, 0u, 0);
 }
 
 static uint32_t g_prev_active_mask = 0xFFFFFFFFu;
@@ -808,13 +879,16 @@ void sc_input_draw_touch_grid_bottom_ex(const ScInputConfig *cfg,
     uint32_t changed = full_redraw
         ? 0xFFFFFFFFu
         : ((active_zones_mask ^ g_prev_active_mask) | (ready_zones_mask ^ g_prev_ready_mask));
+    if (max_power != g_prev_max_power && (max_power >= 3 || g_prev_max_power >= 3)) {
+        changed |= (1u << SC_TOUCH_TRANSFORM);
+    }
     for (uint32_t i = 0u; i < count; ++i) {
         if ((changed & (1u << i)) == 0u) {
             continue;
         }
         int active = (active_zones_mask & (1u << i)) != 0u;
         int ready = (ready_zones_mask & (1u << i)) != 0u;
-        draw_touch_card(fb, fmt, i, &cfg->zones[i], active, ready);
+        draw_touch_card(fb, fmt, i, &cfg->zones[i], active, ready, max_power);
     }
 
     g_prev_active_mask = active_zones_mask;
@@ -881,6 +955,7 @@ static uint32_t get_menu_bottom_buttons(ScMenuBottomScreen screen, const ScMenuB
     switch (screen) {
     case SC_MENU_BOT_TITLE:   *out_btns = k_title;   return 1u;
     case SC_MENU_BOT_MAIN:    *out_btns = k_main;    return 2u;
+    case SC_MENU_BOT_HISTORY: *out_btns = k_main;    return 2u;
     case SC_MENU_BOT_DUEL:    *out_btns = k_duel;    return 4u;
     case SC_MENU_BOT_CHARSEL: *out_btns = k_charsel; return 2u;
     case SC_MENU_BOT_TOUR:    *out_btns = k_charsel; return 2u;
@@ -1213,6 +1288,7 @@ void sc_input_draw_menu_bottom(ScMenuBottomScreen screen, uint32_t pressed_btn_m
 
             const char *title = "DUEL MENU";
             if (screen == SC_MENU_BOT_MAIN)         title = "MAIN MENU";
+            else if (screen == SC_MENU_BOT_HISTORY) title = "DRAGON HISTORY";
             else if (screen == SC_MENU_BOT_CHARSEL) title = "FIGHTER & STAGE SELECT";
             else if (screen == SC_MENU_BOT_TOUR)    title = "WORLD TOURNAMENT";
             else if (screen == SC_MENU_BOT_UB)      title = "ULTIMATE BATTLE";
@@ -1227,6 +1303,8 @@ void sc_input_draw_menu_bottom(ScMenuBottomScreen screen, uint32_t pressed_btn_m
             const char *hint = "D-PAD / C-PAD: MOVE   A: OK   B: BACK";
             if (screen == SC_MENU_BOT_MAIN) {
                 hint = "D-PAD / C-PAD: SELECT   A: ENTER   B: TITLE";
+            } else if (screen == SC_MENU_BOT_HISTORY) {
+                hint = "D-PAD / C-PAD: SELECT   A: OK   B: BACK";
             } else if (screen == SC_MENU_BOT_LOADING) {
                 hint = "Y:ATK  X:KI  B:DSH  A:GRD  L:CHG  R:UP";
             } else if (screen == SC_MENU_BOT_PAUSE) {

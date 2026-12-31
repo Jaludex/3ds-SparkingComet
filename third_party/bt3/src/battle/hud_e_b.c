@@ -895,6 +895,16 @@ void HudPrompt_SetCueDim(s32 canAct) {
     gHudPrompt->cueDim = canAct == 0;
 }
 
+#ifdef __3DS__
+/* Returns 0=hidden, 1=story R3 event cue visible/dimmed, 2=story R3 event cue active & ready to tap! */
+s32 Sc_HudPromptGetCueState(void) {
+    if (gHudPrompt == NULL || (u32)gHudPrompt->cueState >= 3u) {
+        return 0;
+    }
+    return gHudPrompt->cueDim ? 1 : 2;
+}
+#endif
+
 /* Asks for the button prompt of a side. `button` = column + 4 * style (style 0: press and release, 1: held,
    2: released with the glow), or 12 for the animated picture; `group` is the row of the icon table, and for
    button 12 group 1 means "leave the picture alone". Ignored while the same prompt is already on show or the

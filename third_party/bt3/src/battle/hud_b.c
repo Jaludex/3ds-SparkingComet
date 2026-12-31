@@ -1009,6 +1009,22 @@ void HudGauge_DrawFace(HudBGroup *node) {
     }
 }
 
+#ifdef __3DS__
+/* Exact pointer check so the 3DS HUD renderer never confuses a shaken main portrait with a reserve portrait. */
+s32 Sc_HudMatchMainFaceRes(const void *res) {
+    if (gHudGauge == NULL || res == NULL) {
+        return -1;
+    }
+    if (res == (const void *)gHudGauge->faceRes[0]) {
+        return 0;
+    }
+    if (res == (const void *)gHudGauge->faceRes[1]) {
+        return 1;
+    }
+    return -1;
+}
+#endif
+
 /* Draw callback of the plain nodes: every sprite of the node. */
 void HudGauge_DrawSprites(HudBGroup *node) {
     u32 i;

@@ -330,6 +330,22 @@ s32 HudTeam_DrawFaceB(void) {
     }
 }
 
+#ifdef __3DS__
+/* Exact pointer check for the reserve/stand-by team portrait sheet drawn by HudTeam. */
+s32 Sc_HudMatchTeamFaceRes(const void *res) {
+    if (gHudTeam == NULL || res == NULL) {
+        return -1;
+    }
+    if (res == (const void *)gHudTeam->faceRes[0]) {
+        return 0;
+    }
+    if (res == (const void *)gHudTeam->faceRes[1]) {
+        return 1;
+    }
+    return -1;
+}
+#endif
+
 /* Makes `side` the side shown by the next update / draw: side 1 is mirrored (with the faces mirrored back),
    and the panel is hidden for a side without reserve members. */
 #ifdef PORT

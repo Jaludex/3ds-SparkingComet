@@ -281,22 +281,33 @@ static int live_pad_hook(int32_t socket, uint8_t data[18]) {
         }
     }
 
-    /* Compute reactive combat-pad readiness (Transform/Switch/MAX POWER/Clash) with dirty-rect redraws. */
+    /* Compute reactive combat-pad readiness (Transform/Switch/MAX POWER/Clash/Story R3 Event). */
     int clash_now = is_side_in_clash(0);
     sc_input_apply_clash_mash(&g_clash_mash, clash_now, (in3ds.keys_held & SC_3DS_KEY_A) != 0u, &ps2);
     uint32_t ready_mask = (1u << SC_TOUCH_SWITCH) | (1u << SC_TOUCH_DESCEND) | (1u << SC_TOUCH_SEARCH);
     int max_power = 0;
+    int story_cue = (Battle_GetMode() == 1) ? Sc_HudPromptGetCueState() : 0;
     if (gBtlSeq != NULL && gBtlSeq->state == 3) {
         int32_t blast0 = BtlSide_GetBlast(0);
         int32_t stock0 = (blast0 > 0) ? (blast0 / 100000) : 0;
-        max_power = clash_now ? 2 : (BtlSide_IsPoweredUp(0) != 0);
-        if (stock0 >= 1 && sc_assets_default_transform_target(sc_assets_loaded_chara(0)) >= 0) {
+        if (clash_now) {
+            max_power = 2;
+        } else if (story_cue == 2) {
+            max_power = 4; /* Dragon History R3 event ready to tap NOW! */
+            ready_mask |= (1u << SC_TOUCH_TRANSFORM);
+        } else if (story_cue == 1) {
+            max_power = 3; /* Dragon History R3 event pending (dimmed) */
+        } else {
+            max_power = (BtlSide_IsPoweredUp(0) != 0);
+        }
+        if (story_cue == 0 && stock0 >= 1 &&
+            sc_assets_default_transform_target(sc_assets_loaded_chara(0)) >= 0) {
             ready_mask |= (1u << SC_TOUCH_TRANSFORM);
         }
     }
     uint32_t draw_key = (ps2.touch_zones_mask & 0xFFu) |
                         ((ready_mask & 0xFFu) << 8u) |
-                        ((uint32_t)(max_power & 0x3) << 16u);
+                        ((uint32_t)(max_power & 0x7) << 16u);
     if (draw_key != g_sc_app.drawn_touch_mask) {
         int full = (g_sc_app.drawn_touch_mask == 0xFFFFFFFFu) ? 1 : 0;
         if (full) {
@@ -539,13 +550,16 @@ static int32_t live_frame_hook(void) {
         }
     }
 
-    /* Authentic in-battle 2D overlay: Pause Menu, Skill List, Post-Battle Result Menu, and screen fades. */
+    /* Authentic in-battle 2D overlay: Story subtitles/cams, Pause Menu, Skill List, Result Menu, and fades. */
     ScTexPack *icons = sc_renderer_hud_icons();
     sc_menu_gfx_set_font_icons((icons != NULL && icons->count > 0u) ? icons : NULL, 0);
     sc_menu_gfx_set_vram_cap(0u);
     sc_menu_gfx_set_fcram_cap(1536u * 1024u);
     sc_menu_gfx_set_active(1);
     sc_menu_gfx_begin_frame();
+    if (Battle_GetMode() == 1 && !BtlMenu_IsActive()) {
+        BtlScript_UpdateView();
+    }
     PauseMenu_Draw();
     Font_FlushAll();
     Fade_DrawScreen();
@@ -744,6 +758,22 @@ void Sc_LoadingEnd(void) {
         sc_bt3_set_seed(seed != 0u ? seed : 0x12345678u);
         Rand_SeedFloat(0.1234141f);
         Rand_Init();
+    }
+}
+
+void Sc_OnStoryScriptLoaded(int32_t stage, int32_t c0, int32_t cost0,
+                            int32_t c1, int32_t cost1) {
+    ScMatchConfig cfg;
+    memset(&cfg, 0, sizeof(cfg));
+    cfg.stage_id   = (uint16_t)(stage >= 0 ? stage : 0);
+    cfg.chara[0]   = (uint16_t)(c0 >= 0 ? c0 : 0);
+    cfg.chara[1]   = (uint16_t)(c1 >= 0 ? c1 : 1);
+    cfg.costume[0] = (uint8_t)(cost0 >= 0 ? cost0 : 0);
+    cfg.costume[1] = (uint8_t)(cost1 >= 0 ? cost1 : 0);
+    if (!sc_assets_load_match(&cfg)) {
+        g_sc_app.live_missing_pt = -1;
+        g_sc_app.live_missing_id = stage;
+        longjmp(g_sc_app.live_missing_jmp, 1);
     }
 }
 
