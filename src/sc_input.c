@@ -1197,7 +1197,10 @@ void sc_input_draw_menu_bottom(ScMenuBottomScreen screen, uint32_t pressed_btn_m
             /* Subtle divider */
             fill_rect_bottom(fb, fmt, 56u, 126u, 208u, 1u, 0x2A4878u);
 
-            draw_centered_text(fb, fmt, 0u, 320u, 134u, "VERSION  V0.2.0-DEV", 0xFFFFFFu, 0x050C20u, 1);
+#ifndef SC_APP_VERSION
+#define SC_APP_VERSION "0.3.0-DEV"
+#endif
+            draw_centered_text(fb, fmt, 0u, 320u, 134u, "VERSION  V" SC_APP_VERSION, 0xFFFFFFu, 0x050C20u, 1);
             draw_centered_text(fb, fmt, 0u, 320u, 150u, "AUTHORS: JALUDEX & KIWIEZZZ", 0xFFD470u, 0x050C20u, 1);
             draw_centered_text(fb, fmt, 0u, 320u, 168u, "BASED ON BT3-DECOMPILED", 0x9CB4D8u, 0x050C20u, 1);
             draw_centered_text(fb, fmt, 0u, 320u, 180u, "& TENKAICHI3DECOMP", 0x9CB4D8u, 0x050C20u, 1);
