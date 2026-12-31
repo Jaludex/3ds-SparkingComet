@@ -602,6 +602,40 @@ class AudioCookerTests(unittest.TestCase):
             )
             self.assertNotEqual(bad.returncode, 0)
 
+    def test_scvd_python_to_c_roundtrip_and_boot_logo_id(self) -> None:
+        import cook_video
+
+        ids = cooker.sim_roster_file_ids((0,), (0, 1))
+        self.assertIn(0x1DA, ids)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            path = pathlib.Path(tmp) / "test.scvid"
+            frame_sz = (256 * 256) // 2
+            frames = [bytes([i + 1]) * frame_sz for i in range(3)]
+            pcm = b"\x00\x01" * 2205
+            cook_video.write_scvd_file(path, frames, pcm, fps_num=20, audio_rate=22050)
+
+            res_c = subprocess.run(
+                [str(C_VALIDATOR), "--scvd", str(path)],
+                check=False,
+                capture_output=True,
+                text=True,
+            )
+            self.assertEqual(res_c.returncode, 0, res_c.stderr)
+            self.assertIn("SCVD OK frames=3 256x240 fps=20/1 audio=4410", res_c.stdout)
+
+            # Corrupt a header byte -> CRC32 rejection by C validator.
+            raw = bytearray(path.read_bytes())
+            raw[16] ^= 0x01
+            path.write_bytes(raw)
+            bad = subprocess.run(
+                [str(C_VALIDATOR), "--scvd", str(path)],
+                check=False,
+                capture_output=True,
+                text=True,
+            )
+            self.assertNotEqual(bad.returncode, 0)
+
 
 class RosterScalingCookerTests(unittest.TestCase):
     def _make_tex(self, index: int, w: int, h: int, alpha: int = 255) -> gs_tex.DecodedTexture:
@@ -677,8 +711,8 @@ class RosterScalingCookerTests(unittest.TestCase):
         import cook_audio
 
         ids = cooker.sim_roster_file_ids([0, 8], [0, 1])
-        # Common battle SE, stage 0 & 8 SE, and fighter 0, 1 + auto-added transform 2 voice banks.
-        for expected in (0x14A, 0x14E + 0, 0x14E + 8, 0xBDA + 0, 0xBDA + 1, 0xBDA + 2):
+        # Common battle SE, auxiliary BtlObj props, stage 0 & 8 SE, and fighter 0, 1 + transform 2 voice banks.
+        for expected in (0x14A, 0x0D1C, 0x0D2E, 0x0D47, 0x14E + 0, 0x14E + 8, 0xBDA + 0, 0xBDA + 1, 0xBDA + 2):
             self.assertIn(expected, ids)
 
         bank_raw = cook_audio.build_synthetic_vag_bank(sample_rate=22050)
