@@ -428,3 +428,83 @@ ScStatus sc_scad_find(const uint8_t *buf, size_t buf_len, uint32_t sound_id, ScA
 
     return SC_ERR_NOT_FOUND;
 }
+
+// ---- SCVD native 3DS ETC1 + PCM16 video stream header validation ----
+
+static int sc_is_pow2_u16(uint16_t v) {
+    return (v >= 64u && v <= 512u && (v & (uint16_t)(v - 1u)) == 0u);
+}
+
+ScStatus sc_scvd_validate(const uint8_t *hdr_buf, size_t hdr_len, uint64_t file_size, ScScvdHeader *out_hdr) {
+    if (hdr_buf == NULL) {
+        return SC_ERR_NULL;
+    }
+    if (hdr_len < sizeof(ScScvdHeader) || file_size < sizeof(ScScvdHeader)) {
+        return SC_ERR_TOO_SMALL;
+    }
+
+    ScScvdHeader h;
+    memcpy(&h, hdr_buf, sizeof(h));
+
+    if (h.magic != SC_MAGIC_SCVD) {
+        return SC_ERR_BAD_MAGIC;
+    }
+    if (h.version != SC_SCVD_VERSION) {
+        return SC_ERR_BAD_VERSION;
+    }
+
+    uint32_t expect_crc = sc_crc32(hdr_buf, offsetof(ScScvdHeader, crc32));
+    if (h.crc32 != expect_crc) {
+        return SC_ERR_BAD_CRC;
+    }
+
+    if (!sc_is_pow2_u16(h.tex_w) || !sc_is_pow2_u16(h.tex_h)) {
+        return SC_ERR_BAD_SIZE;
+    }
+    if (h.active_w == 0u || h.active_h == 0u ||
+        h.active_w > h.tex_w || h.active_h > h.tex_h ||
+        (h.active_w & 7u) != 0u || (h.active_h & 7u) != 0u) {
+        return SC_ERR_BAD_SIZE;
+    }
+    if (h.fps_num == 0u || h.fps_den == 0u || h.frame_count == 0u) {
+        return SC_ERR_BAD_SIZE;
+    }
+
+    uint32_t expect_fb = ((uint32_t)h.tex_w * (uint32_t)h.tex_h) / 2u;
+    if (h.frame_bytes != expect_fb || (h.video_offset & 3u) != 0u ||
+        h.video_offset < sizeof(ScScvdHeader)) {
+        return SC_ERR_BAD_SIZE;
+    }
+
+    uint64_t video_bytes = (uint64_t)h.frame_count * (uint64_t)h.frame_bytes;
+    if ((uint64_t)h.video_offset > file_size || video_bytes > file_size - (uint64_t)h.video_offset) {
+        return SC_ERR_BAD_SIZE;
+    }
+
+    if (h.audio_bytes > 0u) {
+        if (h.audio_format != SC_SCVD_AUDIO_PCM16 ||
+            (h.audio_channels != 1u && h.audio_channels != 2u) ||
+            h.audio_rate < SC_AUDIO_MIN_RATE || h.audio_rate > SC_AUDIO_MAX_RATE ||
+            (h.audio_offset & 3u) != 0u || h.audio_offset < sizeof(ScScvdHeader)) {
+            return SC_ERR_BAD_SIZE;
+        }
+        uint32_t sample_frame = (uint32_t)h.audio_channels * 2u;
+        if ((h.audio_bytes % sample_frame) != 0u) {
+            return SC_ERR_BAD_SIZE;
+        }
+        if ((uint64_t)h.audio_offset > file_size ||
+            (uint64_t)h.audio_bytes > file_size - (uint64_t)h.audio_offset) {
+            return SC_ERR_BAD_SIZE;
+        }
+        uint64_t v_end = (uint64_t)h.video_offset + video_bytes;
+        uint64_t a_end = (uint64_t)h.audio_offset + (uint64_t)h.audio_bytes;
+        if (!((uint64_t)h.audio_offset >= v_end || a_end <= (uint64_t)h.video_offset)) {
+            return SC_ERR_BAD_SIZE;
+        }
+    }
+
+    if (out_hdr != NULL) {
+        *out_hdr = h;
+    }
+    return SC_OK;
+}

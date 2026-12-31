@@ -57,6 +57,10 @@ int main(void) {
     gfxInitDefault();
     gfxSet3D(false); /* Old 3DS target: 2D mono top screen only. */
     consoleInit(GFX_BOTTOM, NULL); /* Depthless bottom console. */
+    bool is_n3ds = false;
+    APT_CheckNew3DS(&is_n3ds);
+    g_sc_app.is_new_3ds = is_n3ds ? 1 : 0;
+    g_sc_app.high_visuals = g_sc_app.is_new_3ds;
 
     C3D_Init(SC_C3D_CMDBUF_BYTES);
 
@@ -70,18 +74,24 @@ int main(void) {
     }
     C3D_RenderTargetSetOutput(g_sc_app.top_target, GFX_TOP, GFX_LEFT, SC_DISPLAY_TRANSFER_FLAGS);
 
-    printf("\x1b[1;1H=== 3ds-SparkingComet (Phase 3) ===");
-    printf("\x1b[3;1HLoading stage & fighters...");
-    gfxFlushBuffers();
-    gfxSwapBuffers();
+    /* Clear top screen to solid black and show the graphical boot progress bar on the bottom screen. */
+    C3D_FrameBegin(C3D_FRAME_SYNCDRAW);
+    C3D_RenderTargetClear(g_sc_app.top_target, C3D_CLEAR_ALL, 0x000000FFu, 0);
+    C3D_FrameEnd(0);
 
+    sc_input_draw_boot_loading(5u, "INITIALIZING VIDEO & SHADERS...");
     int renderer_ok = sc_renderer_init();
+
+    sc_input_draw_boot_loading(20u, "LOADING VFX & HUD ASSETS...");
     int vfx_ok = renderer_ok ? sc_vfx_init() : 0;
     (void)vfx_ok;
     g_sc_app.hud_ok = renderer_ok ? sc_hud_init() : 0;
     sc_input_config_default(&g_sc_app.input_cfg);
+
+    sc_input_draw_boot_loading(35u, "LOADING AUDIO & VOICE PACKS...");
     (void)sc_assets_init_audio();
 
+    sc_input_draw_boot_loading(55u, "INITIALIZING MENU ENGINE...");
     int menu_gfx_ok = renderer_ok
         ? sc_menu_gfx_init(sc_renderer_stage_prog(), sc_renderer_stage_u_mvp(), -1)
         : 0;
@@ -112,6 +122,7 @@ int main(void) {
         }
     }
 
+    sc_input_draw_boot_loading(64u, "LOADING GAME DATABASE...");
     int sim_ok = renderer_ok ? hydrate_sim_scdb() : 0;
     if (sim_ok) {
         if (g_sc_app.telemetry_enabled) {
@@ -122,6 +133,7 @@ int main(void) {
         }
         g_sc_app.assets_ok = 1;
     } else if (renderer_ok) {
+        sc_input_draw_boot_loading(80u, "LOADING SHOWCASE ASSETS...");
         ScMatchConfig init_cfg;
         memset(&init_cfg, 0, sizeof(init_cfg));
         init_cfg.stage_id = 8u;
@@ -139,8 +151,8 @@ int main(void) {
     uint32_t total_spill_kb = 0u;
     sc_assets_get_vram_totals(&total_vram_kb, &total_spill_kb);
 
-    printf("\x1b[2J\x1b[1;1H=== 3ds-SparkingComet ===");
     if (!g_sc_app.assets_ok) {
+        printf("\x1b[2J\x1b[1;1H=== 3ds-SparkingComet ===");
         printf("\x1b[3;1HShaders: %s  Assets: MISSING", renderer_ok ? "OK" : "FAIL");
         printf("\x1b[5;1HCook assets with tools/cooker.py:");
         printf("\x1b[6;1H  cook-all <iso> --out sdmc:/3ds/");
@@ -148,6 +160,7 @@ int main(void) {
         printf("\x1b[10;1HPress START to exit.");
         sc_scene_showcase_run();
     } else if (!sim_ok) {
+        printf("\x1b[2J\x1b[1;1H=== 3ds-SparkingComet ===");
         printf("\x1b[3;1HShowcase Mode (no sim/slus_data.scdb)");
         printf("\x1b[4;1HTex VRAM : %4lu KiB  Spill: %3lu KiB",
                (unsigned long)total_vram_kb, (unsigned long)total_spill_kb);

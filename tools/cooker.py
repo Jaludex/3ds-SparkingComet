@@ -750,10 +750,14 @@ def sim_roster_file_ids(stages: list[int] | tuple[int, ...], charas: list[int] |
     ids = {
         2, 3, 4, 5, 6, 0x14A, 0x14B, 0x14C,
         0x3C0, 0x3C1, 0x3C2, 0x3C3,
-        0x1BF, 0x1C0, 0x1C1, 0x1C2,  # Menu archives (including gMenuArc1 = 0x1C2 for Title Screen)
+        0x1BF, 0x1C0, 0x1C1, 0x1C2, 0x1DA,  # Menu archives (gMenuArc1=0x1C2 Title, gMenuArc0=0x1DA boot logos)
+        0x1C3,                       # gMenuArc4 = baseFile + 2 (World Tournament menu & EntrySel)
         0x1C4, 0x1DB, 0x1DC, 0x1DD,  # Ultimate Battle archives (gMenuArc3, SimDay, UbRank, UbzSel)
+        *range(0x1C7, 0x1CC),        # baseFile + 6..10 (World Tournament 5 bracket packs)
+        *range(0x3C4, 0x3CE),        # World Tournament invites (0x3C4..0x3C8) & rosters (0x3C9..0x3CD)
         0x39A, 0x39B, 0x39C,  # 0x2F9 + 0xA1..0xA3 (Random / Locked / Special CharSel portraits)
         *range(0x39D, 0x3C1),  # All Map Select stage previews (including day/evening/night variants & Random)
+        *range(0x0D1C, 0x0D48),  # Auxiliary BtlObj props/effects/summons (loaded on-demand by BtlObj_Load)
     }
     for stage in stages:
         ids.update((0x14E + stage, 0x171 + stage, 0x198 + stage, 0x39D + stage))
@@ -1059,6 +1063,12 @@ def main(argv: list[str] | None = None) -> int:
     p_hud.add_argument("--extracted-dir", type=pathlib.Path, default=None, help="Optional AFS extraction cache dir")
     p_hud.add_argument("--force", action="store_true", help="Ignore existing cache files and re-read from ISO")
 
+    p_intro = sub.add_parser("cook-intro", help="Cook PS2 Opening Movie (ZS3USOP.PSS + ADX -> intro.scvid)")
+    p_intro.add_argument("iso", type=pathlib.Path, help="Path to SLUS-21678 .iso image")
+    p_intro.add_argument("--out", type=pathlib.Path, required=True, help="Output directory (e.g. sdmc:/3ds/SparkingComet)")
+    p_intro.add_argument("--fps", type=int, default=20, help="Target video FPS (default: 20)")
+    p_intro.add_argument("--quality", default="low", choices=("low", "medium", "high"), help="ETC1 quality (default: low)")
+
     p_t3ds = sub.add_parser("emit-test-3ds", help="Emit synthetic SCTX/SCMD/SCST binaries for CI round-trip tests")
     p_t3ds.add_argument("out_dir", type=pathlib.Path, help="Destination directory")
 
@@ -1152,6 +1162,12 @@ def main(argv: list[str] | None = None) -> int:
             import cook_3ds
 
             cook_3ds.cook_hud_sheets(args.iso, args.out, extracted_dir=args.extracted_dir, force=args.force)
+            return 0
+
+        if args.cmd == "cook-intro":
+            import cook_video
+
+            cook_video.cook_intro_video(args.iso, args.out, fps=args.fps, quality=args.quality)
             return 0
 
         if args.cmd == "emit-test-3ds":

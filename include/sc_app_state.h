@@ -63,9 +63,11 @@ extern int32_t CpuLevel_FromSetting(uint32_t setting);
 extern void BattleSetup_SetMember(int32_t side_no, int32_t idx, int32_t chara, int32_t costume,
                                   int32_t variant, int32_t cpu_level, float health, void *items);
 extern void BattleSetup_Finish(void);
+extern int32_t Battle_GetMode(void);
 extern int32_t Battle_Main(void);
 extern int32_t Progress_Main(int32_t arg);
 extern void *gDuelMenu;
+extern void *gLogo;
 extern void DuelMenu_Term(void);
 
 typedef struct ScBtlSeqView {
@@ -130,6 +132,8 @@ typedef struct ScAppState {
     C3D_Mtx           proj_world;
     int               assets_ok;
     int               hud_ok;
+    int               is_new_3ds;
+    int               high_visuals;
 
     /* Input configuration & bottom combat pad state */
     ScInputConfig     input_cfg;
@@ -146,9 +150,9 @@ typedef struct ScAppState {
     uint32_t          uds_last_hash;
 
     /* Scene control & diagnostics / frame capture */
-    int               title_shortcut_mode;
     int               live_user_quit;
     int               menu_user_quit;
+    int32_t           title_shortcut_mode;
     uint32_t          menu_frames;
     jmp_buf           menu_exit_jmp;
 

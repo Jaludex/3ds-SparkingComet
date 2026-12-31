@@ -22,14 +22,19 @@
 #define OT_LAYER_COUNT  2u
 #define OT_ENTRY_COUNT  (OT_SLOT_COUNT * OT_LAYER_COUNT)
 #define OT_PRIM_BUF_SZ         0x73000u
-#define OT_COMBAT_PKT_BYTES    (40u * 1024u) /* Never starve Kamehameha/beams (~350-400 pkts) */
-#define OT_STAGE_PKT_BYTES     (18u * 1024u) /* Tight cap for ambient stage layer 0 */
-#define OT_COMBAT_BUDGET_TICKS (8000u * 268u) /* ~8.0 ms runaway guard for combat layers 1..4 */
-#define OT_STAGE_BUDGET_TICKS  (2000u * 268u) /* ~2.0 ms cumulative ceiling for ambient layer 0 */
-#define OT_MAX_TRIS            768u
-#define OT_MAX_VERTS           (OT_MAX_TRIS * 3u)
+#define OT_COMBAT_PKT_BYTES_O3DS (40u * 1024u) /* Never starve Kamehameha/beams (~350-400 pkts) */
+#define OT_STAGE_PKT_BYTES_O3DS  (18u * 1024u) /* Tight cap for ambient stage layer 0 */
+#define OT_COMBAT_PKT_BYTES_N3DS (56u * 1024u) /* Generous ceiling for New 3DS High visuals */
+#define OT_STAGE_PKT_BYTES_N3DS  (32u * 1024u)
+#define OT_COMBAT_BUDGET_TICKS_O3DS (6500u * 268u) /* ~6.5 ms combat VFX ceiling on Old 3DS */
+#define OT_STAGE_BUDGET_TICKS_O3DS  (1800u * 268u) /* ~1.8 ms stage layer 0 ceiling on Old 3DS */
+#define OT_COMBAT_BUDGET_TICKS_N3DS (8000u * 268u) /* ~8.0 ms runaway guard on New 3DS */
+#define OT_STAGE_BUDGET_TICKS_N3DS  (2000u * 268u) /* ~2.0 ms cumulative ceiling on New 3DS */
+#define OT_MAX_TRIS_O3DS       768u
+#define OT_MAX_TRIS_N3DS       1280u
+#define OT_MAX_VERTS           (OT_MAX_TRIS_N3DS * 3u)
 #define OT_MAX_BATCHES         128u
-#define OT_TEX_CACHE_SIZE      32u
+#define OT_TEX_CACHE_SIZE      128u
 #define SURF_MAX_TRIS          1024u
 #define SURF_MAX_VERTS         (SURF_MAX_TRIS * 3u)
 #define SURF_MAX_BATCHES       32u
@@ -118,6 +123,11 @@ static ScStageVertex *g_vfx_vbo = NULL;
 static uint32_t g_vfx_vcount = 0u;
 static uint32_t g_vfx_anim_frame = 0u;
 static ScVfxStats g_vfx_stats;
+static int g_vfx_high_visuals = 0;
+
+void sc_vfx_set_high_visuals(int enabled) {
+    g_vfx_high_visuals = enabled ? 1 : 0;
+}
 
 static uint8_t *g_ot_pkt_buf = NULL;
 static ScOtSlot *g_ot_slots = NULL;
@@ -1336,9 +1346,20 @@ static inline float u32_bits_to_f32(uint32_t bits) {
     return f;
 }
 
-static void ot_push_tri(const ScStageVertex *a, const ScStageVertex *b, const ScStageVertex *c,
-                        C3D_Tex *tex, uint8_t blend) {
-    if (g_ot_vcount + 3u > OT_MAX_VERTS) {
+/* Commutative additive OT triangle bucketing (collapses 60-80 interleaved draw calls to ~6-10). */
+#define OT_ADD_MAX_BUCKETS 32u
+static ScStageVertex g_ot_add_verts[OT_MAX_TRIS_N3DS * 3u];
+static int16_t       g_ot_add_next[OT_MAX_TRIS_N3DS];
+static int16_t       g_ot_add_head[OT_ADD_MAX_BUCKETS];
+static int16_t       g_ot_add_tail[OT_ADD_MAX_BUCKETS];
+static C3D_Tex      *g_ot_add_tex[OT_ADD_MAX_BUCKETS];
+static uint32_t      g_ot_add_nbuckets = 0u;
+static uint32_t      g_ot_add_ntris = 0u;
+
+static inline void ot_push_tri_direct(const ScStageVertex *a, const ScStageVertex *b, const ScStageVertex *c,
+                                      C3D_Tex *tex, uint8_t blend) {
+    uint32_t max_verts = g_vfx_high_visuals ? (OT_MAX_TRIS_N3DS * 3u) : (OT_MAX_TRIS_O3DS * 3u);
+    if (g_ot_vcount + 3u > max_verts) {
         return;
     }
     if (g_ot_nbatches == 0u ||
@@ -1357,6 +1378,78 @@ static void ot_push_tri(const ScStageVertex *a, const ScStageVertex *b, const Sc
     g_ot_vbo[g_ot_vcount++] = *b;
     g_ot_vbo[g_ot_vcount++] = *c;
     g_ot_batches[g_ot_nbatches - 1u].count += 3u;
+}
+
+static inline void ot_push_tri(const ScStageVertex *a, const ScStageVertex *b, const ScStageVertex *c,
+                               C3D_Tex *tex, uint8_t blend) {
+    /* Fast PS2 screen-pixel off-screen reject (640x448) to save VBO space & GPU fillrate. */
+    if ((a->px < -32.0f && b->px < -32.0f && c->px < -32.0f) ||
+        (a->px > 672.0f && b->px > 672.0f && c->px > 672.0f) ||
+        (a->py < -32.0f && b->py < -32.0f && c->py < -32.0f) ||
+        (a->py > 480.0f && b->py > 480.0f && c->py > 480.0f)) {
+        return;
+    }
+    if (blend == OT_BLEND_ADD) {
+        uint32_t max_tris = g_vfx_high_visuals ? OT_MAX_TRIS_N3DS : OT_MAX_TRIS_O3DS;
+        if (g_ot_add_ntris + (g_ot_vcount / 3u) >= max_tris) {
+            return;
+        }
+        uint32_t bi = 0u;
+        for (; bi < g_ot_add_nbuckets; ++bi) {
+            if (g_ot_add_tex[bi] == tex) {
+                break;
+            }
+        }
+        if (bi == g_ot_add_nbuckets) {
+            if (g_ot_add_nbuckets < OT_ADD_MAX_BUCKETS) {
+                g_ot_add_tex[bi] = tex;
+                g_ot_add_head[bi] = -1;
+                g_ot_add_tail[bi] = -1;
+                g_ot_add_nbuckets++;
+            } else {
+                ot_push_tri_direct(a, b, c, tex, blend);
+                return;
+            }
+        }
+        int16_t ti = (int16_t)g_ot_add_ntris++;
+        ScStageVertex *dst = &g_ot_add_verts[(uint32_t)ti * 3u];
+        dst[0] = *a;
+        dst[1] = *b;
+        dst[2] = *c;
+        g_ot_add_next[ti] = -1;
+        if (g_ot_add_tail[bi] >= 0) {
+            g_ot_add_next[g_ot_add_tail[bi]] = ti;
+        } else {
+            g_ot_add_head[bi] = ti;
+        }
+        g_ot_add_tail[bi] = ti;
+        return;
+    }
+    ot_push_tri_direct(a, b, c, tex, blend);
+}
+
+static void ot_flush_additive_buckets(void) {
+    uint32_t max_verts = g_vfx_high_visuals ? (OT_MAX_TRIS_N3DS * 3u) : (OT_MAX_TRIS_O3DS * 3u);
+    for (uint32_t bi = 0u; bi < g_ot_add_nbuckets; ++bi) {
+        if (g_ot_add_head[bi] < 0 || g_ot_nbatches >= OT_MAX_BATCHES) {
+            continue;
+        }
+        ScOtBatch *bat = &g_ot_batches[g_ot_nbatches];
+        bat->tex = g_ot_add_tex[bi];
+        bat->start = (uint16_t)g_ot_vcount;
+        bat->count = 0u;
+        bat->blend = OT_BLEND_ADD;
+        for (int16_t ti = g_ot_add_head[bi]; ti >= 0 && g_ot_vcount + 3u <= max_verts; ti = g_ot_add_next[ti]) {
+            const ScStageVertex *src = &g_ot_add_verts[(uint32_t)ti * 3u];
+            g_ot_vbo[g_ot_vcount++] = src[0];
+            g_ot_vbo[g_ot_vcount++] = src[1];
+            g_ot_vbo[g_ot_vcount++] = src[2];
+            bat->count += 3u;
+        }
+        if (bat->count > 0u) {
+            g_ot_nbatches++;
+        }
+    }
 }
 
 static float g_ot_z_scale = 0.0f;
@@ -1407,19 +1500,36 @@ static void ot_init_depth_mapping(const C3D_Mtx *ortho) {
 }
 
 typedef struct ScOtTexCacheEntry {
-    uint64_t tex0;
-    C3D_Tex *tex;
-    uint32_t gen;
+    uint64_t    tex0;
+    const void *pix_img;
+    const void *clut_img;
+    C3D_Tex    *tex;
+    uint32_t    vram_gen;
+    uint32_t    frame_gen;
 } ScOtTexCacheEntry;
 
 static ScOtTexCacheEntry g_ot_tex_cache[OT_TEX_CACHE_SIZE];
 static uint32_t g_ot_tex_gen = 0u;
+static uint32_t g_ot_vram_gen = 0u;
+static const void *g_ot_last_vram_ptr = NULL;
+static uint32_t g_ot_last_vram_cnt = 0u;
 
 static void vfx_begin_ot_tex_cache_frame(void) {
     g_ot_tex_gen++;
     if (g_ot_tex_gen == 0u) {
         memset(g_ot_tex_cache, 0, sizeof(g_ot_tex_cache));
         g_ot_tex_gen = 1u;
+        g_ot_vram_gen = 1u;
+    }
+    uint32_t cur_cnt = (gEftVram != NULL) ? *(const uint32_t *)((const uint8_t *)gEftVram + 0x800u) : 0u;
+    if (gEftVram != g_ot_last_vram_ptr || cur_cnt != g_ot_last_vram_cnt) {
+        g_ot_last_vram_ptr = gEftVram;
+        g_ot_last_vram_cnt = cur_cnt;
+        g_ot_vram_gen++;
+        if (g_ot_vram_gen == 0u) {
+            memset(g_ot_tex_cache, 0, sizeof(g_ot_tex_cache));
+            g_ot_vram_gen = 1u;
+        }
     }
 }
 
@@ -1428,54 +1538,62 @@ static C3D_Tex *vfx_resolve_ot_tex(uint64_t tex0) {
     if (gEftVram == NULL || tex0 == 0ull) {
         return NULL;
     }
-    uint32_t slot = (uint32_t)(tex0 ^ (tex0 >> 17) ^ (tex0 >> 37)) & (OT_TEX_CACHE_SIZE - 1u);
-    ScOtTexCacheEntry *ce = &g_ot_tex_cache[slot];
-    if (ce->gen == g_ot_tex_gen && ce->tex0 == tex0) {
-        return ce->tex;
-    }
-    const uint8_t *vram = (const uint8_t *)gEftVram;
-    uint32_t count = *(const uint32_t *)(vram + 0x800u);
-    if (count == 0u) {
-        return NULL;
-    }
-    if (count > 128u) {
-        count = 128u;
-    }
     int32_t tbp = (int32_t)(tex0 & 0x3FFFu);
     int32_t cbp = (int32_t)((tex0 >> 37) & 0x3FFFu);
     uint32_t csa = (uint32_t)((tex0 >> 56) & 0x1Fu);
-
+    uint32_t slot = ((uint32_t)tbp ^ ((uint32_t)cbp * 7u) ^ (csa * 31u)) & (OT_TEX_CACHE_SIZE - 1u);
+    ScOtTexCacheEntry *ce = &g_ot_tex_cache[slot];
+    if (ce->frame_gen == g_ot_tex_gen && ce->tex0 == tex0) {
+        return ce->tex;
+    }
     const void *pix_img = NULL;
     const void *clut_img = NULL;
-    for (uint32_t i = 0u; i < count; ++i) {
-        const uint8_t *ent = vram + (size_t)i * 0x10u;
-        const uint8_t *eft_tex = *(const uint8_t *const *)(ent + 0x00u);
-        int32_t img_blk = *(const int32_t *)(ent + 0x04u);
-        int32_t clut_blk = *(const int32_t *)(ent + 0x08u);
-        int32_t flags = *(const int32_t *)(ent + 0x0Cu);
-        if (eft_tex == NULL) {
-            continue;
+    if (ce->vram_gen == g_ot_vram_gen && ce->tex0 == tex0) {
+        /* Persistent gEftVram mapping hit: skip 128-entry linear scan, just refresh sc_menu_gfx LRU. */
+        pix_img = ce->pix_img;
+        clut_img = ce->clut_img;
+    } else {
+        const uint8_t *vram = (const uint8_t *)gEftVram;
+        uint32_t count = *(const uint32_t *)(vram + 0x800u);
+        if (count == 0u) {
+            return NULL;
         }
-        const void *img = *(const void *const *)(eft_tex + 0x08u);
-        if (img == NULL) {
-            continue;
+        if (count > 128u) {
+            count = 128u;
         }
-        if ((flags & 1) && img_blk == tbp) {
-            pix_img = img;
+        for (uint32_t i = 0u; i < count; ++i) {
+            const uint8_t *ent = vram + (size_t)i * 0x10u;
+            const uint8_t *eft_tex = *(const uint8_t *const *)(ent + 0x00u);
+            int32_t img_blk = *(const int32_t *)(ent + 0x04u);
+            int32_t clut_blk = *(const int32_t *)(ent + 0x08u);
+            int32_t flags = *(const int32_t *)(ent + 0x0Cu);
+            if (eft_tex == NULL) {
+                continue;
+            }
+            const void *img = *(const void *const *)(eft_tex + 0x08u);
+            if (img == NULL) {
+                continue;
+            }
+            if ((flags & 1) && img_blk == tbp) {
+                pix_img = img;
+            }
+            if ((flags & 2) && clut_blk == cbp) {
+                clut_img = img;
+            }
+            if (pix_img != NULL && (clut_img != NULL || cbp == 0)) {
+                break;
+            }
         }
-        if ((flags & 2) && clut_blk == cbp) {
-            clut_img = img;
-        }
-        if (pix_img != NULL && (clut_img != NULL || cbp == 0)) {
-            break;
-        }
+        ce->pix_img = pix_img;
+        ce->clut_img = clut_img;
+        ce->vram_gen = g_ot_vram_gen;
     }
     C3D_Tex *res = (pix_img != NULL)
                        ? sc_menu_gfx_get_vfx_tex(pix_img, clut_img != NULL ? clut_img : pix_img, csa, 1)
                        : NULL;
     ce->tex0 = tex0;
     ce->tex = res;
-    ce->gen = g_ot_tex_gen;
+    ce->frame_gen = g_ot_tex_gen;
     return res;
 }
 
@@ -1503,53 +1621,57 @@ static void ot_decode_packet(const ScOtPrim *pkt, uint32_t layer, uint32_t slot)
     uint64_t cur_tex0 = 0ull;
     uint8_t cur_r = 255u, cur_g = 255u, cur_b = 255u, cur_a = 255u;
     float cur_q = 1.0f;
+    float cur_inv_q = 1.0f;
     float cur_u = 0.0f, cur_v = 0.0f;
     ScStageVertex verts[16];
     uint32_t vcnt = 0u;
-    const uint64_t *data = qw + 2;
+    const uint32_t *d32 = (const uint32_t *)(qw + 2);
+    uint32_t slot_iz = (slot > 0u && slot < OT_SLOT_COUNT - 1u) ? (((slot - 1u) << 8) + 128u) : 0u;
 
     for (uint32_t i = 0u; i < nloop; ++i) {
         for (uint32_t r = 0u; r < nreg; ++r) {
             uint32_t reg_id = (uint32_t)((regs >> (r * 4u)) & 0xFu);
-            uint64_t val = data[i * nreg + r];
+            uint32_t lo = d32[0];
+            uint32_t hi = d32[1];
+            d32 += 2;
             switch (reg_id) {
             case 0x0u: /* PRIM */
-                prim = (uint32_t)(val & 0x7FFu);
+                prim = lo & 0x7FFu;
                 break;
             case 0x6u: /* TEX0_1 */
             case 0x7u: /* TEX0_2 */
-                cur_tex0 = val;
+                cur_tex0 = (uint64_t)lo | ((uint64_t)hi << 32);
                 break;
-            case 0x1u: /* RGBAQ */
-                ps2_rgba_to_3ds((uint32_t)(val & 0xFFu),
-                                (uint32_t)((val >> 8) & 0xFFu),
-                                (uint32_t)((val >> 16) & 0xFFu),
-                                (uint32_t)((val >> 24) & 0xFFu),
+            case 0x1u: { /* RGBAQ */
+                ps2_rgba_to_3ds(lo & 0xFFu, (lo >> 8) & 0xFFu,
+                                (lo >> 16) & 0xFFu, (lo >> 24) & 0xFFu,
                                 layer, &cur_r, &cur_g, &cur_b, &cur_a);
-                cur_q = u32_bits_to_f32((uint32_t)(val >> 32));
+                float q = u32_bits_to_f32(hi);
+                if (q != cur_q) {
+                    cur_q = q;
+                    cur_inv_q = (q == 1.0f) ? 1.0f
+                                            : ((q > 1e-5f || q < -1e-5f) ? (1.0f / q) : 1.0f);
+                }
                 break;
+            }
             case 0x2u: { /* ST */
-                float s = u32_bits_to_f32((uint32_t)(val & 0xFFFFFFFFu));
-                float t = u32_bits_to_f32((uint32_t)(val >> 32));
-                if (cur_q == 1.0f) {
+                float s = u32_bits_to_f32(lo);
+                float t = u32_bits_to_f32(hi);
+                if (cur_inv_q == 1.0f) {
                     cur_u = s;
                     cur_v = t;
-                } else if (cur_q > 1e-5f || cur_q < -1e-5f) {
-                    float inv_q = 1.0f / cur_q;
-                    cur_u = s * inv_q;
-                    cur_v = t * inv_q;
                 } else {
-                    cur_u = s;
-                    cur_v = t;
+                    cur_u = s * cur_inv_q;
+                    cur_v = t * cur_inv_q;
                 }
                 break;
             }
             case 0x4u: /* XYZF2 */
             case 0x5u: /* XYZ2 */
                 if (vcnt < 16u) {
-                    int32_t ix = (int32_t)(val & 0xFFFFu);
-                    int32_t iy = (int32_t)((val >> 16) & 0xFFFFu);
-                    uint32_t iz = (uint32_t)((val >> 32) & 0xFFFFFFu);
+                    int32_t ix = (int32_t)(lo & 0xFFFFu);
+                    int32_t iy = (int32_t)(lo >> 16);
+                    uint32_t iz = hi & 0xFFFFFFu;
                     float px = (float)(ix - 0x7000) * 0.0625f;
                     float py = (float)(iy - 0x7200) * 0.0625f;
                     float pz;
@@ -1566,7 +1688,7 @@ static void ot_decode_packet(const ScOtPrim *pkt, uint32_t layer, uint32_t slot)
                     } else {
                         /* If BT3 left iz=0 (EftSteam/EftWater) or front=1 with a real depth slot,
                          * recover 3D depth from the OT slot index so effects depth-test accurately. */
-                        uint32_t eff_iz = (iz == 0u || iz >= 0xFFFF00u) ? (((slot - 1u) << 8) + 128u) : iz;
+                        uint32_t eff_iz = (iz == 0u || iz >= 0xFFFF00u) ? slot_iz : iz;
                         pz = (float)eff_iz * g_ot_z_scale + g_ot_z_bias;
                         if (pz < g_ot_z_min) pz = g_ot_z_min;
                         if (pz > g_ot_z_max) pz = g_ot_z_max;
@@ -1659,13 +1781,17 @@ uint32_t sc_vfx_draw_ot(const C3D_Mtx *ortho, int u_mvp_loc) {
         return 0u;
     }
 
+    uint32_t combat_pkt_bytes = g_vfx_high_visuals ? OT_COMBAT_PKT_BYTES_N3DS : OT_COMBAT_PKT_BYTES_O3DS;
+    uint32_t stage_pkt_bytes  = g_vfx_high_visuals ? OT_STAGE_PKT_BYTES_N3DS  : OT_STAGE_PKT_BYTES_O3DS;
+    uint32_t max_verts        = g_vfx_high_visuals ? (OT_MAX_TRIS_N3DS * 3u)  : (OT_MAX_TRIS_O3DS * 3u);
+
     /* Arm compact OT scratch: combat layers (1..4) get full budget so beams/Kamehameha never drop;
      * ambient stage layer (0) gets only leftover headroom and skips EftSurf's software PS2 water mesh. */
     gOtFirst = &g_ot_slots[0];
     gOtZ = &g_ot_slots[1];
     gOtLast = &g_ot_slots[OT_Z_SLOTS + 1u];
     gOtCur = (uint32_t *)g_ot_pkt_buf;
-    gScOtSoftLimit = (void *)(g_ot_pkt_buf + OT_COMBAT_PKT_BYTES);
+    gScOtSoftLimit = (void *)(g_ot_pkt_buf + combat_pkt_bytes);
 
     u64 t0 = svcGetSystemTick();
     ((int32_t *)gBtlScene)[0x20 / 4] = 0; /* notFirstView = 0 */
@@ -1674,8 +1800,10 @@ uint32_t sc_vfx_draw_ot(const C3D_Mtx *ortho, int u_mvp_loc) {
     void **layers = (void **)((uint8_t *)gBtlScene + 0x08u);
     for (uint32_t oi = 0u; oi < 5u; ++oi) {
         uint32_t li = k_layer_order[oi];
-        u64 budget = (li == 0u) ? OT_STAGE_BUDGET_TICKS : OT_COMBAT_BUDGET_TICKS;
-        gScOtSoftLimit = (void *)(g_ot_pkt_buf + ((li == 0u) ? OT_STAGE_PKT_BYTES : OT_COMBAT_PKT_BYTES));
+        u64 budget = (li == 0u)
+            ? (g_vfx_high_visuals ? OT_STAGE_BUDGET_TICKS_N3DS  : OT_STAGE_BUDGET_TICKS_O3DS)
+            : (g_vfx_high_visuals ? OT_COMBAT_BUDGET_TICKS_N3DS : OT_COMBAT_BUDGET_TICKS_O3DS);
+        gScOtSoftLimit = (void *)(g_ot_pkt_buf + ((li == 0u) ? stage_pkt_bytes : combat_pkt_bytes));
         if ((void *)gOtCur >= gScOtSoftLimit || (svcGetSystemTick() - t0) >= budget) {
             if (li == 0u) {
                 break;
@@ -1730,37 +1858,60 @@ uint32_t sc_vfx_draw_ot(const C3D_Mtx *ortho, int u_mvp_loc) {
     uint32_t pkts = 0u;
     g_ot_vcount = 0u;
     g_ot_nbatches = 0u;
+    g_ot_add_nbuckets = 0u;
+    g_ot_add_ntris = 0u;
     int depth_mapped = 0;
     if (gOtCur != (uint32_t *)g_ot_pkt_buf) {
         ot_init_depth_mapping(ortho);
         depth_mapped = 1;
-        for (uint32_t s = 0u; s < OT_SLOT_COUNT; ++s) {
-            if (s + 4u < OT_SLOT_COUNT) {
-                __builtin_prefetch(&g_ot_slots[s + 4u], 0, 0);
+        uint32_t s = 0u;
+        while (s < OT_SLOT_COUNT) {
+            if (s + 8u < OT_SLOT_COUNT) {
+                __builtin_prefetch(&g_ot_slots[s + 8u], 0, 0);
             }
-            ScOtSlot *slot = &g_ot_slots[s];
-            uintptr_t dirty = ((uintptr_t)slot->layer[0].tail ^ (uintptr_t)slot->layer[0].head) |
-                              ((uintptr_t)slot->layer[1].tail ^ (uintptr_t)slot->layer[1].head);
-            if (dirty == 0u) {
-                continue;
-            }
-            for (uint32_t l = 0u; l < OT_LAYER_COUNT; ++l) {
-                ScOtEntry *e = &slot->layer[l];
-                if (e->tail == e->head) {
+            /* Fast 4-slot skip: most of the 4098 Z buckets are empty every frame. */
+            if (s + 4u <= OT_SLOT_COUNT) {
+                const ScOtSlot *b = &g_ot_slots[s];
+                uintptr_t d4 =
+                    ((uintptr_t)b[0].layer[0].tail ^ (uintptr_t)b[0].layer[0].head) |
+                    ((uintptr_t)b[0].layer[1].tail ^ (uintptr_t)b[0].layer[1].head) |
+                    ((uintptr_t)b[1].layer[0].tail ^ (uintptr_t)b[1].layer[0].head) |
+                    ((uintptr_t)b[1].layer[1].tail ^ (uintptr_t)b[1].layer[1].head) |
+                    ((uintptr_t)b[2].layer[0].tail ^ (uintptr_t)b[2].layer[0].head) |
+                    ((uintptr_t)b[2].layer[1].tail ^ (uintptr_t)b[2].layer[1].head) |
+                    ((uintptr_t)b[3].layer[0].tail ^ (uintptr_t)b[3].layer[0].head) |
+                    ((uintptr_t)b[3].layer[1].tail ^ (uintptr_t)b[3].layer[1].head);
+                if (d4 == 0u) {
+                    s += 4u;
                     continue;
                 }
-                if (g_ot_vcount + 3u <= OT_MAX_VERTS) {
-                    for (const ScOtPrim *p = e->head->next; p != NULL; p = p->next) {
-                        pkts++;
-                        ot_decode_packet(p, l, s);
-                        if (g_ot_vcount + 3u > OT_MAX_VERTS) {
-                            break;
+            }
+            uint32_t end_s = (s + 4u <= OT_SLOT_COUNT) ? (s + 4u) : OT_SLOT_COUNT;
+            for (; s < end_s; ++s) {
+                ScOtSlot *slot = &g_ot_slots[s];
+                uintptr_t dirty = ((uintptr_t)slot->layer[0].tail ^ (uintptr_t)slot->layer[0].head) |
+                                  ((uintptr_t)slot->layer[1].tail ^ (uintptr_t)slot->layer[1].head);
+                if (dirty == 0u) {
+                    continue;
+                }
+                for (uint32_t l = 0u; l < OT_LAYER_COUNT; ++l) {
+                    ScOtEntry *e = &slot->layer[l];
+                    if (e->tail == e->head) {
+                        continue;
+                    }
+                    if (g_ot_vcount + g_ot_add_ntris * 3u + 3u <= max_verts) {
+                        for (const ScOtPrim *p = e->head->next; p != NULL; p = p->next) {
+                            pkts++;
+                            ot_decode_packet(p, l, s);
+                            if (g_ot_vcount + g_ot_add_ntris * 3u + 3u > max_verts) {
+                                break;
+                            }
                         }
                     }
+                    /* Reset only non-empty slots so next frame needs zero bulk memset. */
+                    e->head->next = NULL;
+                    e->tail = e->head;
                 }
-                /* Reset only non-empty slots so next frame needs zero bulk memset. */
-                e->head->next = NULL;
-                e->tail = e->head;
             }
         }
     }
@@ -1769,6 +1920,9 @@ uint32_t sc_vfx_draw_ot(const C3D_Mtx *ortho, int u_mvp_loc) {
     gOtZ = NULL;
     gOtLast = NULL;
     gOtCur = NULL;
+
+    /* Emit all commutative additive VFX grouped by texture (cuts 60-80 draw calls to ~6-10). */
+    ot_flush_additive_buckets();
 
     /* Authentic BT3 underwater camera filter (GfxWater_Draw): multiplicative stage-colored
      * tint (dst * src) so underwater scenes deepen into emerald/blue without washing out blacks. */
