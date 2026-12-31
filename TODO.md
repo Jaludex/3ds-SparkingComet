@@ -91,6 +91,7 @@ Milestones follow a strict **kill-gate** discipline: each phase must pass its ob
    - [ ] **Visuals (3D `EftObj`):** Hook and cook effect-embedded 3D models (`EftObj_Create` `type == 1`) if any attack still needs them
    - [ ] **Visuals (Laser/Beam OT Zigzag):** Fix perspective warping on straight OT laser/beam `TRIANGLE_STRIP` effects in `src/sc_vfx.c` (pass `w = 1/Q` for PICA200 perspective-correct UV interpolation and defer `ST * inv_q` to `XYZ2`/`XYZF2`)
    - [ ] **Bugfix (Visuals — Vegeta Scouter):** Investigate and fix visual glitches on Vegeta (Scouter)'s skin/model
+   - [ ] **Visuals (Ground Shadows):** Render fighter ground shadows using the terrain triangles & height-based alpha already collected every frame by `ObjShadow_Update` / `StgShadow_Collect` (`obj->shadow->tris`) — soft projected shadow texture on O3DS / PERF (< 0.2 ms/frame, ~2 KiB VRAM) and optional 64×64 silhouette render-target pass on N3DS / HIGH
 2. **Physical Hardware Kill Gates (Old 3DS / 2DS)** *(deferred until hardware is available)*
    - [ ] 10-match stress test + transformations + `.cia` install (FBI) on physical Old 3DS (`< 64 KiB` memory drift, 10 min continuous `ndsp` audio, `< 52 MiB` FCRAM, full-roster check)
    - [x] Verify `v0.2.3` multiplicative underwater filter (`GfxWater_Draw`) on physical Old 3DS *(confirmed looking good on physical Old 3DS)*
@@ -110,7 +111,7 @@ Milestones follow a strict **kill-gate** discipline: each phase must pass its ob
    - [x] **Options (`OptMode_Main`, mode `62`):** Port audio/control options (`option.c` / `option_mode.c`) persisted in `save.bin` *(merged in PR `#40`)*
    - [ ] **Evolution Z & Item Shop (`EvoMode_Main`, modes `48–50`):** Port Z-Item shop, fusion, and custom equipping (`evo_mode.c`, `evo_top.c`, `evo_z_1..3.c`, `shop.c`)
    - [ ] **Data Center & Replays (`Dc_Main`, modes `53–56`):** Port custom character passwords and battle replay menu (`dc*.c`, `replay_menu.c`)
-   - [ ] **Character Reference (`CharRefMode_Main`, mode `60`):** Port character encyclopedia/showcase (`char_reference.c`) + 3D `ChrView` model viewer
+   - [x] **Character Reference (`CharRefMode_Main`, mode `60`):** Port character encyclopedia/showcase (`char_reference.c`) + 3D `ChrView` model viewer
    - [ ] **Dragon Balls / Shenron (`Shen_Main`, mode `70`):** Port Shenron wish screen
    - [ ] **Authentic Unlock Progression + Konami Code (End-of-Port):** Switch `sc_menu_bridge_sync_unlocks()` / `sc_menu_bridge_apply_cached_unlocks()` from overwriting `gSaveData` bits (`=`) to masking (`&=`) so Story/Tournament/Shenron unlock progression works authentically by default, and add a Konami-code shortcut on Title/Main Menu calling `Save_UnlockAll(gSaveData)` (masked to cooked SD assets) for players who want the full roster immediately
    - [ ] **World Tournament `nwm:UDS` Multiplayer Brackets:** Wire `Sc_TourOnPvpMatchSetup` to `sc_uds` for multi-console wireless tournament play
