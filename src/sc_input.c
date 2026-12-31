@@ -406,7 +406,7 @@ static void glyph_5x7(char c, uint8_t cols[5]) {
         { '+', {0x08,0x08,0x3E,0x08,0x08} }, { '-', {0x08,0x08,0x08,0x08,0x08} },
         { ':', {0x00,0x36,0x36,0x00,0x00} }, { '&', {0x36,0x49,0x55,0x22,0x50} },
         { '!', {0x00,0x00,0x5F,0x00,0x00} }, { '/', {0x20,0x10,0x08,0x04,0x02} },
-        { '.', {0x00,0x60,0x60,0x00,0x00} },
+        { '.', {0x00,0x60,0x60,0x00,0x00} }, { '%', {0x23,0x13,0x08,0x64,0x62} },
     };
     if (c >= 'a' && c <= 'z') {
         c = (char)(c - 'a' + 'A');
@@ -866,6 +866,9 @@ static uint32_t get_menu_bottom_buttons(ScMenuBottomScreen screen, const ScMenuB
         { 166u,  66u, 134u, 56u, SC_PS2_TRIANGLE, "BACK",    "B", 0 },
         {  60u, 134u, 200u, 50u, SC_PS2_START,    "RESUME BATTLE", "START", 1 },
     };
+    static const ScMenuBotBtn k_demo[1] = {
+        { 36u, 86u, 248u, 64u, SC_PS2_START, "RETURN TO TITLE", "ANY BUTTON", 1 },
+    };
 
     switch (screen) {
     case SC_MENU_BOT_TITLE:   *out_btns = k_title;   return 1u;
@@ -873,6 +876,7 @@ static uint32_t get_menu_bottom_buttons(ScMenuBottomScreen screen, const ScMenuB
     case SC_MENU_BOT_CHARSEL: *out_btns = k_charsel; return 2u;
     case SC_MENU_BOT_LOADING: *out_btns = k_loading; return 1u;
     case SC_MENU_BOT_PAUSE:   *out_btns = k_pause;   return 3u;
+    case SC_MENU_BOT_DEMO:    *out_btns = k_demo;    return 1u;
     default:                  *out_btns = NULL;      return 0u;
     }
 }
@@ -886,8 +890,8 @@ uint32_t sc_input_menu_touch_ps2_mask(ScMenuBottomScreen screen,
     if (!touch_active || screen == SC_MENU_BOT_NONE) {
         return 0u;
     }
-    /* On Title, Port Splash, and Loading screens, tapping anywhere activates the main prompt/skip. */
-    if (screen == SC_MENU_BOT_TITLE || screen == SC_MENU_BOT_PORT_INFO) {
+    /* On Title, Port Splash, Demo, and Loading screens, tapping anywhere activates the main prompt/skip. */
+    if (screen == SC_MENU_BOT_TITLE || screen == SC_MENU_BOT_PORT_INFO || screen == SC_MENU_BOT_DEMO) {
         if (out_btn_mask != NULL) *out_btn_mask = 1u;
         return SC_PS2_START;
     }
@@ -990,6 +994,7 @@ static uint32_t           g_prev_menu_btns = 0xFFFFFFFFu;
 static uint8_t           *g_menu_bot_cache = NULL;
 static size_t             g_menu_bot_cache_sz = 0u;
 static uint32_t           g_prev_fade_key = 0u;
+static int                g_boot_load_bg_ready = 0;
 
 static void present_menu_bottom_with_fade(uint8_t fr, uint8_t fg, uint8_t fb_col, uint8_t fa) {
     if (g_prev_menu_screen == SC_MENU_BOT_NONE || g_menu_bot_cache == NULL) {
@@ -1035,6 +1040,14 @@ static void present_menu_bottom_with_fade(uint8_t fr, uint8_t fg, uint8_t fb_col
 
 void sc_input_apply_menu_bottom_fade(uint8_t r, uint8_t g, uint8_t b, uint8_t a) {
     if (g_prev_menu_screen == SC_MENU_BOT_NONE || g_menu_bot_cache == NULL) {
+        return;
+    }
+    /* Never fade the Sparking Comet port splash across boot logos, copyright, or opening intro. */
+    if (g_prev_menu_screen == SC_MENU_BOT_PORT_INFO) {
+        if (g_prev_fade_key != 0u) {
+            g_prev_fade_key = 0u;
+            present_menu_bottom_with_fade(0u, 0u, 0u, 0u);
+        }
         return;
     }
     uint32_t key = ((uint32_t)r << 24u) | ((uint32_t)g << 16u) | ((uint32_t)b << 8u) | (uint32_t)a;
@@ -1183,6 +1196,7 @@ void sc_input_draw_menu_bottom(ScMenuBottomScreen screen, uint32_t pressed_btn_m
             if (screen == SC_MENU_BOT_CHARSEL)      title = "FIGHTER & STAGE SELECT";
             else if (screen == SC_MENU_BOT_LOADING) title = "NOW LOADING...";
             else if (screen == SC_MENU_BOT_PAUSE)   title = "BATTLE MENU";
+            else if (screen == SC_MENU_BOT_DEMO)    title = "ATTRACT DEMO";
             draw_centered_text(fb, fmt, 0u, 320u, 9u, title, 0xFFFFFFu, 0x4A1C00u, 1);
 
             /* Clean bottom guidance ribbon */
@@ -1193,6 +1207,8 @@ void sc_input_draw_menu_bottom(ScMenuBottomScreen screen, uint32_t pressed_btn_m
                 hint = "Y:ATK  X:KI  B:DSH  A:GRD  L:CHG  R:UP";
             } else if (screen == SC_MENU_BOT_PAUSE) {
                 hint = "D-PAD: MOVE   A: OK   B: BACK   START: RESUME";
+            } else if (screen == SC_MENU_BOT_DEMO) {
+                hint = "PRESS START OR ANY BUTTON TO RETURN TO TITLE";
             }
             draw_centered_text(fb, fmt, 0u, 320u, 224u, hint, 0xDCEEFFu, 0x050C20u, 1);
         }
@@ -1216,14 +1232,93 @@ void sc_input_draw_menu_bottom(ScMenuBottomScreen screen, uint32_t pressed_btn_m
 
     g_prev_menu_screen = screen;
     g_prev_menu_btns = pressed_btn_mask;
+    g_boot_load_bg_ready = 0;
+    if (screen == SC_MENU_BOT_PORT_INFO) {
+        g_prev_fade_key = 0u;
+    }
     if (g_menu_bot_cache != NULL) {
-        present_menu_bottom_with_fade((uint8_t)((g_prev_fade_key >> 24u) & 0xFFu),
-                                      (uint8_t)((g_prev_fade_key >> 16u) & 0xFFu),
-                                      (uint8_t)((g_prev_fade_key >> 8u) & 0xFFu),
-                                      (uint8_t)(g_prev_fade_key & 0xFFu));
+        if (screen == SC_MENU_BOT_PORT_INFO) {
+            present_menu_bottom_with_fade(0u, 0u, 0u, 0u);
+        } else {
+            present_menu_bottom_with_fade((uint8_t)((g_prev_fade_key >> 24u) & 0xFFu),
+                                          (uint8_t)((g_prev_fade_key >> 16u) & 0xFFu),
+                                          (uint8_t)((g_prev_fade_key >> 8u) & 0xFFu),
+                                          (uint8_t)(g_prev_fade_key & 0xFFu));
+        }
     } else {
         gfxFlushBuffers();
     }
+}
+
+void sc_input_draw_boot_loading(uint32_t percent, const char *stage_label) {
+    if (percent > 100u) {
+        percent = 100u;
+    }
+    uint8_t *fb = gfxGetFramebuffer(GFX_BOTTOM, GFX_LEFT, NULL, NULL);
+    if (fb == NULL) {
+        return;
+    }
+    GSPGPU_FramebufferFormat fmt = gfxGetScreenFormat(GFX_BOTTOM);
+    g_prev_menu_screen = SC_MENU_BOT_NONE;
+    g_prev_menu_btns = 0xFFFFFFFFu;
+    g_prev_fade_key = 0u;
+
+    if (!g_boot_load_bg_ready) {
+        /* Same dark-navy & gold palette as SC_MENU_BOT_PORT_INFO for a seamless boot transition. */
+        for (uint16_t y = 0u; y < SC_BOTTOM_SCREEN_H; ++y) {
+            uint32_t bg = mix_rgb(0x0B1630u, 0x050914u, y, SC_BOTTOM_SCREEN_H - 1u);
+            fill_rect_bottom(fb, fmt, 0u, y, SC_BOTTOM_SCREEN_W, 1u, bg);
+        }
+        fill_rect_bottom(fb, fmt, 0u, 0u, 320u, 3u, 0x32B4FFu);
+        fill_rect_bottom(fb, fmt, 0u, 237u, 320u, 3u, 0xF2A018u);
+
+        draw_sparking_comet_logo(fb, fmt, 160u, 50u);
+        draw_centered_text_scaled(fb, fmt, 0u, 320u, 86u, "SPARKING COMET", 0xFFE058u, 0x1A0C00u, 2u);
+        draw_centered_text(fb, fmt, 0u, 320u, 108u, "DRAGON BALL Z - TENKAICHI 3", 0x8CD4FFu, 0x050C20u, 1);
+        fill_rect_bottom(fb, fmt, 56u, 124u, 208u, 1u, 0x2A4878u);
+        draw_centered_text(fb, fmt, 0u, 320u, 214u, "LOADING ASSETS - PLEASE WAIT", 0x627A9Eu, 0x040812u, 1);
+        g_boot_load_bg_ready = 1;
+    } else {
+        /* Fast dirty-rect repaint of only the progress bar & status text band (y = 134..198). */
+        for (uint16_t y = 134u; y < 198u; ++y) {
+            uint32_t bg = mix_rgb(0x0B1630u, 0x050914u, y, SC_BOTTOM_SCREEN_H - 1u);
+            fill_rect_bottom(fb, fmt, 20u, y, 280u, 1u, bg);
+        }
+    }
+
+    /* Stylized BT3 gold/orange progress bar */
+    const uint16_t bar_x = 36u;
+    const uint16_t bar_y = 144u;
+    const uint16_t bar_w = 248u;
+    const uint16_t bar_h = 18u;
+    fill_rect_bottom(fb, fmt, bar_x, bar_y, bar_w, bar_h, 0x040A18u);
+    fill_rect_bottom(fb, fmt, (uint16_t)(bar_x + 1u), (uint16_t)(bar_y + 1u),
+                     (uint16_t)(bar_w - 2u), (uint16_t)(bar_h - 2u), 0x3E7CC8u);
+    fill_rect_bottom(fb, fmt, (uint16_t)(bar_x + 2u), (uint16_t)(bar_y + 2u),
+                     (uint16_t)(bar_w - 4u), (uint16_t)(bar_h - 4u), 0x0A1836u);
+
+    uint16_t inner_w = (uint16_t)(bar_w - 6u);
+    uint16_t inner_h = (uint16_t)(bar_h - 6u);
+    uint16_t fill_w = (uint16_t)((inner_w * percent) / 100u);
+    if (fill_w > 0u) {
+        for (uint16_t row = 0u; row < inner_h; ++row) {
+            uint32_t col = mix_rgb(0xFFE460u, 0xE65E08u, row, inner_h > 1u ? (uint32_t)(inner_h - 1u) : 1u);
+            if (row < 3u) {
+                col = mix_rgb(col, 0xFFFFFFu, (uint32_t)(3u - row), 6u);
+            }
+            fill_rect_bottom(fb, fmt, (uint16_t)(bar_x + 3u), (uint16_t)(bar_y + 3u + row), fill_w, 1u, col);
+        }
+    }
+
+    char pct_buf[16];
+    snprintf(pct_buf, sizeof(pct_buf), "%lu%%", (unsigned long)percent);
+    draw_centered_text(fb, fmt, bar_x, bar_w, (uint16_t)(bar_y + 5u), pct_buf, 0xFFFFFFu, 0x081020u, 1);
+
+    if (stage_label != NULL && stage_label[0] != '\0') {
+        draw_centered_text(fb, fmt, 16u, 288u, 174u, stage_label, 0xD8EEFFu, 0x050C20u, 1);
+    }
+
+    gfxFlushBuffers();
 }
 
 void sc_input_draw_uds_lobby(const ScUdsLobbyView *view) {

@@ -174,6 +174,28 @@ static int live_pad_hook(int32_t socket, uint8_t data[18]) {
     ScInputPs2 ps2;
     sc_input_poll_3ds(&in3ds);
 
+    /* Attract Demo (mode 7): show demo banner on bottom screen and exit to Title on any face button / touch. */
+    if (Battle_GetMode() == 7) {
+        memset(&ps2, 0, sizeof(ps2));
+        ps2.lx = SC_PS2_STICK_CENTER;
+        ps2.ly = SC_PS2_STICK_CENTER;
+        ps2.rx = SC_PS2_STICK_CENTER;
+        ps2.ry = SC_PS2_STICK_CENTER;
+        uint32_t k = in3ds.keys_held;
+        uint32_t btn_mask = 0u;
+        uint32_t held = sc_input_menu_touch_ps2_mask(SC_MENU_BOT_DEMO,
+                                                     in3ds.touch_active || (k & SC_3DS_KEY_TOUCH),
+                                                     in3ds.touch_x, in3ds.touch_y, &btn_mask);
+        sc_input_draw_menu_bottom(SC_MENU_BOT_DEMO, btn_mask, 0);
+        g_sc_app.drawn_touch_mask = 0xFFFFFFFFu;
+        if (k & (SC_3DS_KEY_START | SC_3DS_KEY_A | SC_3DS_KEY_B | SC_3DS_KEY_X | SC_3DS_KEY_Y)) {
+            held |= SC_PS2_START;
+        }
+        ps2.held = held;
+        sc_input_to_ps2_report(&ps2, data);
+        return 1;
+    }
+
     /* When in-battle Pause Menu or Post-Battle Result Menu is open, use natural 3DS menu buttons
      * (D-Pad/Circle Pad = cursor, A = Cross confirm, B = Triangle back, START = toggle pause)
      * and show the BT3 menu-styled bottom touch buttons. */
@@ -433,10 +455,11 @@ static int32_t live_frame_hook(void) {
     }
 
     int32_t seq_now = (gBtlSeq != NULL) ? gBtlSeq->state : -1;
+    int is_demo_mode = (Battle_GetMode() == 7);
     if (!burst_active && stage_ready) {
-        if (sc_renderer_bt3_hud_ready() && gHud != NULL && seq_now >= 2) {
+        if (sc_renderer_bt3_hud_ready() && gHud != NULL && (seq_now >= 2 || is_demo_mode)) {
             sc_renderer_draw_bt3_native_hud();
-        } else if (g_sc_app.hud_ok && seq_now >= 2 && seq_now <= 4) {
+        } else if (g_sc_app.hud_ok && seq_now >= 2 && seq_now <= 4 && !is_demo_mode) {
             ScHudState hud;
             memset(&hud, 0, sizeof(hud));
             hud.visible = 1u;
@@ -740,7 +763,7 @@ int sc_scene_battle_run_standalone(const ScMatchConfig *cfg) {
     sc_vfs_set_root(SC_SIM_SD_DIR);
     sc_bt3_set_wide_factor(1.25f);
     sc_bt3_set_heap_size(20u * 1024u * 1024u);
-    sc_bt3_set_seed(0x12345678u);
+    sc_bt3_set_seed(g_sc_app.cap_enabled ? 0x12345678u : 0u);
     sc_scene_battle_attach_hooks();
 
     if (setjmp(g_sc_app.live_missing_jmp) != 0) {
@@ -768,7 +791,13 @@ int sc_scene_battle_run_standalone(const ScMatchConfig *cfg) {
     Save_Init();
     Job_Init();
     Vu0_Init();
-    Rand_SeedFloat(0.1234141f);
+    if (g_sc_app.cap_enabled) {
+        Rand_SeedFloat(0.1234141f);
+    } else {
+        uint64_t tk = (uint64_t)svcGetSystemTick() ^ (uint64_t)osGetTime();
+        uint32_t frac = (uint32_t)((tk ^ (tk >> 17)) & 0xFFFFFu);
+        Rand_SeedFloat(0.05f + ((float)frac / (float)0x100000u) * 0.90f);
+    }
     Rand_Init();
     Dma_InitBuffers();
     Dbg_Init();

@@ -44,7 +44,9 @@ static int menu_pad_hook(int32_t socket, uint8_t data[18]) {
     /* Dual-screen BT3 menu bottom UI + touch shortcuts matching the active screen. */
     int32_t cur_mode = sc_menu_bridge_get_mode();
     ScMenuBottomScreen bot_scr = SC_MENU_BOT_DUEL;
-    if (cur_mode == 1) {
+    if (gLogo != NULL || cur_mode == 0 || cur_mode == 2) {
+        bot_scr = SC_MENU_BOT_PORT_INFO;
+    } else if (cur_mode == 1) {
         bot_scr = g_sc_title_copyright_phase ? SC_MENU_BOT_PORT_INFO : SC_MENU_BOT_TITLE;
     } else if (cur_mode == 39 || cur_mode == 40) {
         bot_scr = SC_MENU_BOT_CHARSEL;
@@ -53,6 +55,9 @@ static int menu_pad_hook(int32_t socket, uint8_t data[18]) {
     held |= sc_input_menu_touch_ps2_mask(bot_scr,
                                          in3ds.touch_active || (k & SC_3DS_KEY_TOUCH),
                                          in3ds.touch_x, in3ds.touch_y, &touch_btn);
+    if (g_sc_app.high_visuals != sc_menu_bridge_resolve_high_visuals(g_sc_app.is_new_3ds)) {
+        apply_visuals_profile();
+    }
     int force_bot_redraw = 0;
     if (bot_scr == SC_MENU_BOT_DUEL) {
         uint32_t fx_hit = (touch_btn & (1u << 3)) ? 1u : 0u;
@@ -327,24 +332,33 @@ int sc_scene_uds_lobby_run(ScMatchConfig *out_cfg, ScNetHandshake *out_hs) {
 }
 
 void sc_scene_game_loop_run(void) {
+    sc_input_draw_boot_loading(72u, "INITIALIZING BT3 ENGINE...");
     sc_vfs_clear_missing();
     sc_vfs_set_root(SC_SIM_SD_DIR);
     sc_bt3_set_wide_factor(1.25f);
     sc_bt3_set_heap_size(20u * 1024u * 1024u);
-    sc_bt3_set_seed(0x12345678u);
+    /* Use live 3DS hardware clock entropy for single-player menus/battles (matching PS2 Rand_Init). */
+    sc_bt3_set_seed(0u);
 
     Heap_Init();
     Gfx_Init();
     Snd_Init();
     File_Init();
     Common_Init();
+    sc_input_draw_boot_loading(80u, "LOADING BOOT ARCHIVES...");
     Common_LoadBoot();
     Common_Reload();
     Progress_Init();
     Save_Init();
     Job_Init();
     Vu0_Init();
-    Rand_SeedFloat(0.1234141f);
+    /* Seed both the VU0 float RNG (randf.c) and MT19937 (rand.c) from live 3DS hardware clock. */
+    {
+        uint64_t tk = (uint64_t)svcGetSystemTick() ^ (uint64_t)osGetTime();
+        uint32_t frac = (uint32_t)((tk ^ (tk >> 17)) & 0xFFFFFu);
+        float fseed = 0.05f + ((float)frac / (float)0x100000u) * 0.90f;
+        Rand_SeedFloat(fseed);
+    }
     Rand_Init();
     Dma_InitBuffers();
     Dbg_Init();
@@ -354,12 +368,31 @@ void sc_scene_game_loop_run(void) {
     Fade_Init();
     PadWatch_Init();
 
+    sc_input_draw_boot_loading(90u, "SCANNING ROSTER & STAGES...");
+    sc_menu_bridge_set_save_dir(SC_BASE_SD_DIR);
     uint32_t unlocked_fighters = 0u;
     uint32_t unlocked_stages = 0u;
     sc_menu_bridge_sync_unlocks(SC_BASE_SD_DIR, &unlocked_fighters, &unlocked_stages);
     (void)sc_menu_bridge_load_save(SC_BASE_SD_DIR);
     apply_visuals_profile();
-    sc_menu_bridge_set_boot_mode(1); /* Boot from authentic BT3 Title Screen (mode 1 -> DuelMenu). */
+    sc_menu_bridge_set_boot_mode(1); /* Boot: FirstRun (6 logos + Opening Movie) -> Title Screen (mode 1). */
+    int has_boot_sequence = 0;
+    {
+        FILE *lfp = fopen(SC_SIM_SD_DIR "/pzs3us1/00473.bin", "rb");
+        if (lfp != NULL) {
+            fclose(lfp);
+            sc_menu_bridge_set_first_run(1);
+            has_boot_sequence = 1;
+        } else {
+            FILE *vfp = fopen(SC_BASE_SD_DIR "/intro.scvid", "rb");
+            if (vfp != NULL) {
+                fclose(vfp);
+                sc_menu_bridge_set_boot_mode(2); /* No 0x1DA logos: play Opening Movie -> Title Screen. */
+                has_boot_sequence = 1;
+            }
+        }
+    }
+    sc_input_draw_boot_loading(100u, "STARTING GAME...");
 
     if (g_sc_app.telemetry_enabled) {
         FILE *tfp = fopen(SC_BASE_SD_DIR "/live_telemetry.txt", "a");
@@ -371,9 +404,15 @@ void sc_scene_game_loop_run(void) {
     }
 
     g_sc_app.menu_user_quit = 0;
+    int first_menu_entry = 1;
     while (aptMainLoop() && !g_sc_app.menu_user_quit) {
         /* 1. Authentic BT3 Menu phase on top screen + BT3 menu-styled touch UI on bottom screen. */
-        sc_input_draw_menu_bottom(SC_MENU_BOT_NONE, 0u, 0);
+        if (first_menu_entry && has_boot_sequence) {
+            sc_input_draw_menu_bottom(SC_MENU_BOT_PORT_INFO, 0u, 1);
+        } else {
+            sc_input_draw_menu_bottom(SC_MENU_BOT_NONE, 0u, 0);
+        }
+        first_menu_entry = 0;
         sc_assets_unload_combat_for_menu();
         C3D_FrameRate(60.0f);
 
@@ -450,6 +489,7 @@ void sc_scene_game_loop_run(void) {
         memset(&uds_hs, 0, sizeof(uds_hs));
         g_sc_app.uds_active = 0;
 
+        volatile int was_demo = 0;
         if (g_sc_app.uds_lobby_requested) {
             g_sc_app.uds_lobby_requested = 0;
             if (!sc_scene_uds_lobby_run(&cfg, &uds_hs)) {
@@ -484,9 +524,10 @@ void sc_scene_game_loop_run(void) {
                              sc_uds_as_transport(&g_sc_app.uds_ctx));
             g_sc_app.uds_active = 1;
         } else {
-            /* 2. Load cooked 3D models/costumes/stage for what CharSel_Run wrote to BattleSetup. */
+            /* 2. Load cooked 3D models/costumes/stage for what CharSel_Run or Demo_SetupBattle wrote. */
             ScMenuBattleSelection sel;
             sc_menu_bridge_get_selection(&sel);
+            was_demo = (sel.mode == 7);
             cfg.stage_id   = (uint16_t)(sel.stage_id >= 0 ? sel.stage_id : 0);
             cfg.chara[0]   = (uint16_t)(sel.chara[0] >= 0 ? sel.chara[0] : 0);
             cfg.chara[1]   = (uint16_t)(sel.chara[1] >= 0 ? sel.chara[1] : 1);
@@ -494,9 +535,29 @@ void sc_scene_game_loop_run(void) {
             cfg.costume[1] = (uint8_t)(sel.costume[1] >= 0 ? sel.costume[1] : 0);
 
             if (!sc_assets_load_match(&cfg)) {
-                /* Return cleanly to CharSel if a selected asset is missing on SDMC. */
-                sc_menu_bridge_set_boot_mode(39);
-                continue;
+                if (was_demo) {
+                    /* Curated SD fallback when an iconic Demo_SetupBattle pairing isn't cooked locally. */
+                    cfg.stage_id = 0u;
+                    cfg.chara[0] = 1u;
+                    cfg.chara[1] = 29u;
+                    cfg.costume[0] = 0u;
+                    cfg.costume[1] = 0u;
+                    if (!sc_assets_load_match(&cfg)) {
+                        sc_menu_bridge_set_boot_mode(1);
+                        continue;
+                    }
+                    Battle_ClearWork();
+                    BattleSetup_SetRule(0, 7, 8, 5, 4, 0, 0);
+                    BattleSetup_SetSide(0, 2, 0, 1, 1, 1, 0, NULL);
+                    BattleSetup_SetSide(1, 2, 1, 1, 1, 1, 0, NULL);
+                    BattleSetup_SetMember(0, 0, 1, 0, 0, CpuLevel_FromSetting(2), 100.0f, NULL);
+                    BattleSetup_SetMember(1, 0, 29, 0, 0, CpuLevel_FromSetting(2), 100.0f, NULL);
+                    BattleSetup_Finish();
+                } else {
+                    /* Return cleanly to CharSel if a selected asset is missing on SDMC. */
+                    sc_menu_bridge_set_boot_mode(39);
+                    continue;
+                }
             }
         }
 
@@ -533,7 +594,7 @@ void sc_scene_game_loop_run(void) {
                     fclose(tfp);
                 }
             }
-            sc_menu_bridge_set_boot_mode(39);
+            sc_menu_bridge_set_boot_mode(was_demo ? 1 : 39);
         } else {
             Battle_Main();
         }
@@ -546,7 +607,13 @@ void sc_scene_game_loop_run(void) {
         if (g_sc_app.uds_active) {
             sc_uds_fini(&g_sc_app.uds_ctx);
             g_sc_app.uds_active = 0;
+            /* Restore live hardware clock RNG when leaving deterministic UDS 2P lockstep. */
+            sc_bt3_set_seed(0u);
+            Rand_Init();
             sc_menu_bridge_set_boot_mode(38);
+        } else if (was_demo) {
+            /* Attract Demo always returns to Title Screen (mode 1). */
+            sc_menu_bridge_set_boot_mode(1);
         } else if (g_sc_app.live_user_quit) {
             /* START+SELECT quick-exit returns to CharSel (mode 39) rather than quitting the app. */
             sc_menu_bridge_set_boot_mode(39);

@@ -315,9 +315,12 @@ int sc_assets_init_audio(void) {
     g_audio_ok = sc_audio_init(&g_audio);
     if (g_audio_ok) {
         (void)sc_audio_bank_load_file(SC_BASE_SD_DIR "/sfx_common.scaud", &g_sfx_common);
+        sc_input_draw_boot_loading(40u, "LOADING SYSTEM & MENU SFX...");
         (void)sc_audio_bank_load_file(SC_BASE_SD_DIR "/sfx_sys.scaud", &g_sfx_sys);
         (void)sc_audio_bank_load_file(SC_BASE_SD_DIR "/sfx_menu.scaud", &g_sfx_menu);
+        sc_input_draw_boot_loading(46u, "INDEXING VOICE PACK...");
         (void)sc_adx_init(SC_BASE_SD_DIR "/voices_en.scvpk");
+        sc_input_draw_boot_loading(51u, "INDEXING BGM PACK...");
         (void)sc_adx_add_pack(SC_BASE_SD_DIR "/bgm.scvpk");
     }
     return g_audio_ok;

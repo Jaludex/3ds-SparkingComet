@@ -37,6 +37,7 @@ int32_t Sc_MenuModeEnabled(int32_t mode);
 
 /* Configure gProgress so Progress_Main boots directly into the requested mode (38 = DuelMenu). */
 void sc_menu_bridge_set_boot_mode(int32_t mode);
+void sc_menu_bridge_set_first_run(int enable);
 int32_t sc_menu_bridge_get_mode(void);
 
 /* Scan base_sd_dir for cooked fighter_%03d.scmdl and stage_%02d.scstg and update gSaveData bits. */
@@ -44,9 +45,16 @@ void sc_menu_bridge_sync_unlocks(const char *base_sd_dir,
                                  uint32_t *out_fighters,
                                  uint32_t *out_stages);
 
-/* Load / persist DuelMenu rule preferences and 3DS visuals mode to <base_sd_dir>/save.bin. */
+/* Re-apply cached SDMC unlock bits to gSaveData in O(1) RAM time (0 SD I/O, audio-safe). */
+void sc_menu_bridge_apply_cached_unlocks(void);
+
+/* Load / persist DuelMenu rule preferences (gSaveData + 0x0C34) and 3DS visuals mode to <base_sd_dir>/save/save.bin. */
+void sc_menu_bridge_set_save_dir(const char *base_sd_dir);
+const char *sc_menu_bridge_get_save_dir(void);
+int sc_menu_bridge_save_exists(const char *base_sd_dir);
 int sc_menu_bridge_load_save(const char *base_sd_dir);
 int sc_menu_bridge_save_prefs(const char *base_sd_dir);
+int sc_menu_bridge_force_save(const char *base_sd_dir);
 
 /* Visuals preference: 0 = Auto (High on New 3DS, Perf on Old 3DS), 1 = Perf (O3DS), 2 = High (N3DS). */
 uint32_t sc_menu_bridge_get_visuals_pref(void);
