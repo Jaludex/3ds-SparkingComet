@@ -293,8 +293,6 @@ s32 ChrView_Show(s32 chara, s32 costume, s32 damaged) {
 
 /* One frame of the viewer: camera from pad 0, objects, then the stage, the model and the scene are drawn. */
 void ChrView_Update(void) {
-    View *view;
-
     OrbitCam_Update(1);
     Dbg_ProfMark(gBattleProf);
     if (gChrView->stageOn != 0) {
@@ -309,30 +307,39 @@ void ChrView_Update(void) {
         BtlObj_FinishVisibility(0);
         BtlStage_Update();
         BtlScene_Update();
-        view = gBtlCamView;
-        Dbg_ProfMark(gBattleProf);
-        Gfx_MarkPass(1);
-        StgModel_Cull(view);
-        StgModel_Draw(view);
-        Dbg_ProfColor(gBattleProf, 0x80FF4040);
-        Dbg_ProfMark(gBattleProf);
-        Gfx_MarkPass(3);
-        StgFx_DrawPreNoCheck();
-        Dbg_ProfColor(gBattleProf, 0x80FFFFFF);
-        Dbg_ProfMark(gBattleProf);
-        Gfx_MarkPass(2);
-        BtlObjDraw_Draw();
-        Dbg_ProfColor(gBattleProf, 0x8040FF40);
-        Gfx_MarkPass(0);
-        Dbg_ProfMark(gBattleProf);
-        Gfx_MarkPass(4);
-        Gfx_AddDefaultEnv();
-        BtlScene_Draw(1);
-        Ot_Draw();
-        Dbg_ProfColor(gBattleProf, 0x804040FF);
-        Dbg_ProfMark(gBattleProf);
-        Gfx_MarkPass(0);
-        Dbg_ProfColor(gBattleProf, 0x804040FF);
+#ifndef PORT
+        {
+            View *view = gBtlCamView;
+            Dbg_ProfMark(gBattleProf);
+            Gfx_MarkPass(1);
+            StgModel_Cull(view);
+            StgModel_Draw(view);
+            Dbg_ProfColor(gBattleProf, 0x80FF4040);
+            Dbg_ProfMark(gBattleProf);
+            Gfx_MarkPass(3);
+            StgFx_DrawPreNoCheck();
+            Dbg_ProfColor(gBattleProf, 0x80FFFFFF);
+            Dbg_ProfMark(gBattleProf);
+            Gfx_MarkPass(2);
+            BtlObjDraw_Draw();
+            Dbg_ProfColor(gBattleProf, 0x8040FF40);
+            Gfx_MarkPass(0);
+            Dbg_ProfMark(gBattleProf);
+            Gfx_MarkPass(4);
+            Gfx_AddDefaultEnv();
+            BtlScene_Draw(1);
+            Ot_Draw();
+            Dbg_ProfColor(gBattleProf, 0x804040FF);
+            Dbg_ProfMark(gBattleProf);
+            Gfx_MarkPass(0);
+            Dbg_ProfColor(gBattleProf, 0x804040FF);
+        }
+#else
+        {
+            extern void EftVram_Reset(void);
+            EftVram_Reset();
+        }
+#endif
     }
 }
 
@@ -378,10 +385,18 @@ void ChrView_Init(void) {
 void ChrView_Term(void) {
     s32 i;
 
+#ifdef PORT
+    if (gChrView == NULL) {
+        return;
+    }
+#endif
     for (i = 0; i < CHRVIEW_SLOT_COUNT; i++) {
         Heap_Free(gChrView->slot[i].file[0].buf);
     }
     Heap_Free(gChrView);
+#ifdef PORT
+    gChrView = NULL;
+#endif
     File_CancelRequests();
     Job_Clear();
     BtlObj_Term();
