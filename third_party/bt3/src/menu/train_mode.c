@@ -6,10 +6,10 @@
  * BT3-Decompiled src/menu/reference_training_mode.c (CC0-1.0).
  *
  * Mode 44: training lesson & class selector (Train_Run, archive 6 = baseFile + 13).
- * Mode 45: Free Training character/stage select (CharSel_Run(2)).
+ * Mode 45: Free Training character/stage select (CharSel_Run(2), section 2 of gMenuArc6).
  *
- * Old 3DS optimization: release the 3.44 MiB gMenuArc6 before entering CharSel_Run(2)
- * so both archives never sit in the 20 MiB BT3 heap simultaneously; reload on return.
+ * Note: CharSel_Run(2) reads its pack directly from gMenuArc6 (NOT gMenuArc5), so
+ * gMenuArc6 must stay loaded across modes 44 and 45 and is freed once TrainMode_Main exits.
  */
 
 extern s32 Train_Run(s32 section);
@@ -26,25 +26,18 @@ s32 TrainMode_Main(void) {
     s32 result = 1;
     s32 r;
 
+    if (gMenuArc6 == NULL) {
+        gMenuArc6 = File_LoadSync(gProgress->baseFile + 13, NULL, 0);
+    }
     do {
         switch (gProgress->mode) {
         case MODE_TRAIN_MENU:
-            if (gMenuArc6 == NULL) {
-                gMenuArc6 = File_LoadSync(gProgress->baseFile + 13, NULL, 0);
-            }
             Bgm_Play(BGM_TRAIN);
             r = Train_Run(1);
             if (r != 0) {
                 if (r != 1) {
                     if (r == MODE_TRAIN_SELECT) {
                         gProgress->mode = r;
-#ifdef __3DS__
-                        /* Free 3.44 MiB training archive before loading CharSel (Old 3DS heap headroom). */
-                        if (gMenuArc6 != NULL) {
-                            Heap_Free(gMenuArc6);
-                            gMenuArc6 = NULL;
-                        }
-#endif
                     }
                 } else {
                     done = 1;
