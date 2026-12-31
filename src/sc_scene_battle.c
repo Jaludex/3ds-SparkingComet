@@ -13,6 +13,7 @@
 #include "sc_vfx.h"
 
 static int g_loading_active = 0;
+static int g_uds_desync_logged = 0;
 static ScClashMashState g_clash_mash;
 
 /* RAM-buffered fine telemetry (flushed only on battle exit so SD FAT32 I/O never stutters combat). */
@@ -79,6 +80,40 @@ static void pack_net_pkt_to_ps2(const ScNetInputPacket *pkt, uint8_t data[18]) {
     sc_input_to_ps2_report(&ps2, data);
 }
 
+static void map_pause_menu_input(const ScInput3dsState *in3ds, ScInputPs2 *out_ps2) {
+    memset(out_ps2, 0, sizeof(*out_ps2));
+    out_ps2->lx = SC_PS2_STICK_CENTER;
+    out_ps2->ly = SC_PS2_STICK_CENTER;
+    out_ps2->rx = SC_PS2_STICK_CENTER;
+    out_ps2->ry = SC_PS2_STICK_CENTER;
+    uint32_t k = in3ds->keys_held;
+    uint32_t held = 0u;
+    uint32_t btn_mask = 0u;
+    held |= sc_input_menu_touch_ps2_mask(SC_MENU_BOT_PAUSE,
+                                         in3ds->touch_active || (k & SC_3DS_KEY_TOUCH),
+                                         in3ds->touch_x, in3ds->touch_y, &btn_mask);
+    sc_input_draw_menu_bottom(SC_MENU_BOT_PAUSE, btn_mask, 0);
+    /* Force full combat-pad redraw once Pause closes. */
+    g_sc_app.drawn_touch_mask = 0xFFFFFFFFu;
+    if (k & SC_3DS_KEY_DUP)    held |= SC_PS2_UP;
+    if (k & SC_3DS_KEY_DDOWN)  held |= SC_PS2_DOWN;
+    if (k & SC_3DS_KEY_DLEFT)  held |= SC_PS2_LEFT;
+    if (k & SC_3DS_KEY_DRIGHT) held |= SC_PS2_RIGHT;
+    if (k & SC_3DS_KEY_A)      held |= SC_PS2_CROSS;
+    if (k & SC_3DS_KEY_B)      held |= SC_PS2_TRIANGLE;
+    if (k & SC_3DS_KEY_X)      held |= SC_PS2_SQUARE;
+    if (k & SC_3DS_KEY_Y)      held |= SC_PS2_CIRCLE;
+    if (k & SC_3DS_KEY_L)      held |= SC_PS2_L1;
+    if (k & SC_3DS_KEY_R)      held |= SC_PS2_R1;
+    if (k & SC_3DS_KEY_START)  held |= SC_PS2_START;
+    if (k & SC_3DS_KEY_SELECT) held |= SC_PS2_SELECT;
+    if (in3ds->cpad_x < -45)      held |= SC_PS2_LEFT;
+    else if (in3ds->cpad_x > 45)  held |= SC_PS2_RIGHT;
+    if (in3ds->cpad_y > 45)       held |= SC_PS2_UP;
+    else if (in3ds->cpad_y < -45) held |= SC_PS2_DOWN;
+    out_ps2->held = held;
+}
+
 static int live_pad_hook(int32_t socket, uint8_t data[18]) {
     if (g_sc_app.uds_active) {
         if (g_sc_app.live_user_quit) {
@@ -102,38 +137,43 @@ static int live_pad_hook(int32_t socket, uint8_t data[18]) {
         ScInput3dsState in3ds;
         ScInputPs2 ps2;
         sc_input_poll_3ds(&in3ds);
-        sc_input_map_3ds_to_ps2(&in3ds, &g_sc_app.input_cfg, &ps2);
-        /* Disable unilateral local pause during lockstep netplay (START+SELECT exits cleanly). */
-        ps2.held &= ~SC_PS2_START;
-        if (gBtlSeq != NULL && gBtlSeq->state < 2 && (in3ds.keys_held & SC_3DS_KEY_B)) {
-            ps2.held |= SC_PS2_START;
-        }
 
-        /* Keep combat pad responsive on the local console's own fighter (P1 on host, P2 on client). */
-        int local_side = g_sc_app.uds_is_host ? 0 : 1;
-        int clash_now = is_side_in_clash(local_side);
-        sc_input_apply_clash_mash(&g_clash_mash, clash_now, (in3ds.keys_held & SC_3DS_KEY_A) != 0u, &ps2);
-        uint32_t ready_mask = (1u << SC_TOUCH_SWITCH) | (1u << SC_TOUCH_DESCEND) | (1u << SC_TOUCH_SEARCH);
-        int max_power = 0;
-        if (gBtlSeq != NULL && gBtlSeq->state == 3) {
-            int32_t blast = BtlSide_GetBlast(local_side);
-            int32_t stock = (blast > 0) ? (blast / 100000) : 0;
-            max_power = clash_now ? 2 : (BtlSide_IsPoweredUp(local_side) != 0);
-            if (stock >= 1 && sc_assets_default_transform_target(sc_assets_loaded_chara(local_side)) >= 0) {
-                ready_mask |= (1u << SC_TOUCH_TRANSFORM);
+        int32_t seq_now = (gBtlSeq != NULL) ? gBtlSeq->state : -1;
+        if (BtlMenu_IsActive() || seq_now == 6) {
+            /* Forward Pause/Result inputs over lockstep so both consoles pause/navigate together. */
+            map_pause_menu_input(&in3ds, &ps2);
+        } else {
+            sc_input_map_3ds_to_ps2(&in3ds, &g_sc_app.input_cfg, &ps2);
+            if (gBtlSeq != NULL && gBtlSeq->state < 2 && (in3ds.keys_held & SC_3DS_KEY_B)) {
+                ps2.held |= SC_PS2_START;
             }
-        }
-        uint32_t draw_key = (ps2.touch_zones_mask & 0xFFu) |
-                            ((ready_mask & 0xFFu) << 8u) |
-                            ((uint32_t)(max_power & 0x3) << 16u);
-        if (draw_key != g_sc_app.drawn_touch_mask) {
-            int full = (g_sc_app.drawn_touch_mask == 0xFFFFFFFFu) ? 1 : 0;
-            if (full) {
-                sc_input_draw_menu_bottom(SC_MENU_BOT_NONE, 0u, 0);
+
+            /* Keep combat pad responsive on the local console's own fighter (P1 on host, P2 on client). */
+            int local_side = g_sc_app.uds_is_host ? 0 : 1;
+            int clash_now = is_side_in_clash(local_side);
+            sc_input_apply_clash_mash(&g_clash_mash, clash_now, (in3ds.keys_held & SC_3DS_KEY_A) != 0u, &ps2);
+            uint32_t ready_mask = (1u << SC_TOUCH_SWITCH) | (1u << SC_TOUCH_DESCEND) | (1u << SC_TOUCH_SEARCH);
+            int max_power = 0;
+            if (gBtlSeq != NULL && gBtlSeq->state == 3) {
+                int32_t blast = BtlSide_GetBlast(local_side);
+                int32_t stock = (blast > 0) ? (blast / 100000) : 0;
+                max_power = clash_now ? 2 : (BtlSide_IsPoweredUp(local_side) != 0);
+                if (stock >= 1 && sc_assets_default_transform_target(sc_assets_loaded_chara(local_side)) >= 0) {
+                    ready_mask |= (1u << SC_TOUCH_TRANSFORM);
+                }
             }
-            sc_input_draw_touch_grid_bottom_ex(&g_sc_app.input_cfg, ps2.touch_zones_mask, ready_mask, max_power, full);
-            gfxFlushBuffers();
-            g_sc_app.drawn_touch_mask = draw_key;
+            uint32_t draw_key = (ps2.touch_zones_mask & 0xFFu) |
+                                ((ready_mask & 0xFFu) << 8u) |
+                                ((uint32_t)(max_power & 0x3) << 16u);
+            if (draw_key != g_sc_app.drawn_touch_mask) {
+                int full = (g_sc_app.drawn_touch_mask == 0xFFFFFFFFu) ? 1 : 0;
+                if (full) {
+                    sc_input_draw_menu_bottom(SC_MENU_BOT_NONE, 0u, 0);
+                }
+                sc_input_draw_touch_grid_bottom_ex(&g_sc_app.input_cfg, ps2.touch_zones_mask, ready_mask, max_power, full);
+                gfxFlushBuffers();
+                g_sc_app.drawn_touch_mask = draw_key;
+            }
         }
 
         sc_lockstep_submit_local(&g_sc_app.uds_peer, (uint16_t)(ps2.held & 0xFFFFu),
@@ -155,7 +195,7 @@ static int live_pad_hook(int32_t socket, uint8_t data[18]) {
         while (!sc_lockstep_try_consume(&g_sc_app.uds_peer, &local_pkt, &remote_pkt)) {
             sc_lockstep_poll_remote(&g_sc_app.uds_peer);
             u64 now = svcGetSystemTick();
-            if ((now - last_retx) >= (u64)CPU_TICKS_PER_MSEC * 8u) {
+            if ((now - last_retx) >= (u64)CPU_TICKS_PER_MSEC * 12u) {
                 sc_lockstep_retransmit_pending(&g_sc_app.uds_peer);
                 last_retx = now;
             }
@@ -166,7 +206,7 @@ static int live_pad_hook(int32_t socket, uint8_t data[18]) {
                 g_sc_app.live_user_quit = 1;
                 break;
             }
-            svcSleepThread(1500000LL);
+            svcSleepThread(500000LL);
         }
 
         if (g_sc_app.uds_is_host) {
@@ -214,37 +254,7 @@ static int live_pad_hook(int32_t socket, uint8_t data[18]) {
      * and show the BT3 menu-styled bottom touch buttons. */
     int32_t seq_now = (gBtlSeq != NULL) ? gBtlSeq->state : -1;
     if (BtlMenu_IsActive() || seq_now == 6) {
-        memset(&ps2, 0, sizeof(ps2));
-        ps2.lx = SC_PS2_STICK_CENTER;
-        ps2.ly = SC_PS2_STICK_CENTER;
-        ps2.rx = SC_PS2_STICK_CENTER;
-        ps2.ry = SC_PS2_STICK_CENTER;
-        uint32_t k = in3ds.keys_held;
-        uint32_t held = 0u;
-        uint32_t btn_mask = 0u;
-        held |= sc_input_menu_touch_ps2_mask(SC_MENU_BOT_PAUSE,
-                                             in3ds.touch_active || (k & SC_3DS_KEY_TOUCH),
-                                             in3ds.touch_x, in3ds.touch_y, &btn_mask);
-        sc_input_draw_menu_bottom(SC_MENU_BOT_PAUSE, btn_mask, 0);
-        /* Force full combat-pad redraw once Pause closes. */
-        g_sc_app.drawn_touch_mask = 0xFFFFFFFFu;
-        if (k & SC_3DS_KEY_DUP)    held |= SC_PS2_UP;
-        if (k & SC_3DS_KEY_DDOWN)  held |= SC_PS2_DOWN;
-        if (k & SC_3DS_KEY_DLEFT)  held |= SC_PS2_LEFT;
-        if (k & SC_3DS_KEY_DRIGHT) held |= SC_PS2_RIGHT;
-        if (k & SC_3DS_KEY_A)      held |= SC_PS2_CROSS;
-        if (k & SC_3DS_KEY_B)      held |= SC_PS2_TRIANGLE;
-        if (k & SC_3DS_KEY_X)      held |= SC_PS2_SQUARE;
-        if (k & SC_3DS_KEY_Y)      held |= SC_PS2_CIRCLE;
-        if (k & SC_3DS_KEY_L)      held |= SC_PS2_L1;
-        if (k & SC_3DS_KEY_R)      held |= SC_PS2_R1;
-        if (k & SC_3DS_KEY_START)  held |= SC_PS2_START;
-        if (k & SC_3DS_KEY_SELECT) held |= SC_PS2_SELECT;
-        if (in3ds.cpad_x < -45)      held |= SC_PS2_LEFT;
-        else if (in3ds.cpad_x > 45)  held |= SC_PS2_RIGHT;
-        if (in3ds.cpad_y > 45)       held |= SC_PS2_UP;
-        else if (in3ds.cpad_y < -45) held |= SC_PS2_DOWN;
-        ps2.held = held;
+        map_pause_menu_input(&in3ds, &ps2);
         sc_input_to_ps2_report(&ps2, data);
         return 1;
     }
@@ -467,6 +477,18 @@ static int32_t live_frame_hook(void) {
             (int32_t)(p1[0] * 100.0f), (int32_t)(p1[2] * 100.0f));
         sc_lockstep_record_hash(&g_sc_app.uds_peer, g_sc_app.uds_peer.next_exec_frame - 1u,
                                 g_sc_app.uds_last_hash);
+        if (g_sc_app.telemetry_enabled && g_sc_app.uds_peer.desync_detected && !g_uds_desync_logged) {
+            char dline[128];
+            int dn = snprintf(dline, sizeof(dline),
+                              "UDS_DESYNC frm=%lu local=0x%08lx remote=0x%08lx\n",
+                              (unsigned long)g_sc_app.uds_peer.desync_frame,
+                              (unsigned long)g_sc_app.uds_peer.desync_local_hash,
+                              (unsigned long)g_sc_app.uds_peer.desync_remote_hash);
+            if (dn > 0) {
+                telem_append_line(dline, (size_t)dn < sizeof(dline) ? (size_t)dn : sizeof(dline) - 1u);
+            }
+            g_uds_desync_logged = 1;
+        }
     }
 
     int32_t seq_now = (gBtlSeq != NULL) ? gBtlSeq->state : -1;
@@ -750,6 +772,7 @@ void sc_scene_battle_attach_hooks(void) {
 
     memset(&g_tw, 0, sizeof(g_tw));
     g_telem_len = 0u;
+    g_uds_desync_logged = 0;
     g_sc_app.live_prev_tick = svcGetSystemTick();
 }
 

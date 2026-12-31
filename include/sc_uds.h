@@ -150,6 +150,7 @@ typedef struct ScUdsRoomInfo {
 typedef struct ScUdsContext {
     udsBindContext bind_ctx;
     udsNetworkStruct network;
+    uint16_t local_node_id;
     uint16_t peer_node_id;
     uint8_t is_host;
     uint8_t initialized;

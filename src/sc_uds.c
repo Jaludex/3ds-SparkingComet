@@ -377,7 +377,13 @@ static int uds_send_cb(void *vctx, const void *buf, size_t len) {
     if (ctx == NULL || !ctx->connected) {
         return 0;
     }
-    u16 dst = ctx->is_host ? UDS_BROADCAST_NETWORKNODEID : UDS_HOST_NETWORKNODEID;
+    u16 dst = UDS_HOST_NETWORKNODEID;
+    if (ctx->is_host) {
+        dst = (ctx->peer_node_id > UDS_HOST_NETWORKNODEID &&
+               ctx->peer_node_id != UDS_BROADCAST_NETWORKNODEID)
+                  ? ctx->peer_node_id
+                  : UDS_BROADCAST_NETWORKNODEID;
+    }
     Result rc = udsSendTo(dst, SC_NET_DATA_CHANNEL, UDS_SENDFLAG_Default, buf, len);
     return R_SUCCEEDED(rc) ? 1 : 0;
 }
@@ -387,15 +393,21 @@ static int uds_recv_cb(void *vctx, void *buf, size_t max_len, size_t *out_len) {
     if (ctx == NULL || !ctx->connected || out_len == NULL) {
         return 0;
     }
-    size_t actual = 0u;
-    u16 src_node = 0u;
-    Result rc = udsPullPacket(&ctx->bind_ctx, buf, max_len, &actual, &src_node);
-    if (R_FAILED(rc) || actual == 0u) {
-        return 0;
+    for (;;) {
+        size_t actual = 0u;
+        u16 src_node = 0u;
+        Result rc = udsPullPacket(&ctx->bind_ctx, buf, max_len, &actual, &src_node);
+        if (R_FAILED(rc) || actual == 0u) {
+            return 0;
+        }
+        /* Ignore self-echoed broadcast packets from this console. */
+        if (ctx->local_node_id != 0u && src_node == ctx->local_node_id) {
+            continue;
+        }
+        ctx->peer_node_id = src_node;
+        *out_len = actual;
+        return 1;
     }
-    ctx->peer_node_id = src_node;
-    *out_len = actual;
-    return 1;
 }
 
 int sc_uds_scan_rooms(ScUdsRoomInfo *out_rooms, uint32_t max_rooms, uint32_t *out_count) {
@@ -471,6 +483,9 @@ int sc_uds_connect_room(ScUdsContext *ctx, const udsNetworkStruct *network,
         sc_uds_fini(ctx);
         return 0;
     }
+    udsConnectionStatus st;
+    memset(&st, 0, sizeof(st));
+    ctx->local_node_id = R_SUCCEEDED(udsGetConnectionStatus(&st)) ? st.cur_NetworkNodeID : 0u;
     ctx->connected = 1u;
     return 1;
 }
@@ -513,6 +528,7 @@ int sc_uds_init_host(ScUdsContext *ctx, const char *username, const char *passph
         sc_uds_fini(ctx);
         return 0;
     }
+    ctx->local_node_id = UDS_HOST_NETWORKNODEID;
     ctx->connected = 1u;
     return 1;
 }
@@ -556,6 +572,9 @@ int sc_uds_init_client(ScUdsContext *ctx, const char *username, const char *pass
         sc_uds_fini(ctx);
         return 0;
     }
+    udsConnectionStatus st;
+    memset(&st, 0, sizeof(st));
+    ctx->local_node_id = R_SUCCEEDED(udsGetConnectionStatus(&st)) ? st.cur_NetworkNodeID : 0u;
     ctx->connected = 1u;
     return 1;
 }
