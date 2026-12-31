@@ -1182,6 +1182,7 @@ int32_t sc_assets_adx_hook(ScAdxOp op, uint32_t slot, uint32_t global_fid,
     case SC_ADX_OP_VOL:        sc_adx_set_vol(slot, arg0); return 1;
     case SC_ADX_OP_PAN:        sc_adx_set_pan(slot, arg0); return 1;
     case SC_ADX_OP_IS_PLAYING: return sc_adx_is_playing(slot);
+    case SC_ADX_OP_MONO:       sc_adx_set_mono(arg0); return 1;
     default:                   return 0;
     }
 }

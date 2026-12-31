@@ -25,7 +25,8 @@ typedef enum ScAdxOp {
     SC_ADX_OP_PAUSE = 2,
     SC_ADX_OP_VOL = 3,
     SC_ADX_OP_PAN = 4,
-    SC_ADX_OP_IS_PLAYING = 5
+    SC_ADX_OP_IS_PLAYING = 5,
+    SC_ADX_OP_MONO = 6
 } ScAdxOp;
 
 typedef int32_t (*ScAdxHookFn)(ScAdxOp op, uint32_t slot, uint32_t global_fid,

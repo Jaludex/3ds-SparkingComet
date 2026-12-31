@@ -164,6 +164,7 @@ int32_t Sc_MenuModeEnabled(int32_t mode) {
     case 41: /* Duel_Mode41 (duel.c) */
     case 44: /* Ultimate Training Menu (training.c) */
     case 45: /* Ultimate Training CharSel (CharSel_Run(2)) */
+    case 62: /* Options (option.c / option_mode.c) */
         return 1;
     default:
         return 0;
@@ -654,6 +655,8 @@ extern void *gDuelMenu;
 extern void DuelMenu_Term(void);
 extern void *gTrain;
 extern void Train_Term(void);
+extern void *gOption;
+extern void Option_Term(void);
 extern void Adx_StopAll(void);
 extern void Pad_SetRepeat(int32_t delay, int32_t interval);
 extern void Snd_UnloadBank(uint32_t mask);
@@ -671,6 +674,9 @@ void sc_menu_bridge_cleanup_progress_abort(void) {
     }
     if (gTrain != NULL) {
         Train_Term();
+    }
+    if (gOption != NULL) {
+        Option_Term();
     }
     Adx_StopAll();
     Pad_SetRepeat(0x14, 1);
@@ -712,7 +718,6 @@ __attribute__((weak)) void Movie_PlayOpening(void) { fallback_return_to_main(); 
 __attribute__((weak)) void EvoMode_Main(void) { fallback_return_to_main(); }
 __attribute__((weak)) int32_t Dc_Main(void) { fallback_return_to_main(); return 0; }
 __attribute__((weak)) void CharRefMode_Main(void) { fallback_return_to_main(); }
-__attribute__((weak)) void OptMode_Main(void) { fallback_return_to_main(); }
 
 /* Weak fallback stubs for McFlow_* (overridden by src/sc_mcflow.c on 3DS). */
 __attribute__((weak)) void McFlow_Init(int32_t unused) { (void)unused; }

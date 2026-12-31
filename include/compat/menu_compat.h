@@ -15,6 +15,8 @@
 #define TextBox_SetOffset   TextBox_SetUnkC
 #define MsgWin_SetSpacing   MsgWin_SetBoxParam
 #define ChrTbl_GetItemSlots ChrTbl_GetLevel
+#define camDistMode         unk1694
+#define camShakeOff         unk1698
 
 /* Feature gate queried by DuelMenu to keep unimplemented modes as clean no-ops. */
 extern s32 Sc_MenuModeEnabled(s32 mode);
