@@ -750,7 +750,11 @@ void *ADXT_Create(int32_t maxnch, void *work, int32_t worksize) {
 }
 void ADXT_SetReloadSct(void *adxt, int32_t nsct) { (void)adxt; (void)nsct; }
 void ADXT_SetSvrFreq(void *adxt, int32_t freq) { (void)adxt; (void)freq; }
-void ADXT_SetOutputMono(int32_t flag) { (void)flag; }
+void ADXT_SetOutputMono(int32_t flag) {
+    if (g_adx_hook != NULL) {
+        (void)g_adx_hook(SC_ADX_OP_MONO, 0u, 0u, flag, 0);
+    }
+}
 void ADXERR_EntryErrFunc(void *func, void *obj) { (void)func; (void)obj; }
 void ADXPS2_ExecVint(void) {}
 void ADXPS2_LoadFcacheDvd(void) {}

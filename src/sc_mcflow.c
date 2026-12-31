@@ -47,6 +47,7 @@ typedef void (*ScMcFlowCb)(void *arg);
 
 extern uint8_t *gSaveData;
 extern void Save_SetDefaults(void *opt);
+extern void SndOpt_Apply(void);
 
 extern void Dialog_Draw(int32_t visible);
 extern void Dialog_Start(int32_t cmd);
@@ -148,7 +149,11 @@ static int mcf_perform_new_save(void) {
         sc_menu_bridge_apply_cached_unlocks();
     }
     if (dir != NULL && dir[0] != '\0') {
-        return sc_menu_bridge_force_save(dir);
+        int ok = sc_menu_bridge_force_save(dir);
+        if (ok) {
+            SndOpt_Apply();
+        }
+        return ok;
     }
     return 0;
 }
@@ -164,7 +169,11 @@ static int mcf_perform_save(void) {
 static int mcf_perform_load(void) {
     const char *dir = sc_menu_bridge_get_save_dir();
     if (dir != NULL && dir[0] != '\0') {
-        return sc_menu_bridge_load_save(dir);
+        int ok = sc_menu_bridge_load_save(dir);
+        if (ok) {
+            SndOpt_Apply();
+        }
+        return ok;
     }
     return 0;
 }

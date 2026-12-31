@@ -54,6 +54,8 @@ static int menu_pad_hook(int32_t socket, uint8_t data[18]) {
         bot_scr = SC_MENU_BOT_HISTORY;
     } else if (cur_mode == 44) {
         bot_scr = SC_MENU_BOT_TRAINING;
+    } else if (cur_mode == 62) {
+        bot_scr = SC_MENU_BOT_OPTIONS;
     } else if (cur_mode == 33 || cur_mode == 35) {
         bot_scr = SC_MENU_BOT_TOUR;
     } else if (cur_mode == 34 || cur_mode == 39 || cur_mode == 40 || cur_mode == 45 ||
@@ -569,6 +571,10 @@ void sc_scene_game_loop_run(void) {
         sc_bt3_set_snd_hook(sc_assets_menu_snd_hook);
         sc_bt3_set_snd_ctrl_hook(sc_assets_snd_ctrl_hook);
         sc_bt3_set_adx_hook(sc_assets_adx_hook);
+        {
+            extern void SndOpt_Apply(void);
+            SndOpt_Apply();
+        }
         sc_menu_bridge_clear_selection();
 
         g_sc_app.menu_frames = 0u;

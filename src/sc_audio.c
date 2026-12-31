@@ -586,7 +586,7 @@ int sc_audio_run_stress_test(const ScAudioBank *bank,
 #include <math.h>
 
 #define SC_ADX_NDSP_BASE_CH   12
-#define SC_ADX_MAX_PACKS      6u
+#define SC_ADX_MAX_PACKS      8u
 #define SC_ADX_BUF_FRAMES     4096u  /* 170 ms per double-buffer half at 24 kHz */
 #define SC_ADX_IO_CHUNK_BLKS  128u   /* 128 * 36 B = 4608 B -> 4096 stereo frames per SD read */
 #define SC_ADX_IO_CHUNK_BYTES (SC_ADX_IO_CHUNK_BLKS * 36u)
@@ -657,7 +657,7 @@ static uint32_t adx_be32(const uint8_t *p) {
            ((uint32_t)p[2] << 8u) | (uint32_t)p[3];
 }
 
-static const ScvpEntry *adx_find_entry(uint32_t fid, uint8_t *out_pack_idx) {
+static const ScvpEntry *adx_find_entry_exact(uint32_t fid, uint8_t *out_pack_idx) {
     for (uint32_t p = 0u; p < g_adx_pack_count; ++p) {
         const ScAdxPack *pk = &g_adx_packs[p];
         uint32_t lo = 0u;
@@ -674,6 +674,29 @@ static const ScvpEntry *adx_find_entry(uint32_t fid, uint8_t *out_pack_idx) {
             if (mf < fid) lo = mid + 1u;
             else          hi = mid;
         }
+    }
+    return NULL;
+}
+
+static const ScvpEntry *adx_find_entry(uint32_t fid, uint8_t *out_pack_idx) {
+    const ScvpEntry *ent = adx_find_entry_exact(fid, out_pack_idx);
+    if (ent != NULL) {
+        return ent;
+    }
+    /* When JP voice packs are not installed on SDMC, fall back cleanly to the matching EN fid
+     * instead of going silent when the user toggles Voice Language to Japanese in Options. */
+    uint32_t en_fid = 0u;
+    if (fid >= 0x8278u && fid < 0x8864u) {
+        en_fid = fid + 0x55Cu;        /* Menu/guide/narrator voices (VOICE_LANG2_OFFSET) */
+    } else if (fid >= 0x8D4Eu && fid < 0xCC32u) {
+        en_fid = fid + 0x3EE4u;       /* Fighter battle voices (VOICE_CHARA_BASE -> ALT) */
+    } else if (fid >= 0x10B34u && fid < 0x10B6Cu) {
+        en_fid = fid + 0x38u;         /* Announcer ("FIGHT!", "K.O.!", "YOU WIN!") */
+    } else if (fid >= 0x0D48u && fid < 0x4588u) {
+        en_fid = fid + 0x3A98u;       /* Dragon History in-battle dialogue voices */
+    }
+    if (en_fid != 0u) {
+        return adx_find_entry_exact(en_fid, out_pack_idx);
     }
     return NULL;
 }
@@ -1189,6 +1212,10 @@ int sc_adx_is_playing(uint32_t slot) {
     return __atomic_load_n(&g_adx_slots[slot].playing, __ATOMIC_RELAXED) ? 1 : 0;
 }
 
+void sc_adx_set_mono(int mono) {
+    ndspSetOutputMode(mono ? NDSP_OUTPUT_MONO : NDSP_OUTPUT_STEREO);
+}
+
 #else /* Host stubs */
 
 int sc_adx_init(const char *scvpk_path) { (void)scvpk_path; return 0; }
@@ -1202,5 +1229,6 @@ void sc_adx_pause(uint32_t slot, int paused) { (void)slot; (void)paused; }
 void sc_adx_set_vol(uint32_t slot, int32_t vol_cb) { (void)slot; (void)vol_cb; }
 void sc_adx_set_pan(uint32_t slot, int32_t pan) { (void)slot; (void)pan; }
 int sc_adx_is_playing(uint32_t slot) { (void)slot; return 0; }
+void sc_adx_set_mono(int mono) { (void)mono; }
 
 #endif /* __3DS__ */
