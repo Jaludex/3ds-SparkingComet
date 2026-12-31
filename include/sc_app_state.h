@@ -118,6 +118,9 @@ extern int32_t BtlStage_IsReady(void);
 extern int32_t Sc_StgObjIsBroken(uint32_t obj_idx);
 extern int32_t BtlSide_GetSwitchTarget(int32_t side);
 extern const void *BattleSide_GetMember(int32_t side, int32_t idx);
+extern int32_t BattleSide_GetMemberCount(int32_t side);
+extern int32_t BattleSide_GetMemberChara(int32_t side, int32_t idx);
+extern int32_t BattleSide_GetMemberCostume(int32_t side, int32_t idx);
 extern void *gBtlObjWork;
 extern void BtlObjLight_GetDir(float *out);
 
