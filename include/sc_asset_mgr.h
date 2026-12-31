@@ -47,4 +47,7 @@ void            sc_assets_get_vram_totals(uint32_t *out_vram_kb, uint32_t *out_s
 /* BT3 core hook invoked when a team-switch partner object attaches mid-battle. */
 void Sc_OnPartnerAttach(int32_t side, int32_t chara, int32_t costume, int32_t obj_id);
 
+/* BT3 core hook invoked when BtlChange_RequestChara queues a transform/switch (~1s before swap). */
+void Sc_OnTransformPrefetch(int32_t side, int32_t chara, int32_t costume);
+
 #endif /* SPARKING_SC_ASSET_MGR_H */

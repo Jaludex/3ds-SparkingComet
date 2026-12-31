@@ -605,8 +605,8 @@ u32 sc_renderer_draw_fighter_live(ScFighterAsset *f, int32_t obj_id, const C3D_M
         C3D_TexEnvFunc(env0, C3D_Both, GPU_REPLACE);
         C3D_TexEnv *env1 = C3D_GetTexEnv(1);
         C3D_TexEnvInit(env1);
-        C3D_FVUnifSet(GPU_VERTEX_SHADER, g_sh_fighter.u_tint, 0.06f, 0.06f, 0.08f, 1.0f);
-        C3D_FVUnifSet(GPU_VERTEX_SHADER, g_sh_fighter.u_outline_scale, 0.24f, 0.0f, 0.0f, 0.0f);
+        C3D_FVUnifSet(GPU_VERTEX_SHADER, g_sh_fighter.u_tint, 0.10f, 0.08f, 0.12f, 1.0f);
+        C3D_FVUnifSet(GPU_VERTEX_SHADER, g_sh_fighter.u_outline_scale, 0.06f, 0.0f, 0.0f, 0.0f);
 
         last_bi = 0xFFFFFFFFu;
         for (uint32_t i = 0; i < f->part_count; ++i) {

@@ -515,9 +515,16 @@ void sc_scene_game_loop_run(void) {
             }
         }
         if (setjmp(g_sc_app.live_missing_jmp) != 0) {
+            extern void Adx_StopAll(void);
+            extern void Snd_UnloadBank(uint32_t mask);
+            extern void SpuHeap_Init(void);
             if (sc_scene_battle_is_loading_active()) {
                 Sc_LoadingEnd();
             }
+            /* longjmp skips Battle_Term(), so release battle SPU banks before Progress_Main loads bank 2. */
+            Adx_StopAll();
+            Snd_UnloadBank(0xFFu);
+            SpuHeap_Init();
             if (g_sc_app.telemetry_enabled) {
                 FILE *tfp = fopen(SC_BASE_SD_DIR "/live_telemetry.txt", "a");
                 if (tfp != NULL) {

@@ -26,8 +26,10 @@
 #define OT_STAGE_PKT_BYTES_O3DS  (18u * 1024u) /* Tight cap for ambient stage layer 0 */
 #define OT_COMBAT_PKT_BYTES_N3DS (56u * 1024u) /* Generous ceiling for New 3DS High visuals */
 #define OT_STAGE_PKT_BYTES_N3DS  (32u * 1024u)
-#define OT_COMBAT_BUDGET_TICKS (8000u * 268u) /* ~8.0 ms runaway guard for combat layers 1..4 */
-#define OT_STAGE_BUDGET_TICKS  (2000u * 268u) /* ~2.0 ms cumulative ceiling for ambient layer 0 */
+#define OT_COMBAT_BUDGET_TICKS_O3DS (6500u * 268u) /* ~6.5 ms combat VFX ceiling on Old 3DS */
+#define OT_STAGE_BUDGET_TICKS_O3DS  (1800u * 268u) /* ~1.8 ms stage layer 0 ceiling on Old 3DS */
+#define OT_COMBAT_BUDGET_TICKS_N3DS (8000u * 268u) /* ~8.0 ms runaway guard on New 3DS */
+#define OT_STAGE_BUDGET_TICKS_N3DS  (2000u * 268u) /* ~2.0 ms cumulative ceiling on New 3DS */
 #define OT_MAX_TRIS_O3DS       768u
 #define OT_MAX_TRIS_N3DS       1280u
 #define OT_MAX_VERTS           (OT_MAX_TRIS_N3DS * 3u)
@@ -1380,6 +1382,13 @@ static inline void ot_push_tri_direct(const ScStageVertex *a, const ScStageVerte
 
 static inline void ot_push_tri(const ScStageVertex *a, const ScStageVertex *b, const ScStageVertex *c,
                                C3D_Tex *tex, uint8_t blend) {
+    /* Fast PS2 screen-pixel off-screen reject (640x448) to save VBO space & GPU fillrate. */
+    if ((a->px < -32.0f && b->px < -32.0f && c->px < -32.0f) ||
+        (a->px > 672.0f && b->px > 672.0f && c->px > 672.0f) ||
+        (a->py < -32.0f && b->py < -32.0f && c->py < -32.0f) ||
+        (a->py > 480.0f && b->py > 480.0f && c->py > 480.0f)) {
+        return;
+    }
     if (blend == OT_BLEND_ADD) {
         uint32_t max_tris = g_vfx_high_visuals ? OT_MAX_TRIS_N3DS : OT_MAX_TRIS_O3DS;
         if (g_ot_add_ntris + (g_ot_vcount / 3u) >= max_tris) {
@@ -1791,7 +1800,9 @@ uint32_t sc_vfx_draw_ot(const C3D_Mtx *ortho, int u_mvp_loc) {
     void **layers = (void **)((uint8_t *)gBtlScene + 0x08u);
     for (uint32_t oi = 0u; oi < 5u; ++oi) {
         uint32_t li = k_layer_order[oi];
-        u64 budget = (li == 0u) ? OT_STAGE_BUDGET_TICKS : OT_COMBAT_BUDGET_TICKS;
+        u64 budget = (li == 0u)
+            ? (g_vfx_high_visuals ? OT_STAGE_BUDGET_TICKS_N3DS  : OT_STAGE_BUDGET_TICKS_O3DS)
+            : (g_vfx_high_visuals ? OT_COMBAT_BUDGET_TICKS_N3DS : OT_COMBAT_BUDGET_TICKS_O3DS);
         gScOtSoftLimit = (void *)(g_ot_pkt_buf + ((li == 0u) ? stage_pkt_bytes : combat_pkt_bytes));
         if ((void *)gOtCur >= gScOtSoftLimit || (svcGetSystemTick() - t0) >= budget) {
             if (li == 0u) {

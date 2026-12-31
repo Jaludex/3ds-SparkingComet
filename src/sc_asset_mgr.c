@@ -1,6 +1,7 @@
 #include "sc_asset_mgr.h"
 
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 #include "sc_app_state.h"
@@ -16,6 +17,7 @@ static int32_t g_tried_stage = -1;
 static int32_t g_loaded_chara[2] = { -1, -1 };
 static int32_t g_loaded_costume[2] = { -1, -1 };
 static int32_t g_tf_chara[2] = { -1, -1 };
+static int32_t g_tf_costume[2] = { -1, -1 };
 static int32_t g_tried_chara[2] = { -1, -1 };
 
 static int32_t g_partner_oid = -1;
@@ -24,8 +26,256 @@ static int32_t g_pending_partner_oid = -1;
 static int32_t g_pending_partner_chara = -1;
 static int32_t g_pending_partner_costume = 0;
 
-static int32_t g_pending_voice_chara[2] = { -1, -1 };
-static uint8_t g_pending_voice_delay[2] = { 0u, 0u };
+static int32_t  g_pending_voice_chara[2] = { -1, -1 };
+static uint8_t  g_pending_voice_delay[2] = { 0u, 0u };
+static uint8_t *g_pending_voice_buf[2] = { NULL, NULL };
+static size_t   g_pending_voice_len[2] = { 0u, 0u };
+
+/* Async background transform/switch prefetch (reads SD into heap malloc buffers off main thread). */
+enum {
+    PF_IDLE    = 0,
+    PF_PENDING = 1,
+    PF_LOADING = 2,
+    PF_READY   = 3
+};
+
+typedef struct ScPrefetchSlot {
+    int32_t  state;
+    int32_t  chara;
+    int32_t  costume;
+    uint32_t seq;
+    uint8_t  mdl_ready;
+    uint8_t  voc_ready;
+    uint8_t  voc_failed;
+    uint8_t  voc_only;
+    uint8_t *mdl_buf;
+    size_t   mdl_len;
+    uint8_t *tex_buf;
+    size_t   tex_len;
+    uint8_t *por_buf;
+    size_t   por_len;
+    uint8_t *voc_buf;
+    size_t   voc_len;
+} ScPrefetchSlot;
+
+static ScPrefetchSlot g_pf[2];
+static LightLock      g_pf_lock;
+static LightEvent     g_pf_evt;
+static Thread         g_pf_thread = NULL;
+static volatile int   g_pf_stop = 0;
+static int            g_pf_sync_init = 0;
+
+static void pf_free_slot_bufs(ScPrefetchSlot *s) {
+    free(s->mdl_buf); s->mdl_buf = NULL; s->mdl_len = 0u;
+    free(s->tex_buf); s->tex_buf = NULL; s->tex_len = 0u;
+    free(s->por_buf); s->por_buf = NULL; s->por_len = 0u;
+    free(s->voc_buf); s->voc_buf = NULL; s->voc_len = 0u;
+    s->mdl_ready = 0u;
+    s->voc_ready = 0u;
+    s->voc_failed = 0u;
+    s->voc_only = 0u;
+}
+
+static uint8_t *pf_read_file_malloc(const char *path, size_t *out_len) {
+    *out_len = 0u;
+    FILE *fp = fopen(path, "rb");
+    if (fp == NULL) {
+        return NULL;
+    }
+    setvbuf(fp, NULL, _IOFBF, SC_AUDIO_STDIO_BUF_BYTES);
+    if (fseek(fp, 0, SEEK_END) != 0) {
+        fclose(fp);
+        return NULL;
+    }
+    long sz = ftell(fp);
+    if (sz <= 0 || fseek(fp, 0, SEEK_SET) != 0) {
+        fclose(fp);
+        return NULL;
+    }
+    uint8_t *buf = (uint8_t *)malloc((size_t)sz);
+    if (buf == NULL) {
+        fclose(fp);
+        return NULL;
+    }
+    size_t got = fread(buf, 1u, (size_t)sz, fp);
+    fclose(fp);
+    if (got != (size_t)sz) {
+        free(buf);
+        return NULL;
+    }
+    *out_len = got;
+    return buf;
+}
+
+static void pf_worker_main(void *arg) {
+    (void)arg;
+    while (!g_pf_stop) {
+        int found = -1;
+        int32_t chara = -1;
+        int32_t costume = 0;
+        uint32_t seq = 0u;
+        uint8_t voc_only = 0u;
+
+        LightLock_Lock(&g_pf_lock);
+        for (int s = 0; s < 2; ++s) {
+            if (g_pf[s].state == PF_PENDING) {
+                g_pf[s].state = PF_LOADING;
+                chara = g_pf[s].chara;
+                costume = g_pf[s].costume;
+                seq = g_pf[s].seq;
+                voc_only = g_pf[s].voc_only;
+                found = s;
+                break;
+            }
+        }
+        LightLock_Unlock(&g_pf_lock);
+
+        if (found < 0) {
+            LightEvent_Wait(&g_pf_evt);
+            continue;
+        }
+
+        char p_geo[128], p_tex[128], p_por[128], p_voc[128];
+        uint8_t *mdl_buf = NULL, *tex_buf = NULL, *por_buf = NULL, *voc_buf = NULL;
+        size_t mdl_len = 0u, tex_len = 0u, por_len = 0u, voc_len = 0u;
+        int mdl_ok = 0;
+
+        if (!voc_only) {
+            if (costume > 0) {
+                snprintf(p_geo, sizeof(p_geo), SC_BASE_SD_DIR "/fighter_%03d_c%d.scmdl", (int)chara, (int)costume);
+                snprintf(p_tex, sizeof(p_tex), SC_BASE_SD_DIR "/fighter_%03d_c%d.sctex", (int)chara, (int)costume);
+                mdl_buf = pf_read_file_malloc(p_geo, &mdl_len);
+                tex_buf = (mdl_buf != NULL) ? pf_read_file_malloc(p_tex, &tex_len) : NULL;
+                if (mdl_buf == NULL || tex_buf == NULL) {
+                    free(mdl_buf); mdl_buf = NULL; mdl_len = 0u;
+                    free(tex_buf); tex_buf = NULL; tex_len = 0u;
+                }
+            }
+            if (mdl_buf == NULL) {
+                snprintf(p_geo, sizeof(p_geo), SC_BASE_SD_DIR "/fighter_%03d.scmdl", (int)chara);
+                snprintf(p_tex, sizeof(p_tex), SC_BASE_SD_DIR "/fighter_%03d.sctex", (int)chara);
+                mdl_buf = pf_read_file_malloc(p_geo, &mdl_len);
+                tex_buf = (mdl_buf != NULL) ? pf_read_file_malloc(p_tex, &tex_len) : NULL;
+            }
+            if (mdl_buf != NULL && tex_buf != NULL) {
+                snprintf(p_por, sizeof(p_por), SC_BASE_SD_DIR "/portrait_%03d.sctex", (int)chara);
+                por_buf = pf_read_file_malloc(p_por, &por_len);
+                mdl_ok = 1;
+
+                /* Publish model/tex/portrait immediately so main thread doesn't wait on 1-2 MiB voice SD I/O. */
+                LightLock_Lock(&g_pf_lock);
+                if (!g_pf_stop && g_pf[found].state == PF_LOADING && g_pf[found].seq == seq) {
+                    free(g_pf[found].mdl_buf);
+                    free(g_pf[found].tex_buf);
+                    free(g_pf[found].por_buf);
+                    g_pf[found].mdl_buf = mdl_buf;
+                    g_pf[found].mdl_len = mdl_len;
+                    g_pf[found].tex_buf = tex_buf;
+                    g_pf[found].tex_len = tex_len;
+                    g_pf[found].por_buf = por_buf;
+                    g_pf[found].por_len = por_len;
+                    g_pf[found].mdl_ready = 1u;
+                    mdl_buf = tex_buf = por_buf = NULL;
+                }
+                LightLock_Unlock(&g_pf_lock);
+            }
+        }
+
+        if (voc_only || mdl_ok) {
+            snprintf(p_voc, sizeof(p_voc), SC_BASE_SD_DIR "/sfx_voice_%03d.scaud", (int)chara);
+            voc_buf = pf_read_file_malloc(p_voc, &voc_len);
+        }
+
+        LightLock_Lock(&g_pf_lock);
+        if (!g_pf_stop && g_pf[found].state == PF_LOADING && g_pf[found].seq == seq) {
+            if (voc_buf != NULL) {
+                free(g_pf[found].voc_buf);
+                g_pf[found].voc_buf = voc_buf;
+                g_pf[found].voc_len = voc_len;
+                g_pf[found].voc_ready = 1u;
+                g_pf[found].voc_failed = 0u;
+                voc_buf = NULL;
+            } else {
+                g_pf[found].voc_failed = 1u;
+            }
+            g_pf[found].state = (g_pf[found].mdl_ready || g_pf[found].voc_ready) ? PF_READY : PF_IDLE;
+        }
+        LightLock_Unlock(&g_pf_lock);
+
+        free(mdl_buf);
+        free(tex_buf);
+        free(por_buf);
+        free(voc_buf);
+    }
+}
+
+static void pf_ensure_worker(void) {
+    if (!g_pf_sync_init) {
+        LightLock_Init(&g_pf_lock);
+        LightEvent_Init(&g_pf_evt, RESET_ONESHOT);
+        g_pf_sync_init = 1;
+    }
+    if (g_pf_thread == NULL) {
+        s32 prio = 0x30;
+        svcGetThreadPriority(&prio, CUR_THREAD_HANDLE);
+        g_pf_stop = 0;
+        g_pf_thread = threadCreate(pf_worker_main, NULL, 16u * 1024u, prio + 2, -2, false);
+    }
+}
+
+static void pf_request_voice_only(int32_t side, int32_t chara) {
+    if (side < 0 || side > 1 || chara < 0) {
+        return;
+    }
+    pf_ensure_worker();
+    if (g_pf_thread == NULL) {
+        return;
+    }
+    LightLock_Lock(&g_pf_lock);
+    ScPrefetchSlot *s = &g_pf[side];
+    if (s->chara == chara &&
+        (s->state == PF_PENDING || s->state == PF_LOADING || s->voc_ready || s->voc_failed)) {
+        LightLock_Unlock(&g_pf_lock);
+        return;
+    }
+    pf_free_slot_bufs(s);
+    s->chara = chara;
+    s->costume = 0;
+    s->voc_only = 1u;
+    s->seq++;
+    s->state = PF_PENDING;
+    LightLock_Unlock(&g_pf_lock);
+    LightEvent_Signal(&g_pf_evt);
+}
+
+void Sc_OnTransformPrefetch(int32_t side, int32_t chara, int32_t costume) {
+    if (side < 0 || side > 1 || chara < 0) {
+        return;
+    }
+    if ((g_loaded_chara[side] == chara && g_loaded_costume[side] == costume) ||
+        (g_tf_chara[side] == chara && g_tf_costume[side] == costume)) {
+        return;
+    }
+    pf_ensure_worker();
+    if (g_pf_thread == NULL) {
+        return;
+    }
+    LightLock_Lock(&g_pf_lock);
+    ScPrefetchSlot *s = &g_pf[side];
+    if ((s->state == PF_PENDING || s->state == PF_LOADING || s->state == PF_READY) &&
+        s->chara == chara && s->costume == costume && !s->voc_only) {
+        LightLock_Unlock(&g_pf_lock);
+        return;
+    }
+    pf_free_slot_bufs(s);
+    s->chara = chara;
+    s->costume = costume;
+    s->voc_only = 0u;
+    s->seq++;
+    s->state = PF_PENDING;
+    LightLock_Unlock(&g_pf_lock);
+    LightEvent_Signal(&g_pf_evt);
+}
 
 static ScTexPack g_portraits[2];
 static ScTexPack g_tf_portraits[2];
@@ -263,35 +513,89 @@ static void maybe_hotswap_fighter(int side, int32_t obj_id) {
     g_tried_chara[side] = want;
 
     /* Fast path: O(1) swap from preloaded transform cache (0 ms stall, 0 VRAM churn). */
-    if (g_tf_chara[side] == want && want_costume <= 0) {
+    if (g_tf_chara[side] == want && g_tf_costume[side] == want_costume) {
         C3D_FrameSync();
         ScFighterAsset tmp = g_fighters[side];
         int32_t prev_id = g_loaded_chara[side];
+        int32_t prev_cos = g_loaded_costume[side];
         g_fighters[side] = g_tf_cache[side];
         g_loaded_chara[side] = want;
-        g_loaded_costume[side] = 0;
+        g_loaded_costume[side] = want_costume;
         g_tf_cache[side] = tmp;
         g_tf_chara[side] = prev_id;
+        g_tf_costume[side] = prev_cos;
         load_portrait_for_side(side, want);
         load_voice_bank_for_side(side, want);
         return;
+    }
+
+    /* Check async background prefetch buffers before falling back to synchronous SD I/O. */
+    uint8_t *pf_mdl = NULL, *pf_tex = NULL, *pf_por = NULL, *pf_voc = NULL;
+    size_t pf_mdl_len = 0u, pf_tex_len = 0u, pf_por_len = 0u, pf_voc_len = 0u;
+    if (g_pf_sync_init) {
+        LightLock_Lock(&g_pf_lock);
+        if (g_pf[side].mdl_ready && g_pf[side].chara == want && g_pf[side].costume == want_costume) {
+            pf_mdl = g_pf[side].mdl_buf; pf_mdl_len = g_pf[side].mdl_len;
+            pf_tex = g_pf[side].tex_buf; pf_tex_len = g_pf[side].tex_len;
+            pf_por = g_pf[side].por_buf; pf_por_len = g_pf[side].por_len;
+            g_pf[side].mdl_buf = g_pf[side].tex_buf = g_pf[side].por_buf = NULL;
+            g_pf[side].mdl_len = g_pf[side].tex_len = g_pf[side].por_len = 0u;
+            g_pf[side].mdl_ready = 0u;
+        }
+        if (g_pf[side].voc_ready && g_pf[side].chara == want) {
+            pf_voc = g_pf[side].voc_buf; pf_voc_len = g_pf[side].voc_len;
+            g_pf[side].voc_buf = NULL;
+            g_pf[side].voc_len = 0u;
+            g_pf[side].voc_ready = 0u;
+        }
+        if (!g_pf[side].mdl_ready && !g_pf[side].voc_ready && g_pf[side].state == PF_READY) {
+            g_pf[side].state = PF_IDLE;
+        }
+        LightLock_Unlock(&g_pf_lock);
     }
 
     C3D_FrameSync();
     C3D_TexBind(0, NULL);
     ScFighterAsset next_f;
     memset(&next_f, 0, sizeof(next_f));
-    if (load_fighter_with_costume(want, want_costume, &next_f)) {
+    int loaded_ok = (pf_mdl != NULL && pf_tex != NULL)
+        ? sc_fighter_load_mem(pf_mdl, pf_mdl_len, pf_tex, pf_tex_len, &next_f)
+        : load_fighter_with_costume(want, want_costume, &next_f);
+    free(pf_mdl);
+    free(pf_tex);
+
+    if (loaded_ok) {
         if (g_loaded_chara[side] >= 0) {
             sc_fighter_free(&g_fighters[side]);
         }
         g_fighters[side] = next_f;
         g_loaded_chara[side] = want;
         g_loaded_costume[side] = want_costume;
-        load_portrait_for_side(side, want);
+        if (pf_por != NULL) {
+            ScTexPack next_p;
+            if (sc_tex_pack_load_mem(pf_por, pf_por_len, &next_p)) {
+                sc_tex_pack_set_wrap(&next_p, GPU_CLAMP_TO_EDGE, GPU_CLAMP_TO_EDGE);
+                if (g_portrait_chara[side] >= 0) {
+                    sc_tex_pack_free(&g_portraits[side]);
+                }
+                g_portraits[side] = next_p;
+                g_portrait_chara[side] = want;
+            }
+        } else {
+            load_portrait_for_side(side, want);
+        }
+        free(g_pending_voice_buf[side]);
+        g_pending_voice_buf[side] = pf_voc;
+        g_pending_voice_len[side] = pf_voc_len;
+        pf_voc = NULL;
         g_pending_voice_chara[side] = want;
         g_pending_voice_delay[side] = 2u;
+        if (g_pending_voice_buf[side] == NULL) {
+            pf_request_voice_only(side, want);
+        }
     }
+    free(pf_por);
+    free(pf_voc);
 }
 
 static void maybe_hotswap_stage(void) {
@@ -342,8 +646,62 @@ void sc_assets_hotswap_tick(int32_t oid0, int32_t oid1) {
                 g_pending_voice_delay[s]--;
             } else {
                 int32_t vc = g_pending_voice_chara[s];
+                uint8_t *vbuf = g_pending_voice_buf[s];
+                size_t vlen = g_pending_voice_len[s];
+                if (vbuf == NULL && g_pf_sync_init && g_pf_thread != NULL) {
+                    int keep_waiting = 0;
+                    int voc_failed = 0;
+                    LightLock_Lock(&g_pf_lock);
+                    if (g_pf[s].chara == vc && g_pf[s].voc_ready) {
+                        vbuf = g_pf[s].voc_buf;
+                        vlen = g_pf[s].voc_len;
+                        g_pf[s].voc_buf = NULL;
+                        g_pf[s].voc_len = 0u;
+                        g_pf[s].voc_ready = 0u;
+                        if (!g_pf[s].mdl_ready && g_pf[s].state == PF_READY) {
+                            g_pf[s].state = PF_IDLE;
+                        }
+                    } else if (g_pf[s].chara == vc &&
+                               (g_pf[s].state == PF_PENDING || g_pf[s].state == PF_LOADING)) {
+                        keep_waiting = 1;
+                    } else if (g_pf[s].chara == vc && g_pf[s].voc_failed) {
+                        g_pf[s].voc_failed = 0u;
+                        voc_failed = 1;
+                    }
+                    LightLock_Unlock(&g_pf_lock);
+                    if (keep_waiting) {
+                        continue;
+                    }
+                    if (voc_failed) {
+                        g_pending_voice_chara[s] = -1;
+                        continue;
+                    }
+                    if (vbuf == NULL) {
+                        pf_request_voice_only(s, vc);
+                        continue;
+                    }
+                }
                 g_pending_voice_chara[s] = -1;
-                load_voice_bank_for_side(s, vc);
+                g_pending_voice_buf[s] = NULL;
+                g_pending_voice_len[s] = 0u;
+                if (vbuf != NULL && vlen > 0u && g_audio_ok && g_sfx_voice_id[s] != vc) {
+                    if (!(g_sfx_voice[s].loaded && linearSpaceFree() < (1536u << 10))) {
+                        uint32_t side_mask = (s == 0) ? 0x10u : 0x20u;
+                        ScAudioBank next_b;
+                        if (sc_audio_bank_load_mem(vbuf, vlen, &next_b) == SC_OK) {
+                            sc_audio_stop_bank(&g_audio, side_mask);
+                            sc_audio_bank_free(&g_sfx_voice[s]);
+                            g_sfx_voice[s] = next_b;
+                            g_sfx_voice_id[s] = vc;
+                        }
+                    }
+                    free(vbuf);
+                } else {
+                    free(vbuf);
+                    if (g_pf_thread == NULL) {
+                        load_voice_bank_for_side(s, vc);
+                    }
+                }
                 break; /* At most one deferred voice bank load per frame. */
             }
         }
@@ -374,6 +732,27 @@ void sc_assets_unload_combat_for_menu(void) {
     g_pending_voice_chara[0] = -1;
     g_pending_voice_chara[1] = -1;
     for (int s = 0; s < 2; ++s) {
+        free(g_pending_voice_buf[s]);
+        g_pending_voice_buf[s] = NULL;
+        g_pending_voice_len[s] = 0u;
+    }
+    if (g_pf_sync_init) {
+        for (int tries = 0; tries < 200; ++tries) {
+            LightLock_Lock(&g_pf_lock);
+            int busy = (g_pf[0].state == PF_LOADING || g_pf[1].state == PF_LOADING);
+            if (!busy) {
+                for (int s = 0; s < 2; ++s) {
+                    pf_free_slot_bufs(&g_pf[s]);
+                    g_pf[s].state = PF_IDLE;
+                }
+                LightLock_Unlock(&g_pf_lock);
+                break;
+            }
+            LightLock_Unlock(&g_pf_lock);
+            svcSleepThread(1000000LL);
+        }
+    }
+    for (int s = 0; s < 2; ++s) {
         if (g_loaded_chara[s] >= 0) {
             sc_fighter_free(&g_fighters[s]);
             g_loaded_chara[s] = -1;
@@ -382,6 +761,7 @@ void sc_assets_unload_combat_for_menu(void) {
         if (g_tf_chara[s] >= 0) {
             sc_fighter_free(&g_tf_cache[s]);
             g_tf_chara[s] = -1;
+            g_tf_costume[s] = -1;
         }
         if (g_portrait_chara[s] >= 0) {
             sc_tex_pack_free(&g_portraits[s]);
@@ -448,14 +828,16 @@ int sc_assets_load_match(const ScMatchConfig *cfg) {
         int32_t want = (int32_t)cfg->chara[s];
         int32_t want_costume = (int32_t)cfg->costume[s];
         if (g_loaded_chara[s] != want || g_loaded_costume[s] != want_costume) {
-            if (g_tf_chara[s] == want && want_costume == 0) {
+            if (g_tf_chara[s] == want && g_tf_costume[s] == want_costume) {
                 ScFighterAsset tmp = g_fighters[s];
                 int32_t prev = g_loaded_chara[s];
+                int32_t prev_cos = g_loaded_costume[s];
                 g_fighters[s] = g_tf_cache[s];
                 g_loaded_chara[s] = want;
-                g_loaded_costume[s] = 0;
+                g_loaded_costume[s] = want_costume;
                 g_tf_cache[s] = tmp;
                 g_tf_chara[s] = prev;
+                g_tf_costume[s] = prev_cos;
             } else {
                 if (g_loaded_chara[s] >= 0) {
                     sc_fighter_free(&g_fighters[s]);
@@ -470,13 +852,15 @@ int sc_assets_load_match(const ScMatchConfig *cfg) {
             }
         }
         int32_t tf = sc_assets_default_transform_target(want);
-        if (tf >= 0 && g_tf_chara[s] != tf) {
+        if (tf >= 0 && (g_tf_chara[s] != tf || g_tf_costume[s] != want_costume)) {
             if (g_tf_chara[s] >= 0) {
                 sc_fighter_free(&g_tf_cache[s]);
                 g_tf_chara[s] = -1;
+                g_tf_costume[s] = -1;
             }
             if (load_fighter_with_costume(tf, want_costume, &g_tf_cache[s])) {
                 g_tf_chara[s] = tf;
+                g_tf_costume[s] = want_costume;
             }
         }
         load_portrait_for_side(s, want);
@@ -502,6 +886,22 @@ int sc_assets_load_match(const ScMatchConfig *cfg) {
 }
 
 void sc_assets_fini_all(void) {
+    if (g_pf_thread != NULL) {
+        g_pf_stop = 1;
+        LightEvent_Signal(&g_pf_evt);
+        threadJoin(g_pf_thread, U64_MAX);
+        threadFree(g_pf_thread);
+        g_pf_thread = NULL;
+        for (int s = 0; s < 2; ++s) {
+            pf_free_slot_bufs(&g_pf[s]);
+            g_pf[s].state = PF_IDLE;
+        }
+    }
+    for (int s = 0; s < 2; ++s) {
+        free(g_pending_voice_buf[s]);
+        g_pending_voice_buf[s] = NULL;
+        g_pending_voice_len[s] = 0u;
+    }
     if (g_audio_ok) {
         sc_bt3_set_adx_hook(NULL);
         sc_adx_fini();

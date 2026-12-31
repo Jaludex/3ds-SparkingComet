@@ -753,6 +753,7 @@ def sim_roster_file_ids(stages: list[int] | tuple[int, ...], charas: list[int] |
         0x1BF, 0x1C0, 0x1C1, 0x1C2,  # Menu archives (including gMenuArc1 = 0x1C2 for Title Screen)
         0x39A, 0x39B, 0x39C,  # 0x2F9 + 0xA1..0xA3 (Random / Locked / Special CharSel portraits)
         *range(0x39D, 0x3C1),  # All Map Select stage previews (including day/evening/night variants & Random)
+        *range(0x0D1C, 0x0D48),  # Auxiliary BtlObj props/effects/summons (loaded on-demand by BtlObj_Load)
     }
     for stage in stages:
         ids.update((0x14E + stage, 0x171 + stage, 0x198 + stage, 0x39D + stage))
