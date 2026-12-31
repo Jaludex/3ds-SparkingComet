@@ -192,19 +192,22 @@ def _encode_png_to_etc1(tex3ds_exe: str, png_path: pathlib.Path, quality: str, e
     return data
 
 
-def cook_intro_video(
+def cook_pss_video(
     iso_path: pathlib.Path,
     out_dir: pathlib.Path,
     *,
+    pss_name: str,
+    adx_name: str,
+    out_name: str,
     fps: int = 20,
     quality: str = "low",
     audio_rate: int = 22050,
     workers: int | None = None,
 ) -> pathlib.Path:
-    """Cook DATA/ZS3USOP.PSS + DATA/ZS3USOP.ADX from SLUS-21678 ISO into out_dir/intro.scvid."""
+    """Cook a PS2 DATA/<pss_name> + DATA/<adx_name> pair from SLUS-21678 ISO into out_dir/<out_name>."""
     ffmpeg_exe = _find_ffmpeg()
     if not ffmpeg_exe:
-        raise RuntimeError("ffmpeg not found in PATH (required to cook intro.scvid)")
+        raise RuntimeError(f"ffmpeg not found in PATH (required to cook {out_name})")
     tex3ds_exe = cook_3ds._find_tex3ds()
     if not tex3ds_exe:
         raise RuntimeError("tex3ds not found (required to encode PICA200 ETC1 frames)")
@@ -213,10 +216,10 @@ def cook_intro_video(
     active_w, active_h = 256, 240
     expected_bytes = (tex_w * tex_h) // 2
 
-    with tempfile.TemporaryDirectory(prefix="sc_intro_") as tmp:
+    with tempfile.TemporaryDirectory(prefix="sc_vid_") as tmp:
         td = pathlib.Path(tmp)
-        pss_path = _extract_iso_data_file(iso_path, "ZS3USOP.PSS", td / "zs3usop.pss")
-        adx_path = _extract_iso_data_file(iso_path, "ZS3USOP.ADX", td / "zs3usop.adx")
+        pss_path = _extract_iso_data_file(iso_path, pss_name, td / pss_name.lower())
+        adx_path = _extract_iso_data_file(iso_path, adx_name, td / adx_name.lower())
 
         frames_dir = td / "frames"
         frames_dir.mkdir(parents=True, exist_ok=True)
@@ -243,7 +246,7 @@ def cook_intro_video(
             **cooker.subprocess_hidden_kwargs(),
         )
 
-        pcm_path = td / "intro.pcm"
+        pcm_path = td / "audio.pcm"
         subprocess.run(
             [
                 ffmpeg_exe,
@@ -269,10 +272,10 @@ def cook_intro_video(
 
         png_files = sorted(frames_dir.glob("f_*.png"))
         if not png_files:
-            raise RuntimeError("ffmpeg extracted 0 frames from DATA/ZS3USOP.PSS")
+            raise RuntimeError(f"ffmpeg extracted 0 frames from DATA/{pss_name}")
 
         max_workers = workers or max(1, min(8, os.cpu_count() or 4))
-        print(f"Encoding {len(png_files)} ETC1 frames ({active_w}x{active_h}@{fps}fps, {max_workers} workers)...")
+        print(f"Encoding {len(png_files)} ETC1 frames for {out_name} ({active_w}x{active_h}@{fps}fps, {max_workers} workers)...")
         etc1_frames: list[bytes] = [b""] * len(png_files)
         with concurrent.futures.ThreadPoolExecutor(max_workers=max_workers) as pool:
             futs = {
@@ -288,7 +291,7 @@ def cook_intro_video(
                     print(f"  ETC1 frames: {done_cnt}/{len(png_files)}")
 
         pcm_bytes = pcm_path.read_bytes()
-        out_path = out_dir / "intro.scvid"
+        out_path = out_dir / out_name
         write_scvd_file(
             out_path,
             etc1_frames,
@@ -306,3 +309,49 @@ def cook_intro_video(
         size_mib = out_path.stat().st_size / (1024 * 1024)
         print(f"Cooked {out_path} ({len(etc1_frames)} frames, {size_mib:.1f} MiB)")
         return out_path
+
+
+def cook_intro_video(
+    iso_path: pathlib.Path,
+    out_dir: pathlib.Path,
+    *,
+    fps: int = 20,
+    quality: str = "low",
+    audio_rate: int = 22050,
+    workers: int | None = None,
+) -> pathlib.Path:
+    """Cook DATA/ZS3USOP.PSS + DATA/ZS3USOP.ADX from SLUS-21678 ISO into out_dir/intro.scvid."""
+    return cook_pss_video(
+        iso_path,
+        out_dir,
+        pss_name="ZS3USOP.PSS",
+        adx_name="ZS3USOP.ADX",
+        out_name="intro.scvid",
+        fps=fps,
+        quality=quality,
+        audio_rate=audio_rate,
+        workers=workers,
+    )
+
+
+def cook_ending_video(
+    iso_path: pathlib.Path,
+    out_dir: pathlib.Path,
+    *,
+    fps: int = 20,
+    quality: str = "low",
+    audio_rate: int = 22050,
+    workers: int | None = None,
+) -> pathlib.Path:
+    """Cook DATA/ZS3USED.PSS + DATA/ZS3USED.ADX from SLUS-21678 ISO into out_dir/ending.scvid."""
+    return cook_pss_video(
+        iso_path,
+        out_dir,
+        pss_name="ZS3USED.PSS",
+        adx_name="ZS3USED.ADX",
+        out_name="ending.scvid",
+        fps=fps,
+        quality=quality,
+        audio_rate=audio_rate,
+        workers=workers,
+    )

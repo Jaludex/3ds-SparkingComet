@@ -34,9 +34,11 @@ class CookGuiTests(unittest.TestCase):
         self.assertEqual(len(stages_val), 35)
         self.assertEqual(len(fighters_val), 161)
 
-        cmd_nocia = cook_gui.build_cook_command(iso, out, build_cia=False, force=True)
+        cmd_nocia = cook_gui.build_cook_command(iso, out, build_cia=False, force=True, include_jp_voices=False)
         self.assertIn("--no-cia", cmd_nocia)
+        self.assertIn("--no-jp-voices", cmd_nocia)
         self.assertIn("--force", cmd_nocia)
+        self.assertNotIn("--no-jp-voices", cmd_def)
 
     def test_estimate_progress_stages_fighters_and_audio(self) -> None:
         p0, s0 = cook_gui.estimate_progress("stage_00: geo=1123 KiB")

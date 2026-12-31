@@ -759,11 +759,18 @@ def sim_roster_file_ids(stages: list[int] | tuple[int, ...], charas: list[int] |
         0x1BF, 0x1C0, 0x1C1, 0x1C2, 0x1DA,  # Menu archives (gMenuArc1=0x1C2 Title, gMenuArc0=0x1DA boot logos)
         0x1C3,                       # gMenuArc4 = baseFile + 2 (World Tournament menu & EntrySel)
         0x1C4, 0x1DB, 0x1DC, 0x1DD,  # Ultimate Battle archives (gMenuArc3, SimDay, UbRank, UbzSel)
+        0x1C5,                       # gMenuArc7 = baseFile + 4 (Evolution Z / Item Shop)
         0x1C6,                       # gMenuArc10 = baseFile + 5 (Options menu)
+        0x1CC,                       # gMenuArc8 = baseFile + 11 (Data Center / Replays)
+        0x1CD,                       # gMenuArc2 = baseFile + 12 (Dragon History menu)
         0x1CE,                       # gMenuArc6 = baseFile + 13 (Ultimate Training menu)
         0x1D0, 0x197,                # gMenuArc9 = baseFile + 15 (Character Reference) & ChrView 3D backdrop stage
+        *range(0x1D1, 0x1D9),        # Dragon History 8 saga packs (baseFile + 0x10 + subMenu 0..7)
+        0x1D9,                       # gMenuArc12 = baseFile + 0x18 (Shenron wish screen)
         *range(0x1C7, 0x1CC),        # baseFile + 6..10 (World Tournament 5 bracket packs)
+        *range(0x1FF, 0x2F9),        # BTL_FILE_SCRIPT (Dragon History, Attract Demos, Ultimate Training battle scripts)
         *range(0x3C4, 0x3CE),        # World Tournament invites (0x3C4..0x3C8) & rosters (0x3C9..0x3CD)
+        *range(0x3CE, 0x402),        # Dragon History episode thumbnails (0x3CE..0x3FD) & result backdrops (0x3FE..0x401)
         *range(0x402, 0x590),        # Ultimate Training lesson explanation images (0x402 + page_id)
         0x39A, 0x39B, 0x39C,  # 0x2F9 + 0xA1..0xA3 (Random / Locked / Special CharSel portraits)
         *range(0x39D, 0x3C1),  # All Map Select stage previews (including day/evening/night variants & Random)
@@ -826,8 +833,9 @@ def cook_roster_audio(
     fighter_ids: list[int],
     dst_rate: int = 22050,
     highpass_hz: float = 120.0,
+    include_jp_voices: bool = True,
 ) -> tuple[int, int]:
-    """Batch-cook 4-slot BT3 SFX/voice banks (common, per-stage, per-fighter) from extracted sim/pzs3us1."""
+    """Batch-cook 4-slot BT3 SFX/voice banks (common, per-stage, per-fighter EN & optional JP) from extracted sim/pzs3us1."""
     import cook_audio
 
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -841,6 +849,9 @@ def cook_roster_audio(
     for cid in fighter_ids:
         # 0xC7B + cid = BTL_FILE_VOICE_ALT (English USA default, matching Save_SetDefaults bit 0 = 1).
         jobs.append((0xC7B + cid, out_dir / f"sfx_voice_{cid:03d}.scaud"))
+        if include_jp_voices:
+            # 0xBDA + cid = BTL_FILE_VOICE (Japanese voice bank, SaveData.flags bit 0 = 0).
+            jobs.append((0xBDA + cid, out_dir / f"sfx_voice_jp_{cid:03d}.scaud"))
 
     banks_cooked = 0
     total_bytes = 0
@@ -866,18 +877,21 @@ def cook_roster_audio(
 def _cmd_cook_all(args: argparse.Namespace) -> int:
     import cook_3ds
 
+    use_curated = getattr(args, "curated", False) and not getattr(args, "full_roster", False)
     stages = (
         [parse_id(tok) for tok in args.stages.split(",") if tok.strip()]
         if args.stages
-        else list(cook_3ds.FULL_STAGES if args.full_roster else cook_3ds.CURATED_STAGES)
+        else list(cook_3ds.CURATED_STAGES if use_curated else cook_3ds.FULL_STAGES)
     )
     fighters = (
         [parse_id(tok) for tok in args.fighters.split(",") if tok.strip()]
         if args.fighters
-        else list(cook_3ds.FULL_FIGHTERS if args.full_roster else cook_3ds.CURATED_FIGHTERS)
+        else list(cook_3ds.CURATED_FIGHTERS if use_curated else cook_3ds.FULL_FIGHTERS)
     )
     if not stages and not fighters:
         raise ValueError("Provide at least one stage or fighter ID")
+
+    include_jp = not getattr(args, "no_jp_voices", False)
 
     cook_3ds.cook_roster(
         args.iso,
@@ -925,6 +939,7 @@ def _cmd_cook_all(args: argparse.Namespace) -> int:
         fighter_ids=fighters,
         dst_rate=args.rate,
         highpass_hz=args.highpass_hz,
+        include_jp_voices=include_jp,
     )
     import cook_audio
     with DiscReader(iso_path=args.iso, extracted_dir=args.extracted_dir, force=args.force) as reader:
@@ -933,10 +948,19 @@ def _cmd_cook_all(args: argparse.Namespace) -> int:
         b_cnt, b_bytes = cook_audio.cook_adx_bgm_pack(reader, args.out / "bgm.scvpk")
         print(f"  bgm.scvpk: {b_cnt} ADX tracks ({b_bytes / (1024 * 1024):.2f} MiB)")
         sb_cnt, sb_bytes = cook_audio.cook_story_battle_voice_pack(
-            reader, args.out / "voices_story_btl_en.scvpk"
+            reader, args.out / "voices_story_btl_en.scvpk", voice_base=0x47E0
         )
         if sb_cnt > 0:
             print(f"  voices_story_btl_en.scvpk: {sb_cnt} ADX lines ({sb_bytes / (1024 * 1024):.2f} MiB)")
+        if include_jp:
+            vj_cnt, vj_bytes = cook_audio.cook_adx_voice_pack_jp(reader, args.out / "voices_jp.scvpk", fighters)
+            if vj_cnt > 0:
+                print(f"  voices_jp.scvpk: {vj_cnt} ADX streams ({vj_bytes / (1024 * 1024):.2f} MiB)")
+            sbj_cnt, sbj_bytes = cook_audio.cook_story_battle_voice_pack(
+                reader, args.out / "voices_story_btl_jp.scvpk", voice_base=0x0D48
+            )
+            if sbj_cnt > 0:
+                print(f"  voices_story_btl_jp.scvpk: {sbj_cnt} ADX lines ({sbj_bytes / (1024 * 1024):.2f} MiB)")
     if not getattr(args, "no_video", False):
         import cook_video
 
@@ -944,6 +968,10 @@ def _cmd_cook_all(args: argparse.Namespace) -> int:
             cook_video.cook_intro_video(args.iso, args.out)
         except (RuntimeError, FileNotFoundError, OSError, subprocess.SubprocessError) as exc:
             print(f"Warning: skipping opening movie intro.scvid ({exc})")
+        try:
+            cook_video.cook_ending_video(args.iso, args.out)
+        except (RuntimeError, FileNotFoundError, OSError, subprocess.SubprocessError) as exc:
+            print(f"Warning: skipping ending movie ending.scvid ({exc})")
     if not getattr(args, "no_cia", False):
         import cook_cia
 
@@ -1056,12 +1084,13 @@ def main(argv: list[str] | None = None) -> int:
     p_roster.add_argument("--extracted-dir", type=pathlib.Path, default=None, help="Optional AFS extraction cache dir")
     p_roster.add_argument("--force", action="store_true", help="Ignore existing cache files and re-read from ISO")
 
-    p_all = sub.add_parser("cook-all", help="One-shot cook of 3D roster + sim/ + 4-slot SFX/voice .scaud banks")
+    p_all = sub.add_parser("cook-all", help="One-shot full cook of all 3D stages/fighters/props + sim/ + EN/JP audio + videos + CIA")
     p_all.add_argument("iso", type=pathlib.Path, help="Path to SLUS-21678 .iso image")
     p_all.add_argument("--out", type=pathlib.Path, required=True, help="Output directory (e.g. sdmc:/3ds/SparkingComet)")
-    p_all.add_argument("--stages", default="", help="Comma-separated stage IDs (default: curated 7 menu stages)")
-    p_all.add_argument("--fighters", default="", help="Comma-separated fighter IDs (default: curated 17 fighters+transforms)")
-    p_all.add_argument("--full-roster", action="store_true", help="Cook all 35 BT3 stages (0..34) and all 161 fighters (0..160)")
+    p_all.add_argument("--stages", default="", help="Comma-separated stage IDs (default: all 35 BT3 stages)")
+    p_all.add_argument("--fighters", default="", help="Comma-separated fighter IDs (default: all 161 BT3 fighters)")
+    p_all.add_argument("--full-roster", action="store_true", help="Cook all 35 BT3 stages and all 161 fighters (default)")
+    p_all.add_argument("--curated", action="store_true", help="Cook only the fast curated slice (7 stages, 17 fighters)")
     p_all.add_argument("--stage-tex-budget-kb", type=int, default=1536, help="Max stage texture VRAM KiB (0=unlimited)")
     p_all.add_argument("--fighter-tex-budget-kb", type=int, default=256, help="Max fighter texture VRAM KiB (0=unlimited)")
     p_all.add_argument("--no-prune-unused", action="store_true", help="Keep textures unreferenced by active mesh chunks")
@@ -1077,7 +1106,8 @@ def main(argv: list[str] | None = None) -> int:
     p_all.add_argument("--force", action="store_true", help="Ignore existing cache files and re-read from ISO")
     p_all.add_argument("--build-cia", action="store_true", help="Require building the personalized .cia with the 3D BT3 ISO banner")
     p_all.add_argument("--no-cia", action="store_true", help="Skip building the personalized .cia")
-    p_all.add_argument("--no-video", action="store_true", help="Skip cooking the opening movie (intro.scvid)")
+    p_all.add_argument("--no-video", action="store_true", help="Skip cooking opening & ending movies (intro.scvid / ending.scvid)")
+    p_all.add_argument("--no-jp-voices", action="store_true", help="Skip cooking Japanese voice banks & ADX packs (saves ~400 MiB)")
     p_all.add_argument("--cia-out", type=pathlib.Path, default=None, help="Output .cia path (default: <out>/3ds-SparkingComet.cia)")
 
     p_cia = sub.add_parser("cook-cia", help="Build a personalized 3DS .cia with the BT3 Title Screen banner from your ISO")
