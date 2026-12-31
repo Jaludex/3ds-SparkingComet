@@ -962,7 +962,9 @@ static void adx_worker_main(void *arg) {
                         }
                     }
                 }
-                if (s->eof && !ndspChnIsPlaying(ch)) {
+                int w0_busy = (s->wbuf[0].status == NDSP_WBUF_QUEUED || s->wbuf[0].status == NDSP_WBUF_PLAYING);
+                int w1_busy = (s->wbuf[1].status == NDSP_WBUF_QUEUED || s->wbuf[1].status == NDSP_WBUF_PLAYING);
+                if (s->eof && !w0_busy && !w1_busy && !ndspChnIsPlaying(ch)) {
                     s->active = 0u;
                     s->playing = 0u;
                 }

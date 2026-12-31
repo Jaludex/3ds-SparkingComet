@@ -723,9 +723,17 @@ static void live_hud_quad_hook(const void *res, int32_t tex_idx, int32_t tex_w, 
             }
         }
     } else {
-        int side = (v[0][0] + v[1][0]) >= 512.0f ? 1 : 0;
-        int is_sub = (v[0][1] + v[2][1]) >= 90.0f;
-        tex = sc_assets_find_portrait_tex(side, is_sub);
+        int32_t main_side = Sc_HudMatchMainFaceRes(res);
+        int32_t team_side = Sc_HudMatchTeamFaceRes(res);
+        if (main_side >= 0 && team_side < 0) {
+            tex = sc_assets_find_portrait_tex(main_side, 0);
+        } else if (team_side >= 0 && main_side < 0) {
+            tex = sc_assets_find_portrait_tex(team_side, 1);
+        } else {
+            int side = (main_side >= 0) ? main_side : ((v[0][0] + v[1][0]) >= 512.0f ? 1 : 0);
+            int is_sub = (v[0][1] + v[2][1]) >= 140.0f;
+            tex = sc_assets_find_portrait_tex(side, is_sub);
+        }
     }
     if (tex == NULL) {
         return;
