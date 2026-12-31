@@ -566,6 +566,23 @@ def cook_roster(
                 f"non-geo est={(len(s_pak) - len(stg_bytes)) // 1024} KiB)"
             )
 
+        # Also cook Character Reference 3D viewer backdrop stage (file_id 0x197 -> stage_chrview.scstg/.sctex).
+        try:
+            cv_pak, _ = reader.read_file_id(0x0197)
+            cv_spans = cooker.parse_pak(cv_pak)
+            cv_bytes = cv_pak[cv_spans[0][0] : cv_spans[0][0] + cv_spans[0][1]]
+            cv_model = vif_mesh.parse_stage_model(cv_bytes)
+            cv_blob = cook_scst(cv_model)
+            cv_tex_list = prune_unused_textures(cv_model.textures, cv_model.chunks) if prune_unused else cv_model.textures
+            cv_tex_blob, cv_tmeta = cook_sctx(
+                cv_tex_list, max_w=256, max_h=256, vram_budget_bytes=stage_budget
+            )
+            (out_dir / "stage_chrview.scstg").write_bytes(cv_blob)
+            (out_dir / "stage_chrview.sctex").write_bytes(cv_tex_blob)
+            print(f"stage_chrview: geo={len(cv_blob) // 1024} KiB, tex={sum(sz for _, _, _, sz in cv_tmeta) // 1024} KiB ({len(cv_tmeta)} tex)")
+        except Exception as exc:
+            print(f"Warning: skipped stage_chrview (0x197): {exc}")
+
         def _extract_face_extras(pak_data: bytes, spans: list[tuple[int, int]]) -> tuple[dict[int, bytes], list[gs_tex.DecodedTexture]]:
             # BObjFile_GetEntry is 1-based (btl_obj_anim.c:2307-2317); parse_pak() returns 0-based spans:
             #   mouthA[0..7] -> entries 4..11 (spans 3..10)

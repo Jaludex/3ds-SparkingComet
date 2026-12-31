@@ -13,6 +13,7 @@
 #include "sc_vfx.h"
 
 static int g_loading_active = 0;
+static int g_loading_in_menu = 0;
 static int g_uds_desync_logged = 0;
 static ScClashMashState g_clash_mash;
 
@@ -726,6 +727,15 @@ void Sc_LoadingBegin(void) {
         return;
     }
     g_loading_active = 1;
+    if (g_sc_app.in_menu_loop) {
+        /* Called from inside Progress_Main() (e.g. ChrView_Init loading 0x197 in Character Reference):
+         * keep menu hooks, 60 Hz menu cadence, and active sc_menu_gfx intact. */
+        g_loading_in_menu = 1;
+        g_sc_app.menu_loading_active = 1;
+        sc_input_draw_menu_bottom(SC_MENU_BOT_LOADING, 0u, 1);
+        return;
+    }
+    g_loading_in_menu = 0;
     sc_input_draw_menu_bottom(SC_MENU_BOT_LOADING, 0u, 1);
     C3D_FrameRate(30.0f);
     sc_menu_gfx_set_vram_cap(0u);
@@ -741,6 +751,12 @@ void Sc_LoadingEnd(void) {
         return;
     }
     g_loading_active = 0;
+    if (g_loading_in_menu) {
+        g_loading_in_menu = 0;
+        g_sc_app.menu_loading_active = 0;
+        Dma_ResetBuffers();
+        return;
+    }
     sc_bt3_set_menu_frame_hook(NULL);
     sc_bt3_set_pad_hook(live_pad_hook);
     sc_menu_gfx_set_active(0);

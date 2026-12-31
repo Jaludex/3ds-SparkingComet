@@ -761,6 +761,7 @@ def sim_roster_file_ids(stages: list[int] | tuple[int, ...], charas: list[int] |
         0x1C4, 0x1DB, 0x1DC, 0x1DD,  # Ultimate Battle archives (gMenuArc3, SimDay, UbRank, UbzSel)
         0x1C6,                       # gMenuArc10 = baseFile + 5 (Options menu)
         0x1CE,                       # gMenuArc6 = baseFile + 13 (Ultimate Training menu)
+        0x1D0, 0x197,                # gMenuArc9 = baseFile + 15 (Character Reference) & ChrView 3D backdrop stage
         *range(0x1C7, 0x1CC),        # baseFile + 6..10 (World Tournament 5 bracket packs)
         *range(0x3C4, 0x3CE),        # World Tournament invites (0x3C4..0x3C8) & rosters (0x3C9..0x3CD)
         *range(0x402, 0x590),        # Ultimate Training lesson explanation images (0x402 + page_id)
