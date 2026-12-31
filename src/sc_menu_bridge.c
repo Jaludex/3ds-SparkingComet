@@ -12,12 +12,16 @@
 extern uint8_t *gProgress;
 extern uint8_t *gSaveData;
 
-/* gProgress offsets from third_party/bt3/include/menu/overlay_common.h */
-#define SC_PROG_OFS_FLAGS 0x014u
-#define SC_PROG_OFS_MODE  0x018u
-#define SC_MPROG_FIRST_RUN 0x40
+/* gProgress offsets from third_party/bt3/include/menu/overlay_common.h & ub.h */
+#define SC_PROG_OFS_FLAGS   0x014u
+#define SC_PROG_OFS_MODE    0x018u
+#define SC_PROG_OFS_UBFLAGS 0x684u /* UB_DISC_0 (1) | UB_DISC_1 (2) */
+#define SC_MPROG_FIRST_RUN  0x40
+#define SC_UB_DISC_ALL      0x03   /* Unlock Disc Fusion (UBZ / Ranking) on 3DS without PS2 DVD swap. */
 
 /* gSaveData offsets from third_party/bt3/include/sys/save.h & duel_menu.c */
+#define SC_SAVE_OFS_UBBLOCK   0x0208u /* 0x5B4 bytes: ubFlags, missionPages, simRank, simCleared, mission[100], survival[5], rank, course[5] */
+#define SC_SAVE_UBBLOCK_SIZE  0x05B4u
 #define SC_SAVE_OFS_TOURFLAGS 0x0A08u /* s32, Tournament flags */
 #define SC_SAVE_OFS_TOURHOUR  0x0A0Cu /* s32, Tournament clock 0..23 */
 #define SC_SAVE_OFS_TOURLEVEL 0x0A10u /* s32, Tournament difficulty 0..2 */
@@ -25,22 +29,39 @@ extern uint8_t *gSaveData;
 #define SC_SAVE_OFS_STAGEBITS 0x0C28u /* u64,    bits 0..34  */
 #define SC_SAVE_OFS_BGMBITS   0x0C30u /* u32,    bits 0..19  */
 #define SC_SAVE_OFS_DUELRULES 0x0C34u /* s32[6], DuelMenu rules */
-#define SC_SAVE_OFS_MONEY     0x3028u /* s32,    Zeni balance */
+#define SC_SAVE_OFS_MONEY     0x3028u /* s32,    Zeni / Z-Points */
 
 #define SC_SAVE_MAGIC   0x56534353u /* 'SCSV' */
-#define SC_SAVE_VERSION 4u
+#define SC_SAVE_VERSION 5u
 
-typedef struct ScSaveFile {
-    uint32_t magic;
-    uint32_t version;
+typedef struct ScSavePayloadV5 {
     int32_t  duel_rules[6];
     uint32_t visuals_pref; /* 0 = Auto (N3DS=High, O3DS=Perf), 1 = Perf, 2 = High */
     int32_t  tour_flags;
     int32_t  tour_hour;
     int32_t  tour_level;
     int32_t  money;
-    uint32_t crc32;
+    uint8_t  ub_block[SC_SAVE_UBBLOCK_SIZE];
+} ScSavePayloadV5;
+
+typedef struct ScSaveFile {
+    uint32_t        magic;
+    uint32_t        version;
+    ScSavePayloadV5 payload;
+    uint32_t        crc32;
 } ScSaveFile;
+
+typedef struct ScSaveFileV4 {
+    uint32_t magic;
+    uint32_t version;
+    int32_t  duel_rules[6];
+    uint32_t visuals_pref;
+    int32_t  tour_flags;
+    int32_t  tour_hour;
+    int32_t  tour_level;
+    int32_t  money;
+    uint32_t crc32;
+} ScSaveFileV4;
 
 typedef struct ScSaveFileV3 {
     uint32_t magic;
@@ -63,16 +84,14 @@ typedef struct ScSaveFileV1 {
     int32_t  duel_rules[6];
 } ScSaveFileV1;
 
-static int      g_saved_rules_valid = 0;
-static int32_t  g_saved_rules[6];
-static uint32_t g_visuals_pref = 0u;
-static uint32_t g_saved_visuals_pref = 0u;
-static int32_t  g_saved_tour[4]; /* tour_flags, tour_hour, tour_level, money */
-static char     g_save_dir[256] = "";
-static int      g_cached_unlocks_valid = 0;
-static uint64_t g_cached_chara_bits[3] = { 0ull, 0ull, 0ull };
-static uint64_t g_cached_stage_bits = 0ull;
-static uint32_t g_cached_bgm_bits = 0x000FFFFFu;
+static int             g_saved_valid = 0;
+static ScSavePayloadV5 g_saved_payload;
+static uint32_t        g_visuals_pref = 0u;
+static char            g_save_dir[256] = "";
+static int             g_cached_unlocks_valid = 0;
+static uint64_t        g_cached_chara_bits[3] = { 0ull, 0ull, 0ull };
+static uint64_t        g_cached_stage_bits = 0ull;
+static uint32_t        g_cached_bgm_bits = 0x000FFFFFu;
 
 #define SC_MAX_CHARA_ID 161u
 #define SC_MAX_STAGE_ID 35u
@@ -83,6 +102,24 @@ int32_t Sc_MenuModeEnabled(int32_t mode) {
     switch (mode) {
     case 1:  /* Title Screen (title.c) */
     case 2:  /* Opening Movie (sc_video.c) */
+    case 13: /* UbMenu (ub_menu.c) */
+    case 14: /* MisSel (mission_select.c) */
+    case 15: /* Mission SoloSel / UbTeamSel */
+    case 16: /* MisResult (mission_result.c) */
+    case 17: /* SurvSel (survival_select.c) */
+    case 18: /* Survival SoloSel */
+    case 19: /* SurvResult (survival_result.c) */
+    case 20: /* SimTop (sim_top.c) */
+    case 21: /* Sim Dragon SoloSel */
+    case 22: /* SimDay (sim_day.c) */
+    case 23: /* SimResult (sim_result.c) */
+    case 24: /* DiscFusion (disc_fusion.c) */
+    case 25: /* Ranking SoloSel */
+    case 26: /* UbRank (ub_rank.c) */
+    case 27: /* UbResult (ub_result.c) */
+    case 28: /* UbzSel (ubz_select.c) */
+    case 29: /* UBZ SoloSel */
+    case 30: /* UBZ UbResult */
     case 33: /* World Tournament Menu (tour_menu.c) */
     case 34: /* World Tournament Entry Select (entry_select.c) */
     case 35: /* World Tournament Bracket (bracket.c) */
@@ -204,10 +241,16 @@ void sc_menu_bridge_sync_unlocks(const char *base_sd_dir,
     g_cached_stage_bits = stage_bits;
     g_cached_bgm_bits = bgm_bits;
     g_cached_unlocks_valid = 1;
-
     memcpy(gSaveData + SC_SAVE_OFS_CHARABITS, chara_bits, sizeof(chara_bits));
     memcpy(gSaveData + SC_SAVE_OFS_STAGEBITS, &stage_bits, sizeof(stage_bits));
     memcpy(gSaveData + SC_SAVE_OFS_BGMBITS, &bgm_bits, sizeof(bgm_bits));
+
+    if (gProgress != NULL) {
+        int32_t ub_flags = 0;
+        memcpy(&ub_flags, gProgress + SC_PROG_OFS_UBFLAGS, sizeof(ub_flags));
+        ub_flags |= SC_UB_DISC_ALL;
+        memcpy(gProgress + SC_PROG_OFS_UBFLAGS, &ub_flags, sizeof(ub_flags));
+    }
 
     if (out_fighters != NULL) {
         *out_fighters = f_count;
@@ -215,6 +258,32 @@ void sc_menu_bridge_sync_unlocks(const char *base_sd_dir,
     if (out_stages != NULL) {
         *out_stages = s_count;
     }
+}
+
+int32_t Sc_MenuClampStage(int32_t stage) {
+    if (stage >= 0 && (uint32_t)stage < SC_MAX_STAGE_ID &&
+        (g_cached_stage_bits & (1ull << (uint32_t)stage)) != 0ull) {
+        return stage;
+    }
+    for (uint32_t sid = 0u; sid < SC_MAX_STAGE_ID; ++sid) {
+        if ((g_cached_stage_bits & (1ull << sid)) != 0ull) {
+            return (int32_t)sid;
+        }
+    }
+    return 0;
+}
+
+int32_t Sc_MenuClampChara(int32_t chara) {
+    if (chara >= 0 && (uint32_t)chara < SC_MAX_CHARA_ID &&
+        (g_cached_chara_bits[(uint32_t)chara / 64u] & (1ull << ((uint32_t)chara % 64u))) != 0ull) {
+        return chara;
+    }
+    for (uint32_t cid = 0u; cid < SC_MAX_CHARA_ID; ++cid) {
+        if ((g_cached_chara_bits[cid / 64u] & (1ull << (cid % 64u))) != 0ull) {
+            return (int32_t)cid;
+        }
+    }
+    return 0;
 }
 
 uint32_t sc_menu_bridge_get_visuals_pref(void) {
@@ -269,6 +338,16 @@ int sc_menu_bridge_save_exists(const char *base_sd_dir) {
     return 1;
 }
 
+static void capture_save_payload(ScSavePayloadV5 *out) {
+    memcpy(out->duel_rules, gSaveData + SC_SAVE_OFS_DUELRULES, sizeof(out->duel_rules));
+    out->visuals_pref = g_visuals_pref;
+    memcpy(&out->tour_flags, gSaveData + SC_SAVE_OFS_TOURFLAGS, sizeof(out->tour_flags));
+    memcpy(&out->tour_hour,  gSaveData + SC_SAVE_OFS_TOURHOUR,  sizeof(out->tour_hour));
+    memcpy(&out->tour_level, gSaveData + SC_SAVE_OFS_TOURLEVEL, sizeof(out->tour_level));
+    memcpy(&out->money,      gSaveData + SC_SAVE_OFS_MONEY,     sizeof(out->money));
+    memcpy(out->ub_block,    gSaveData + SC_SAVE_OFS_UBBLOCK,   sizeof(out->ub_block));
+}
+
 int sc_menu_bridge_load_save(const char *base_sd_dir) {
     if (gSaveData == NULL || base_sd_dir == NULL) {
         return 0;
@@ -283,16 +362,32 @@ int sc_menu_bridge_load_save(const char *base_sd_dir) {
     memset(&sf, 0, sizeof(sf));
     size_t got = fread(&sf, 1u, sizeof(sf), fp);
     fclose(fp);
-    int has_tour = 0;
-    uint32_t loaded_vis = 0u;
     if (got == sizeof(sf) && sf.magic == SC_SAVE_MAGIC && sf.version == SC_SAVE_VERSION) {
-        uint32_t expect = sc_crc32((const uint8_t *)sf.duel_rules,
-                                   sizeof(sf.duel_rules) + sizeof(sf.visuals_pref) + sizeof(int32_t) * 4u);
+        uint32_t expect = sc_crc32((const uint8_t *)&sf.payload, sizeof(sf.payload));
         if (sf.crc32 != expect) {
             return 0;
         }
-        loaded_vis = (sf.visuals_pref <= 2u) ? sf.visuals_pref : 0u;
-        has_tour = 1;
+        g_visuals_pref = (sf.payload.visuals_pref <= 2u) ? sf.payload.visuals_pref : 0u;
+        memcpy(gSaveData + SC_SAVE_OFS_DUELRULES, sf.payload.duel_rules, sizeof(sf.payload.duel_rules));
+        memcpy(gSaveData + SC_SAVE_OFS_TOURFLAGS, &sf.payload.tour_flags, sizeof(sf.payload.tour_flags));
+        memcpy(gSaveData + SC_SAVE_OFS_TOURHOUR,  &sf.payload.tour_hour,  sizeof(sf.payload.tour_hour));
+        memcpy(gSaveData + SC_SAVE_OFS_TOURLEVEL, &sf.payload.tour_level, sizeof(sf.payload.tour_level));
+        memcpy(gSaveData + SC_SAVE_OFS_MONEY,     &sf.payload.money,      sizeof(sf.payload.money));
+        memcpy(gSaveData + SC_SAVE_OFS_UBBLOCK,   sf.payload.ub_block,    sizeof(sf.payload.ub_block));
+    } else if (got == sizeof(ScSaveFileV4) && sf.magic == SC_SAVE_MAGIC && sf.version == 4u) {
+        ScSaveFileV4 v4;
+        memcpy(&v4, &sf, sizeof(v4));
+        uint32_t expect = sc_crc32((const uint8_t *)v4.duel_rules,
+                                   sizeof(v4.duel_rules) + sizeof(v4.visuals_pref) + sizeof(int32_t) * 4u);
+        if (v4.crc32 != expect) {
+            return 0;
+        }
+        g_visuals_pref = (v4.visuals_pref <= 2u) ? v4.visuals_pref : 0u;
+        memcpy(gSaveData + SC_SAVE_OFS_DUELRULES, v4.duel_rules, sizeof(v4.duel_rules));
+        memcpy(gSaveData + SC_SAVE_OFS_TOURFLAGS, &v4.tour_flags, sizeof(v4.tour_flags));
+        memcpy(gSaveData + SC_SAVE_OFS_TOURHOUR,  &v4.tour_hour,  sizeof(v4.tour_hour));
+        memcpy(gSaveData + SC_SAVE_OFS_TOURLEVEL, &v4.tour_level, sizeof(v4.tour_level));
+        memcpy(gSaveData + SC_SAVE_OFS_MONEY,     &v4.money,      sizeof(v4.money));
     } else if (got == sizeof(ScSaveFileV3) && sf.magic == SC_SAVE_MAGIC && sf.version == 3u) {
         ScSaveFileV3 v3;
         memcpy(&v3, &sf, sizeof(v3));
@@ -301,7 +396,8 @@ int sc_menu_bridge_load_save(const char *base_sd_dir) {
         if (v3.crc32 != expect) {
             return 0;
         }
-        loaded_vis = (v3.visuals_pref <= 2u) ? v3.visuals_pref : 0u;
+        g_visuals_pref = (v3.visuals_pref <= 2u) ? v3.visuals_pref : 0u;
+        memcpy(gSaveData + SC_SAVE_OFS_DUELRULES, v3.duel_rules, sizeof(v3.duel_rules));
     } else if (got == sizeof(ScSaveFileV2) && sf.magic == SC_SAVE_MAGIC && sf.version == 2u) {
         ScSaveFileV2 v2;
         memcpy(&v2, &sf, sizeof(v2));
@@ -309,31 +405,16 @@ int sc_menu_bridge_load_save(const char *base_sd_dir) {
         if (v2.crc32 != expect) {
             return 0;
         }
+        memcpy(gSaveData + SC_SAVE_OFS_DUELRULES, v2.duel_rules, sizeof(v2.duel_rules));
     } else if (got == sizeof(ScSaveFileV1) && sf.magic == SC_SAVE_MAGIC && sf.version == 1u) {
-        /* Accept legacy v1 save once; next save upgrades it atomically to v3 with CRC32. */
+        ScSaveFileV1 v1;
+        memcpy(&v1, &sf, sizeof(v1));
+        memcpy(gSaveData + SC_SAVE_OFS_DUELRULES, v1.duel_rules, sizeof(v1.duel_rules));
     } else {
         return 0;
     }
-    memcpy(gSaveData + SC_SAVE_OFS_DUELRULES, sf.duel_rules, sizeof(sf.duel_rules));
-    memcpy(g_saved_rules, sf.duel_rules, sizeof(g_saved_rules));
-    if (has_tour) {
-        memcpy(gSaveData + SC_SAVE_OFS_TOURFLAGS, &sf.tour_flags, sizeof(int32_t));
-        memcpy(gSaveData + SC_SAVE_OFS_TOURHOUR,  &sf.tour_hour,  sizeof(int32_t));
-        memcpy(gSaveData + SC_SAVE_OFS_TOURLEVEL, &sf.tour_level, sizeof(int32_t));
-        memcpy(gSaveData + SC_SAVE_OFS_MONEY,     &sf.money,      sizeof(int32_t));
-        g_saved_tour[0] = sf.tour_flags;
-        g_saved_tour[1] = sf.tour_hour;
-        g_saved_tour[2] = sf.tour_level;
-        g_saved_tour[3] = sf.money;
-    } else {
-        memcpy(&g_saved_tour[0], gSaveData + SC_SAVE_OFS_TOURFLAGS, sizeof(int32_t));
-        memcpy(&g_saved_tour[1], gSaveData + SC_SAVE_OFS_TOURHOUR,  sizeof(int32_t));
-        memcpy(&g_saved_tour[2], gSaveData + SC_SAVE_OFS_TOURLEVEL, sizeof(int32_t));
-        memcpy(&g_saved_tour[3], gSaveData + SC_SAVE_OFS_MONEY,     sizeof(int32_t));
-    }
-    g_visuals_pref = loaded_vis;
-    g_saved_visuals_pref = loaded_vis;
-    g_saved_rules_valid = 1;
+    capture_save_payload(&g_saved_payload);
+    g_saved_valid = 1;
     if (gProgress != NULL) {
         int32_t flags = 0;
         memcpy(&flags, gProgress + SC_PROG_OFS_FLAGS, sizeof(flags));
@@ -347,17 +428,9 @@ static int save_prefs_internal(const char *base_sd_dir, int force) {
     if (gSaveData == NULL || base_sd_dir == NULL) {
         return 0;
     }
-    int32_t cur_rules[6];
-    int32_t cur_tour[4];
-    memcpy(cur_rules, gSaveData + SC_SAVE_OFS_DUELRULES, sizeof(cur_rules));
-    memcpy(&cur_tour[0], gSaveData + SC_SAVE_OFS_TOURFLAGS, sizeof(int32_t));
-    memcpy(&cur_tour[1], gSaveData + SC_SAVE_OFS_TOURHOUR,  sizeof(int32_t));
-    memcpy(&cur_tour[2], gSaveData + SC_SAVE_OFS_TOURLEVEL, sizeof(int32_t));
-    memcpy(&cur_tour[3], gSaveData + SC_SAVE_OFS_MONEY,     sizeof(int32_t));
-    if (!force && g_saved_rules_valid &&
-        g_visuals_pref == g_saved_visuals_pref &&
-        memcmp(cur_rules, g_saved_rules, sizeof(cur_rules)) == 0 &&
-        memcmp(cur_tour, g_saved_tour, sizeof(cur_tour)) == 0) {
+    ScSavePayloadV5 cur;
+    capture_save_payload(&cur);
+    if (!force && g_saved_valid && memcmp(&cur, &g_saved_payload, sizeof(cur)) == 0) {
         return 1;
     }
     char dir_path[384];
@@ -379,14 +452,8 @@ static int save_prefs_internal(const char *base_sd_dir, int force) {
     ScSaveFile sf;
     sf.magic = SC_SAVE_MAGIC;
     sf.version = SC_SAVE_VERSION;
-    memcpy(sf.duel_rules, cur_rules, sizeof(sf.duel_rules));
-    sf.visuals_pref = g_visuals_pref;
-    sf.tour_flags = cur_tour[0];
-    sf.tour_hour  = cur_tour[1];
-    sf.tour_level = cur_tour[2];
-    sf.money      = cur_tour[3];
-    sf.crc32 = sc_crc32((const uint8_t *)sf.duel_rules,
-                        sizeof(sf.duel_rules) + sizeof(sf.visuals_pref) + sizeof(int32_t) * 4u);
+    sf.payload = cur;
+    sf.crc32 = sc_crc32((const uint8_t *)&sf.payload, sizeof(sf.payload));
     size_t wrote = fwrite(&sf, 1u, sizeof(sf), fp);
     int flush_rc = fflush(fp);
     int close_rc = fclose(fp);
@@ -399,11 +466,8 @@ static int save_prefs_internal(const char *base_sd_dir, int force) {
         (void)remove(tmp_path);
         return 0;
     }
-    memcpy(g_saved_rules, cur_rules, sizeof(g_saved_rules));
-    memcpy(g_saved_rules, cur_rules, sizeof(g_saved_rules));
-    memcpy(g_saved_tour, cur_tour, sizeof(g_saved_tour));
-    g_saved_visuals_pref = g_visuals_pref;
-    g_saved_rules_valid = 1;
+    g_saved_payload = cur;
+    g_saved_valid = 1;
     if (gProgress != NULL) {
         int32_t flags = 0;
         memcpy(&flags, gProgress + SC_PROG_OFS_FLAGS, sizeof(flags));
@@ -468,18 +532,9 @@ extern void Adx_StopAll(void);
 extern void Pad_SetRepeat(int32_t delay, int32_t interval);
 extern void Snd_UnloadBank(uint32_t mask);
 extern void Heap_Free(void *ptr);
-extern void *gMenuArc0;
-extern void *gMenuArc1;
-extern void *gMenuArc2;
-extern void *gMenuArc3;
-extern void *gMenuArc4;
-extern void *gMenuArc5;
-extern void *gMenuArc6;
-extern void *gMenuArc7;
-extern void *gMenuArc8;
-extern void *gMenuArc9;
-extern void *gMenuArc10;
-extern void *gMenuArc11;
+extern void *gMenuArc0, *gMenuArc1, *gMenuArc2, *gMenuArc3;
+extern void *gMenuArc4, *gMenuArc5, *gMenuArc6, *gMenuArc7;
+extern void *gMenuArc8, *gMenuArc9, *gMenuArc10, *gMenuArc11;
 
 void sc_menu_bridge_cleanup_progress_abort(void) {
     if (gTitle != NULL) {
@@ -529,7 +584,6 @@ __attribute__((weak)) void Movie_PlayOpening(void) { fallback_return_to_duel(); 
 /* Return 0 so Progress_Main transitions cleanly back to Title (mode 1) until MainMenu is ported. */
 __attribute__((weak)) int32_t MainMenu_Run(int32_t section) { (void)section; return 0; }
 __attribute__((weak)) int32_t Hist_Main(void) { fallback_return_to_duel(); return 0; }
-__attribute__((weak)) int32_t Ub_Main(void) { fallback_return_to_duel(); return 0; }
 __attribute__((weak)) int32_t TrainMode_Main(void) { fallback_return_to_duel(); return 0; }
 __attribute__((weak)) void EvoMode_Main(void) { fallback_return_to_duel(); }
 __attribute__((weak)) int32_t Dc_Main(void) { fallback_return_to_duel(); return 0; }

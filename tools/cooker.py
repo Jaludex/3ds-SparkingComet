@@ -752,6 +752,7 @@ def sim_roster_file_ids(stages: list[int] | tuple[int, ...], charas: list[int] |
         0x3C0, 0x3C1, 0x3C2, 0x3C3,
         0x1BF, 0x1C0, 0x1C1, 0x1C2, 0x1DA,  # Menu archives (gMenuArc1=0x1C2 Title, gMenuArc0=0x1DA boot logos)
         0x1C3,                       # gMenuArc4 = baseFile + 2 (World Tournament menu & EntrySel)
+        0x1C4, 0x1DB, 0x1DC, 0x1DD,  # Ultimate Battle archives (gMenuArc3, SimDay, UbRank, UbzSel)
         *range(0x1C7, 0x1CC),        # baseFile + 6..10 (World Tournament 5 bracket packs)
         *range(0x3C4, 0x3CE),        # World Tournament invites (0x3C4..0x3C8) & rosters (0x3C9..0x3CD)
         0x39A, 0x39B, 0x39C,  # 0x2F9 + 0xA1..0xA3 (Random / Locked / Special CharSel portraits)

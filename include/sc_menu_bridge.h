@@ -75,6 +75,10 @@ void sc_menu_bridge_get_selection(ScMenuBattleSelection *out);
 /* Clean up active BT3 menu screen (Title/DuelMenu), bank 2 (SpuHeap), and gMenuArc0..11 on longjmp abort. */
 void sc_menu_bridge_cleanup_progress_abort(void);
 
+/* Curated-pack safety helpers: return stage/chara unchanged if present on SDMC, else first unlocked entry. */
+int32_t Sc_MenuClampStage(int32_t stage);
+int32_t Sc_MenuClampChara(int32_t chara);
+
 /* Seam invoked by Bracket_SetupBattle when two human entrants meet (future nwm:UDS tournament hook). */
 int32_t Sc_TourOnPvpMatchSetup(int32_t tour_id, int32_t round_idx,
                                int32_t chara0, int32_t chara1, int32_t stage_id);
