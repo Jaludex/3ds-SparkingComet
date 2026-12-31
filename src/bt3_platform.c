@@ -1030,6 +1030,10 @@ __attribute__((weak)) void Sc_OnPartnerAttach(int32_t obj_id, int32_t chara_id, 
     (void)obj_id; (void)chara_id; (void)costume;
 }
 
+__attribute__((weak)) void Sc_OnTransformPrefetch(int32_t side, int32_t chara, int32_t costume) {
+    (void)side; (void)chara; (void)costume;
+}
+
 __attribute__((weak)) void Sc_MenuTexUploadPixelsHook(const void *tex_entry, int32_t tbp) {
     (void)tex_entry; (void)tbp;
 }
