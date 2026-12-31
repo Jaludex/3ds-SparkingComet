@@ -389,8 +389,9 @@ static void setup_fighter_draw_state(const C3D_Mtx *mvp) {
 }
 
 static void finish_fighter_draw_state(void) {
-    C3D_TexEnv *env1 = C3D_GetTexEnv(1);
-    C3D_TexEnvInit(env1);
+    C3D_TexEnvInit(C3D_GetTexEnv(1));
+    C3D_TexEnvInit(C3D_GetTexEnv(2));
+    C3D_TexEnvInit(C3D_GetTexEnv(3));
     /* Do not call C3D_TexBind(1, NULL): citro3d 1.7.1 dereferences tex->param for unit > 0. */
     C3D_CullFace(GPU_CULL_NONE);
 }
@@ -452,25 +453,69 @@ u32 sc_renderer_draw_fighter_live(ScFighterAsset *f, int32_t obj_id, const C3D_M
 
     float tint_rgb = (state_flags & 0x00080000u) ? 0.0f : 1.0f; /* BTL_OBJ_FLAG_COLOR_BLACK */
     float tint_a = 1.0f;
-    if (state_flags & 0x00400000u) { /* BTL_OBJ_FLAG_COLOR_C (vanish / fade alpha in state.unkDC) */
-        float a_raw = *(const float *)(obj_bytes + 0x0B1C);
-        tint_a = a_raw * (1.0f / 128.0f);
-        if (tint_a <= 0.02f) {
-            return 0u;
+
+    /* Authentic PS2 obj_render.c CLUT color stages (hardware PICA200 TEV2 + TEV3, 0 extra draw passes):
+     *   1. BtlObjFade_Get (Kaioken red LERP): RGB(255, 68, 102) with alpha = fade * (70 / 128).
+     *   2. BTL_OBJ_FLAG_COLOR_C (0x400000, Max Power / Power-Up): additive state.tint.rgb * (state.tint.w / 128).
+     *   3. BtlObjFlash_GetColor (Perfect Smash white / hit-parry yellow): additive flash.rgb * alpha. */
+    float kaioken_fade = 0.0f;
+    int has_kaioken = (BtlObjFade_Get(obj, &kaioken_fade) != 0 && kaioken_fade > 0.005f);
+    if (kaioken_fade > 1.0f) {
+        kaioken_fade = 1.0f;
+    }
+
+    float add_r = 0.0f, add_g = 0.0f, add_b = 0.0f;
+    if (state_flags & 0x00400000u) {
+        const float *preset = (const float *)(obj_bytes + 0x0B0C); /* BtlObj.state (0xA40) + tint/preset (0xCC) */
+        float ps = preset[3] * (1.0f / 128.0f);
+        if (ps > 0.0f) {
+            if (ps > 1.0f) ps = 1.0f;
+            add_r += preset[0] * ps;
+            add_g += preset[1] * ps;
+            add_b += preset[2] * ps;
         }
-        if (tint_a > 1.0f) {
-            tint_a = 1.0f;
+    }
+    _Alignas(16) float flash_col[4] = { 0.0f, 0.0f, 0.0f, 0.0f };
+    float flash_a = 0.0f;
+    if (BtlObjFlash_GetColor(obj, flash_col, &flash_a) != 0 && flash_a > 0.004f) {
+        if (flash_a > 1.0f) {
+            flash_a = 1.0f;
         }
+        add_r += flash_col[0] * flash_a;
+        add_g += flash_col[1] * flash_a;
+        add_b += flash_col[2] * flash_a;
     }
 
     setup_fighter_draw_state(mvp);
-    if (tint_a < 0.98f) {
-        C3D_AlphaBlend(GPU_BLEND_ADD, GPU_BLEND_ADD,
-                       GPU_SRC_ALPHA, GPU_ONE_MINUS_SRC_ALPHA,
-                       GPU_SRC_ALPHA, GPU_ONE_MINUS_SRC_ALPHA);
-    }
     if (tint_rgb != 1.0f || tint_a != 1.0f) {
         C3D_FVUnifSet(GPU_VERTEX_SHADER, g_sh_fighter.u_tint, tint_rgb, tint_rgb, tint_rgb, tint_a);
+    }
+
+    C3D_TexEnv *env2 = C3D_GetTexEnv(2);
+    C3D_TexEnvInit(env2);
+    if (has_kaioken) {
+        uint32_t ka = (uint32_t)(kaioken_fade * (70.0f / 128.0f) * 255.0f + 0.5f);
+        if (ka > 255u) ka = 255u;
+        /* PICA200 TEXENV color layout: 0xAABBGGRR; PS2 Kaioken RGB = (0xFF, 0x44, 0x66). */
+        C3D_TexEnvSrc(env2, C3D_RGB, GPU_CONSTANT, GPU_PREVIOUS, GPU_CONSTANT);
+        C3D_TexEnvOpRgb(env2, GPU_TEVOP_RGB_SRC_COLOR, GPU_TEVOP_RGB_SRC_COLOR, GPU_TEVOP_RGB_SRC_ALPHA);
+        C3D_TexEnvFunc(env2, C3D_RGB, GPU_INTERPOLATE);
+        C3D_TexEnvSrc(env2, C3D_Alpha, GPU_PREVIOUS, 0, 0);
+        C3D_TexEnvFunc(env2, C3D_Alpha, GPU_REPLACE);
+        C3D_TexEnvColor(env2, (ka << 24) | 0x006644FFu);
+    }
+
+    C3D_TexEnv *env3 = C3D_GetTexEnv(3);
+    C3D_TexEnvInit(env3);
+    if (add_r > 0.5f || add_g > 0.5f || add_b > 0.5f) {
+        uint32_t ar = (add_r >= 255.0f) ? 255u : (uint32_t)(add_r + 0.5f);
+        uint32_t ag = (add_g >= 255.0f) ? 255u : (uint32_t)(add_g + 0.5f);
+        uint32_t ab = (add_b >= 255.0f) ? 255u : (uint32_t)(add_b + 0.5f);
+        C3D_TexEnvSrc(env3, C3D_RGB, GPU_PREVIOUS, GPU_CONSTANT, 0);
+        C3D_TexEnvFunc(env3, C3D_RGB, GPU_ADD);
+        C3D_TexEnvSrc(env3, C3D_Alpha, GPU_PREVIOUS, 0, 0);
+        C3D_TexEnvFunc(env3, C3D_Alpha, GPU_REPLACE);
+        C3D_TexEnvColor(env3, 0xFF000000u | (ab << 16) | (ag << 8) | ar);
     }
     C3D_Tex *bound_tex = NULL;
     u32 tris = 0u;
@@ -611,6 +656,8 @@ u32 sc_renderer_draw_fighter_live(ScFighterAsset *f, int32_t obj_id, const C3D_M
         C3D_TexEnvFunc(env0, C3D_Both, GPU_REPLACE);
         C3D_TexEnv *env1 = C3D_GetTexEnv(1);
         C3D_TexEnvInit(env1);
+        C3D_TexEnvInit(C3D_GetTexEnv(2));
+        C3D_TexEnvInit(C3D_GetTexEnv(3));
         C3D_FVUnifSet(GPU_VERTEX_SHADER, g_sh_fighter.u_tint, 0.10f, 0.08f, 0.12f, 1.0f);
         C3D_FVUnifSet(GPU_VERTEX_SHADER, g_sh_fighter.u_outline_scale, 0.06f, 0.0f, 0.0f, 0.0f);
 

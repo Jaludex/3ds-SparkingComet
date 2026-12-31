@@ -389,24 +389,6 @@ static void load_voice_bank_for_side(int side, int32_t chara_id) {
     }
 }
 
-static void preload_tf_voice_for_side(int side, int32_t tf_chara_id) {
-    if (!g_audio_ok || tf_chara_id < 0 || g_tf_voice_id[side] == tf_chara_id ||
-        g_sfx_voice_id[side] == tf_chara_id) {
-        return;
-    }
-    if (linearSpaceFree() < (3584u << 10)) {
-        return;
-    }
-    char path[128];
-    snprintf(path, sizeof(path), SC_BASE_SD_DIR "/sfx_voice_%03d.scaud", (int)tf_chara_id);
-    ScAudioBank next_b;
-    if (sc_audio_bank_load_file(path, &next_b) == SC_OK) {
-        sc_audio_bank_free(&g_tf_voice_cache[side]);
-        g_tf_voice_cache[side] = next_b;
-        g_tf_voice_id[side] = tf_chara_id;
-    }
-}
-
 static void load_portrait_for_side(int side, int32_t chara_id) {
     if (chara_id < 0 || g_portrait_chara[side] == chara_id) {
         return;
@@ -440,25 +422,6 @@ static void load_portrait_for_side(int side, int32_t chara_id) {
         }
         g_portraits[side] = next_p;
         g_portrait_chara[side] = chara_id;
-    }
-}
-
-static void preload_tf_portrait_for_side(int side, int32_t tf_chara_id) {
-    if (tf_chara_id < 0 || g_tf_portrait_chara[side] == tf_chara_id ||
-        g_portrait_chara[side] == tf_chara_id) {
-        return;
-    }
-    char path[128];
-    snprintf(path, sizeof(path), SC_BASE_SD_DIR "/portrait_%03d.sctex", (int)tf_chara_id);
-    ScTexPack next_p;
-    memset(&next_p, 0, sizeof(next_p));
-    if (sc_tex_pack_load(path, &next_p)) {
-        sc_tex_pack_set_wrap(&next_p, GPU_CLAMP_TO_EDGE, GPU_CLAMP_TO_EDGE);
-        if (g_tf_portrait_chara[side] >= 0) {
-            sc_tex_pack_free(&g_tf_portraits[side]);
-        }
-        g_tf_portraits[side] = next_p;
-        g_tf_portrait_chara[side] = tf_chara_id;
     }
 }
 
@@ -710,6 +673,104 @@ static void maybe_hotswap_stage(void) {
     }
 }
 
+static void promote_prefetched_to_tf_cache(void) {
+    if (!g_pf_sync_init) {
+        return;
+    }
+    for (int s = 0; s < 2; ++s) {
+        uint8_t *pf_mdl = NULL, *pf_tex = NULL, *pf_por = NULL, *pf_voc = NULL;
+        size_t pf_mdl_len = 0u, pf_tex_len = 0u, pf_por_len = 0u, pf_voc_len = 0u;
+        int32_t pf_chara = -1, pf_cos = 0;
+
+        LightLock_Lock(&g_pf_lock);
+        if (g_pf[s].mdl_ready && !g_pf[s].voc_only &&
+            g_pf[s].chara >= 0 &&
+            (g_pf[s].chara != g_loaded_chara[s] || g_pf[s].costume != g_loaded_costume[s]) &&
+            (g_pf[s].chara != g_tf_chara[s] || g_pf[s].costume != g_tf_costume[s])) {
+            pf_chara = g_pf[s].chara;
+            pf_cos = g_pf[s].costume;
+            pf_mdl = g_pf[s].mdl_buf; pf_mdl_len = g_pf[s].mdl_len;
+            pf_tex = g_pf[s].tex_buf; pf_tex_len = g_pf[s].tex_len;
+            pf_por = g_pf[s].por_buf; pf_por_len = g_pf[s].por_len;
+            g_pf[s].mdl_buf = g_pf[s].tex_buf = g_pf[s].por_buf = NULL;
+            g_pf[s].mdl_len = g_pf[s].tex_len = g_pf[s].por_len = 0u;
+            g_pf[s].mdl_ready = 0u;
+        }
+        if (g_pf[s].voc_ready && !g_pf[s].voc_only && g_pf[s].chara >= 0 &&
+            (g_pf[s].chara == pf_chara || g_pf[s].chara == g_tf_chara[s]) &&
+            g_pf[s].chara != g_sfx_voice_id[s] && g_pf[s].chara != g_tf_voice_id[s]) {
+            if (pf_chara < 0) {
+                pf_chara = g_pf[s].chara;
+            }
+            pf_voc = g_pf[s].voc_buf; pf_voc_len = g_pf[s].voc_len;
+            g_pf[s].voc_buf = NULL;
+            g_pf[s].voc_len = 0u;
+            g_pf[s].voc_ready = 0u;
+        }
+        if (!g_pf[s].mdl_ready && !g_pf[s].voc_ready && g_pf[s].state == PF_READY) {
+            g_pf[s].state = PF_IDLE;
+        }
+        LightLock_Unlock(&g_pf_lock);
+
+        int did_work = 0;
+        if (pf_mdl != NULL && pf_tex != NULL) {
+            C3D_FrameSync();
+            C3D_TexBind(0, NULL);
+            ScFighterAsset next_tf;
+            memset(&next_tf, 0, sizeof(next_tf));
+            if (sc_fighter_load_mem(pf_mdl, pf_mdl_len, pf_tex, pf_tex_len, &next_tf)) {
+                if (g_tf_chara[s] >= 0) {
+                    sc_fighter_free(&g_tf_cache[s]);
+                }
+                g_tf_cache[s] = next_tf;
+                g_tf_chara[s] = pf_chara;
+                g_tf_costume[s] = pf_cos;
+            }
+            free(pf_mdl);
+            free(pf_tex);
+            did_work = 1;
+        } else {
+            free(pf_mdl);
+            free(pf_tex);
+        }
+
+        if (pf_por != NULL) {
+            if (pf_chara >= 0 && pf_chara != g_portrait_chara[s] && pf_chara != g_tf_portrait_chara[s]) {
+                ScTexPack next_p;
+                memset(&next_p, 0, sizeof(next_p));
+                if (sc_tex_pack_load_mem(pf_por, pf_por_len, &next_p)) {
+                    sc_tex_pack_set_wrap(&next_p, GPU_CLAMP_TO_EDGE, GPU_CLAMP_TO_EDGE);
+                    if (g_tf_portrait_chara[s] >= 0) {
+                        sc_tex_pack_free(&g_tf_portraits[s]);
+                    }
+                    g_tf_portraits[s] = next_p;
+                    g_tf_portrait_chara[s] = pf_chara;
+                }
+            }
+            free(pf_por);
+        }
+
+        if (pf_voc != NULL) {
+            if (g_audio_ok && pf_chara >= 0 && pf_chara == g_tf_chara[s] &&
+                pf_chara != g_sfx_voice_id[s] && pf_chara != g_tf_voice_id[s] &&
+                linearSpaceFree() >= (3584u << 10)) {
+                ScAudioBank next_b;
+                if (sc_audio_bank_load_mem(pf_voc, pf_voc_len, &next_b) == SC_OK) {
+                    sc_audio_bank_free(&g_tf_voice_cache[s]);
+                    g_tf_voice_cache[s] = next_b;
+                    g_tf_voice_id[s] = pf_chara;
+                }
+                did_work = 1;
+            }
+            free(pf_voc);
+        }
+
+        if (did_work) {
+            break; /* At most one background-to-cache promotion per frame to keep 30 FPS smooth. */
+        }
+    }
+}
+
 void sc_assets_hotswap_tick(int32_t oid0, int32_t oid1) {
     maybe_hotswap_stage();
     maybe_hotswap_fighter(0, oid0);
@@ -717,6 +778,7 @@ void sc_assets_hotswap_tick(int32_t oid0, int32_t oid1) {
     sync_partner_fighter();
     sync_next_portrait_for_side(0);
     sync_next_portrait_for_side(1);
+    promote_prefetched_to_tf_cache();
     for (int s = 0; s < 2; ++s) {
         if (g_pending_voice_chara[s] >= 0) {
             if (g_pending_voice_delay[s] > 0u) {
@@ -950,22 +1012,12 @@ int sc_assets_load_match(const ScMatchConfig *cfg) {
             tf = sc_assets_default_transform_target(want);
             tf_costume = want_costume;
         }
-        if (tf >= 0 && (g_tf_chara[s] != tf || g_tf_costume[s] != tf_costume)) {
-            if (g_tf_chara[s] >= 0) {
-                sc_fighter_free(&g_tf_cache[s]);
-                g_tf_chara[s] = -1;
-                g_tf_costume[s] = -1;
-            }
-            if (load_fighter_with_costume(tf, tf_costume, &g_tf_cache[s])) {
-                g_tf_chara[s] = tf;
-                g_tf_costume[s] = tf_costume;
-            }
-        }
         load_portrait_for_side(s, want);
         load_voice_bank_for_side(s, want);
-        if (tf >= 0) {
-            preload_tf_portrait_for_side(s, tf);
-            preload_tf_voice_for_side(s, tf);
+        if (tf >= 0 && (g_tf_chara[s] != tf || g_tf_costume[s] != tf_costume)) {
+            /* Prefetch partner / default transformation asynchronously during Load_RunBlocking + intro
+             * so match entry never blocks on extra SD I/O while keeping in-battle swaps O(1). */
+            Sc_OnTransformPrefetch(s, tf, tf_costume);
         }
     }
 
