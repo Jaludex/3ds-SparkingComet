@@ -97,6 +97,15 @@ static uint32_t        g_cached_bgm_bits = 0x000FFFFFu;
 #define SC_MAX_STAGE_ID 35u
 
 static ScMenuBattleSelection g_sel;
+static int32_t g_uds_charsel_mode = 0;
+
+void sc_menu_bridge_set_uds_charsel_mode(int32_t mode) {
+    g_uds_charsel_mode = mode;
+}
+
+int32_t Sc_UdsCharSelMode(void) {
+    return g_uds_charsel_mode;
+}
 
 int32_t Sc_MenuModeEnabled(int32_t mode) {
     switch (mode) {
@@ -569,7 +578,6 @@ __attribute__((weak)) int32_t Sc_TourOnPvpMatchSetup(int32_t tour_id, int32_t ro
     (void)stage_id;
     return 0;
 }
-
 /* ---- Weak fallback stubs for Progress_Main modes not yet imported ---- */
 
 static void fallback_return_to_duel(void) {

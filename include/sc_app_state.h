@@ -77,6 +77,8 @@ typedef struct ScBtlSeqView {
 extern ScBtlSeqView *gBtlSeq;
 extern void *gBtlCamView;
 extern void BtlCam_SelectView(int32_t idx);
+extern int32_t BtlCam_GetPriorityView(void);
+extern int32_t DemoCam_IsActive(void);
 extern void *gHud;
 extern void Dma_ResetBuffers(void);
 extern void Hud_Draw(void);
@@ -147,6 +149,7 @@ typedef struct ScAppState {
     ScLockstepPeer    uds_peer;
     ScNetInputPacket  uds_p1_pkt;
     ScNetInputPacket  uds_p2_pkt;
+    uint32_t          uds_rng_seed;
     uint32_t          uds_last_hash;
 
     /* Scene control & diagnostics / frame capture */

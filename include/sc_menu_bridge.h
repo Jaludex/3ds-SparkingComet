@@ -75,6 +75,10 @@ void sc_menu_bridge_get_selection(ScMenuBattleSelection *out);
 /* Clean up active BT3 menu screen (Title/DuelMenu), bank 2 (SpuHeap), and gMenuArc0..11 on longjmp abort. */
 void sc_menu_bridge_cleanup_progress_abort(void);
 
+/* UDS authentic CharSel mode: 0 = offline Duel, 1 = UDS Host (P1 + Stage), 2 = UDS Client (P2 only). */
+void sc_menu_bridge_set_uds_charsel_mode(int32_t mode);
+int32_t Sc_UdsCharSelMode(void);
+
 /* Curated-pack safety helpers: return stage/chara unchanged if present on SDMC, else first unlocked entry. */
 int32_t Sc_MenuClampStage(int32_t stage);
 int32_t Sc_MenuClampChara(int32_t chara);

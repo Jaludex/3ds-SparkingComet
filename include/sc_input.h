@@ -203,14 +203,13 @@ void sc_input_apply_menu_bottom_fade(uint8_t r, uint8_t g, uint8_t b, uint8_t a)
 
 /* DS/3DS-style Local Wireless (nwm:UDS) lobby renderer on the bottom screen (0 extra VRAM). */
 typedef struct ScUdsLobbyView {
-    int mode;              /* 0=role select, 1=hosting/waiting, 2=scanning/join list, 3=connected ready */
+    int mode;              /* 0=role select, 1=hosting/waiting, 2=scanning/join list, 3=syncing post-CharSel */
     int cursor;            /* selected option/room index */
     int room_count;
     const char *room_names[4];
-    const char *fighter_name;
-    const char *stage_name;
     const char *status_line;
-    int can_start;         /* 1 when host can press A to launch match */
+    int is_host;           /* 1 for host, 0 for client (used in mode 3 sync screen) */
+    int peer_ready;        /* 1 when rival finished CharSel */
 } ScUdsLobbyView;
 
 void sc_input_draw_uds_lobby(const ScUdsLobbyView *view);
