@@ -38,7 +38,7 @@ Actualmente en desarrollo hacia **`v0.3.0`** en `develop` (**30 FPS bloqueados**
 | **Consola** | Old 3DS, Old 3DS XL, 2DS o cualquier modelo New 3DS/2DS con [Luma3DS](https://github.com/LumaTeam/Luma3DS) (o el emulador **Azahar** para pruebas en PC). |
 | **Juego** | Tu propia imagen de disco de *Dragon Ball Z: Budokai Tenkaichi 3*, versión USA (`SLUS-21678`, `.iso`). |
 | **PC** | **Opción A (Recomendada):** Linux, Windows o macOS con el bundle autocontenido **SparkingComet-Cooker** (no requiere instalar Python ni devkitPro). **Opción B (CLI):** Python 3.10+ y `tex3ds` (incluido en [devkitPro](https://devkitpro.org/)) en tu `PATH`. |
-| **Tarjeta SD** | Al menos **100 MB** libres para el slice curado (más para el roster completo de 161 luchadores / 35 escenarios y BGM). |
+| **Tarjeta SD** | Al menos **2.1 GiB** libres para el pack completo de BT3 (35 escenarios, 161 luchadores, 44 props 3D, video intro, voces y BGM). |
 | **Audio** | El archivo `sdmc:/3ds/dspfirm.cdc`. Ejecuta la app homebrew **DSP1** una vez en tu 3DS para extraerlo (o cópialo en la carpeta `sdmc/3ds/` de Azahar). |
 
 ## Cómo instalar
@@ -49,7 +49,7 @@ Actualmente en desarrollo hacia **`v0.3.0`** en `develop` (**30 FPS bloqueados**
 ### Recomendado (Cooker GUI de escritorio)
 1. Descarga el bundle `SparkingComet-Cooker-*` de tu SO (y `3ds-SparkingComet-*-o3ds.3dsx` si usas Homebrew Launcher / Azahar) desde [Releases](https://github.com/Jaludex/3ds-SparkingComet/releases).
 2. Descomprime el archivo y abre `SparkingComet-Cooker`.
-3. Selecciona tu ISO USA `SLUS-21678`, elige la carpeta de destino en tu SD (o `sdmc/` de Azahar), selecciona **Curated** o **Full Roster** y ejecuta el cocinado (también genera tu `.cia` con banner 3D para instalar con FBI).
+3. Selecciona tu ISO USA `SLUS-21678`, elige la carpeta de destino en tu SD (o `sdmc/` de Azahar), deja marcada la opción de generar tu `.cia` con banner 3D si la deseas y ejecuta el cocinado completo.
 
 ### CLI manual (desde código fuente)
 1. Descarga `3ds-SparkingComet-*-o3ds.3dsx` desde [Releases](https://github.com/Jaludex/3ds-SparkingComet/releases) (o compila desde código fuente con `make 3ds`).
@@ -62,13 +62,9 @@ export SDMC="ruta/a/sdmc/3ds/SparkingComet"
 # 1. Verificar tu imagen ISO USA SLUS-21678
 python3 tools/cooker.py verify-iso "$ISO"
 
-# 2. Cocinar modelos, texturas, props 3D, simulación, video, SFX, voces y BGM
-#    (añade --full-roster para los 161 luchadores + 35 escenarios + 84 BGM)
-python3 tools/cooker.py cook-all --iso "$ISO" --out "$SDMC"
+# 2. Cocinar los 35 escenarios, 161 luchadores, 44 props 3D, simulación, video intro, SFX, voces y BGM
+python3 tools/cooker.py cook-all "$ISO" --out "$SDMC" --full-roster
 ```
-
-> [!TIP]
-> Para una prueba rápida de un solo escenario, usa `python3 tools/cooker.py cook-slice "$ISO" --out "$SDMC" --stage 0 --fighters 0,1,2` junto con `cook-sim-slice`.
 
 3. Comprueba que la estructura en tu SD quede así:
 

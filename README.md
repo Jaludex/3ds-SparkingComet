@@ -38,7 +38,7 @@ Currently targeting **`v0.3.0`** on `develop` (locked **30 FPS**, `400×240` 2D 
 | **Console** | Old 3DS, Old 3DS XL, 2DS, or any New 3DS/2DS model with [Luma3DS](https://github.com/LumaTeam/Luma3DS) (or **Azahar** emulator for PC testing). |
 | **Game** | Your own disc image of *Dragon Ball Z: Budokai Tenkaichi 3*, USA release (`SLUS-21678`, `.iso`). |
 | **Computer** | **Option A (Recommended):** Linux, Windows, or macOS running the self-contained **SparkingComet-Cooker** desktop bundle (no Python or devkitPro required). **Option B (CLI):** Python 3.10+ and `tex3ds` (included in [devkitPro](https://devkitpro.org/)) in your `PATH`. |
-| **SD card** | At least **100 MB** free for the curated slice (more for the full 161-fighter / 35-stage roster and BGM). |
+| **SD card** | At least **2.1 GiB** free for the full BT3 asset pack (35 stages, 161 fighters, 44 3D props, intro video, voices & BGM). |
 | **Sound** | The file `sdmc:/3ds/dspfirm.cdc`. Run the homebrew app **DSP1** once on your 3DS to dump it (or place it in Azahar's `sdmc/3ds/` folder). |
 
 ## How to Install
@@ -49,7 +49,7 @@ Currently targeting **`v0.3.0`** on `develop` (locked **30 FPS**, `400×240` 2D 
 ### Recommended (Desktop Cooker GUI)
 1. Download the `SparkingComet-Cooker-*` bundle for your OS (plus `3ds-SparkingComet-*-o3ds.3dsx` if using Homebrew Launcher / Azahar) from [Releases](https://github.com/Jaludex/3ds-SparkingComet/releases).
 2. Extract the archive and launch `SparkingComet-Cooker`.
-3. Select your USA `SLUS-21678` `.iso`, point the output folder to your 3DS SD card (or Azahar's `sdmc/`), choose **Curated** or **Full Roster**, and run the cooker (it also builds your custom 3D-banner `.cia` to install with FBI).
+3. Select your USA `SLUS-21678` `.iso`, point the output folder to your 3DS SD card (or Azahar's `sdmc/`), keep **Build personalized 3D-banner .cia** enabled if desired, and run the full cook.
 
 ### Manual CLI (from Source)
 1. Download `3ds-SparkingComet-*-o3ds.3dsx` from [Releases](https://github.com/Jaludex/3ds-SparkingComet/releases) (or build from source with `make 3ds`).
@@ -62,13 +62,9 @@ export SDMC="path/to/sdmc/3ds/SparkingComet"
 # 1. Verify your USA SLUS-21678 ISO image
 python3 tools/cooker.py verify-iso "$ISO"
 
-# 2. Cook all models, textures, 3D props, simulation data, video, SFX, voices & BGM
-#    (add --full-roster for all 161 fighters + 35 stages + 84 BGM tracks)
-python3 tools/cooker.py cook-all --iso "$ISO" --out "$SDMC"
+# 2. Cook all 35 stages, 161 fighters, 44 3D props, simulation data, intro video, SFX, voices & BGM
+python3 tools/cooker.py cook-all "$ISO" --out "$SDMC" --full-roster
 ```
-
-> [!TIP]
-> For a quick single-stage test, use `python3 tools/cooker.py cook-slice "$ISO" --out "$SDMC" --stage 0 --fighters 0,1,2` alongside `cook-sim-slice`.
 
 3. Verify your SD card layout looks like this:
 
