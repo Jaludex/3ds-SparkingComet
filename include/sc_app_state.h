@@ -112,6 +112,8 @@ extern void *BtlObj_Get(int32_t obj_id);
 extern const uint8_t *BtlObj_GetNode(void *obj, int32_t node);
 extern int32_t BtlObj_IsNodeShown(void *obj, int32_t node);
 extern int32_t BtlObj_GetSubState(void *obj);
+extern int32_t BtlObjFlash_GetColor(void *obj, float *color, float *alpha);
+extern int32_t BtlObjFade_Get(void *obj, float *out);
 extern int32_t BtlCharApi_GetCostume(int32_t obj_id);
 extern int32_t BtlStage_GetId(void);
 extern int32_t BtlStage_IsReady(void);
