@@ -836,35 +836,15 @@ typedef struct ScMenuBotBtn {
     int primary; /* 1 = bright BT3 orange/gold selected plate, 0 = bright BT3 sky-blue/white plate */
 } ScMenuBotBtn;
 
-static int g_title_tour_shortcut = 0;
-static int g_title_ub_shortcut = 0;
 static int g_menu_visuals_high = 0;
-
-void sc_input_set_title_shortcuts(int tour_enabled, int ub_enabled) {
-    g_title_tour_shortcut = tour_enabled ? 1 : 0;
-    g_title_ub_shortcut = ub_enabled ? 1 : 0;
-}
 
 void sc_input_set_visuals_mode_label(int high_visuals) {
     g_menu_visuals_high = high_visuals ? 1 : 0;
 }
 
 static uint32_t get_menu_bottom_buttons(ScMenuBottomScreen screen, const ScMenuBotBtn **out_btns) {
-    static const ScMenuBotBtn k_title_solo[1] = {
+    static const ScMenuBotBtn k_title[1] = {
         { 40u, 96u, 240u, 58u, SC_PS2_START, "PRESS START / TOUCH", "START", 1 },
-    };
-    static const ScMenuBotBtn k_title_tour[2] = {
-        { 40u,  80u, 240u, 52u, SC_PS2_START, "DUEL (PRESS START)", "START", 1 },
-        { 40u, 144u, 240u, 46u, 0u,           "WORLD TOURNAMENT",   "TAP",   0 },
-    };
-    static const ScMenuBotBtn k_title_ub[2] = {
-        { 40u,  80u, 240u, 52u, SC_PS2_START, "DUEL (PRESS START)",     "START", 1 },
-        { 40u, 144u, 240u, 46u, 0u,           "ULTIMATE BATTLE / M100", "TAP",   0 },
-    };
-    static const ScMenuBotBtn k_title_both[3] = {
-        { 40u,  42u, 240u, 44u, SC_PS2_START, "DUEL (PRESS START)",     "START", 1 },
-        { 40u,  98u, 240u, 44u, 0u,           "WORLD TOURNAMENT",       "TAP",   0 },
-        { 40u, 154u, 240u, 44u, 0u,           "ULTIMATE BATTLE / M100", "TAP",   0 },
     };
     static ScMenuBotBtn k_duel[4] = {
         {  20u,  38u, 134u, 48u, SC_PS2_CROSS,    "CONFIRM",        "A",      1 },
@@ -890,26 +870,17 @@ static uint32_t get_menu_bottom_buttons(ScMenuBottomScreen screen, const ScMenuB
         { 166u,  66u, 134u, 56u, SC_PS2_TRIANGLE, "BACK",    "B", 0 },
         {  60u, 134u, 200u, 50u, SC_PS2_START,    "RESUME BATTLE", "START", 1 },
     };
+    static const ScMenuBotBtn k_main[2] = {
+        {  20u, 88u, 134u, 62u, SC_PS2_CROSS,    "CONFIRM", "A", 1 },
+        { 166u, 88u, 134u, 62u, SC_PS2_TRIANGLE, "BACK",    "B", 0 },
+    };
     static const ScMenuBotBtn k_demo[1] = {
         { 36u, 86u, 248u, 64u, SC_PS2_START, "RETURN TO TITLE", "ANY BUTTON", 1 },
     };
 
     switch (screen) {
-    case SC_MENU_BOT_TITLE:
-        if (g_title_tour_shortcut && g_title_ub_shortcut) {
-            *out_btns = k_title_both;
-            return 3u;
-        }
-        if (g_title_tour_shortcut) {
-            *out_btns = k_title_tour;
-            return 2u;
-        }
-        if (g_title_ub_shortcut) {
-            *out_btns = k_title_ub;
-            return 2u;
-        }
-        *out_btns = k_title_solo;
-        return 1u;
+    case SC_MENU_BOT_TITLE:   *out_btns = k_title;   return 1u;
+    case SC_MENU_BOT_MAIN:    *out_btns = k_main;    return 2u;
     case SC_MENU_BOT_DUEL:    *out_btns = k_duel;    return 4u;
     case SC_MENU_BOT_CHARSEL: *out_btns = k_charsel; return 2u;
     case SC_MENU_BOT_TOUR:    *out_btns = k_charsel; return 2u;
@@ -930,9 +901,8 @@ uint32_t sc_input_menu_touch_ps2_mask(ScMenuBottomScreen screen,
     if (!touch_active || screen == SC_MENU_BOT_NONE) {
         return 0u;
     }
-    /* On Port Splash, Demo, and Title (without shortcuts), tapping anywhere activates the main prompt/skip. */
-    if ((screen == SC_MENU_BOT_TITLE && !g_title_tour_shortcut && !g_title_ub_shortcut) ||
-        screen == SC_MENU_BOT_PORT_INFO || screen == SC_MENU_BOT_DEMO) {
+    /* On Title, Port Splash, and Demo, tapping anywhere activates the main prompt/skip. */
+    if (screen == SC_MENU_BOT_TITLE || screen == SC_MENU_BOT_PORT_INFO || screen == SC_MENU_BOT_DEMO) {
         if (out_btn_mask != NULL) *out_btn_mask = 1u;
         return SC_PS2_START;
     }
@@ -1242,7 +1212,8 @@ void sc_input_draw_menu_bottom(ScMenuBottomScreen screen, uint32_t pressed_btn_m
             fill_rect_bottom(fb, fmt, 0u, 0u, SC_BOTTOM_SCREEN_W, 1u, 0xFFF0A0u);
 
             const char *title = "DUEL MENU";
-            if (screen == SC_MENU_BOT_CHARSEL)      title = "FIGHTER & STAGE SELECT";
+            if (screen == SC_MENU_BOT_MAIN)         title = "MAIN MENU";
+            else if (screen == SC_MENU_BOT_CHARSEL) title = "FIGHTER & STAGE SELECT";
             else if (screen == SC_MENU_BOT_TOUR)    title = "WORLD TOURNAMENT";
             else if (screen == SC_MENU_BOT_UB)      title = "ULTIMATE BATTLE";
             else if (screen == SC_MENU_BOT_LOADING) title = "NOW LOADING...";
@@ -1254,7 +1225,9 @@ void sc_input_draw_menu_bottom(ScMenuBottomScreen screen, uint32_t pressed_btn_m
             fill_rect_bottom(fb, fmt, 0u, 214u, SC_BOTTOM_SCREEN_W, 26u, 0x0A1E4Cu);
             fill_rect_bottom(fb, fmt, 0u, 214u, SC_BOTTOM_SCREEN_W, 2u, 0x62B8FCu);
             const char *hint = "D-PAD / C-PAD: MOVE   A: OK   B: BACK";
-            if (screen == SC_MENU_BOT_LOADING) {
+            if (screen == SC_MENU_BOT_MAIN) {
+                hint = "D-PAD / C-PAD: SELECT   A: ENTER   B: TITLE";
+            } else if (screen == SC_MENU_BOT_LOADING) {
                 hint = "Y:ATK  X:KI  B:DSH  A:GRD  L:CHG  R:UP";
             } else if (screen == SC_MENU_BOT_PAUSE) {
                 hint = "D-PAD: MOVE   A: OK   B: BACK   START: RESUME";

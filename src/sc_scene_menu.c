@@ -48,6 +48,8 @@ static int menu_pad_hook(int32_t socket, uint8_t data[18]) {
         bot_scr = SC_MENU_BOT_PORT_INFO;
     } else if (cur_mode == 1) {
         bot_scr = g_sc_title_copyright_phase ? SC_MENU_BOT_PORT_INFO : SC_MENU_BOT_TITLE;
+    } else if (cur_mode == 4) {
+        bot_scr = SC_MENU_BOT_MAIN;
     } else if (cur_mode == 33 || cur_mode == 35) {
         bot_scr = SC_MENU_BOT_TOUR;
     } else if (cur_mode == 34 || cur_mode == 39 || cur_mode == 40 ||
@@ -79,18 +81,6 @@ static int menu_pad_hook(int32_t socket, uint8_t data[18]) {
         g_prev_duel_fx_touch = 0u;
     }
     sc_input_draw_menu_bottom(bot_scr, touch_btn, force_bot_redraw);
-
-    /* Temporary Title Screen bottom-touch entry into World Tournament while MainMenu (mode 4) is disabled. */
-    if (bot_scr == SC_MENU_BOT_TITLE && !Sc_MenuModeEnabled(4) && (touch_btn & (1u << 1)) != 0u) {
-        g_sc_app.title_shortcut_mode = 33;
-        longjmp(g_sc_app.menu_exit_jmp, 1);
-    }
-
-    /* Temporary Title bottom-touch jump into Ultimate Battle until MainMenu (mode 4) is linked. */
-    if (cur_mode == 1 && !g_sc_title_copyright_phase && !Sc_MenuModeEnabled(4) && (touch_btn & (1u << 2)) != 0u) {
-        g_sc_app.title_shortcut_mode = 13;
-        longjmp(g_sc_app.menu_exit_jmp, 1);
-    }
 
     /* Natural Nintendo 3DS menu controls -> PS2 BT3 menu buttons:
      * D-Pad / Circle Pad = cursor, A = Cross (confirm), B = Triangle (back/cancel),
@@ -524,7 +514,6 @@ void sc_scene_game_loop_run(void) {
     sc_menu_bridge_sync_unlocks(SC_BASE_SD_DIR, &unlocked_fighters, &unlocked_stages);
     (void)sc_menu_bridge_load_save(SC_BASE_SD_DIR);
     apply_visuals_profile();
-    sc_input_set_title_shortcuts(!Sc_MenuModeEnabled(4), !Sc_MenuModeEnabled(4));
     sc_menu_bridge_set_boot_mode(1); /* Boot: FirstRun (6 logos + Opening Movie) -> Title Screen (mode 1). */
     int has_boot_sequence = 0;
     {
@@ -603,11 +592,10 @@ void sc_scene_game_loop_run(void) {
             break;
         }
         g_sc_app.uds_lobby_requested = 0;
-        g_sc_app.title_shortcut_mode = 0;
         if (setjmp(g_sc_app.menu_exit_jmp) != 0) {
             /* Mirror Progress_Main epilogue (Snd_UnloadBank(2) + gMenuArc0..11 free) before UDS or exit. */
             sc_menu_bridge_cleanup_progress_abort();
-            if (!g_sc_app.uds_lobby_requested && g_sc_app.title_shortcut_mode == 0) {
+            if (!g_sc_app.uds_lobby_requested) {
                 sc_menu_gfx_set_active(0);
                 sc_menu_gfx_clear_cache();
                 sc_bt3_set_menu_frame_hook(NULL);
@@ -630,12 +618,6 @@ void sc_scene_game_loop_run(void) {
 
         if (!aptMainLoop() || g_sc_app.menu_user_quit) {
             break;
-        }
-        if (g_sc_app.title_shortcut_mode != 0) {
-            int32_t next_mode = g_sc_app.title_shortcut_mode;
-            g_sc_app.title_shortcut_mode = 0;
-            sc_menu_bridge_set_boot_mode(next_mode);
-            continue;
         }
 
         (void)sc_menu_bridge_save_prefs(SC_BASE_SD_DIR);
