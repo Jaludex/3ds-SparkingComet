@@ -71,11 +71,6 @@ static uint8_t clamp_stick_u8(int val) {
 }
 
 static int chrview_render_frame(void) {
-    if (gChrView != NULL) {
-        /* Enable camera zoom range (3..100) in ChrView_SetupCamera so L/R zoom works on 3DS. */
-        int32_t zoom_on = 1;
-        memcpy((uint8_t *)gChrView + 0x38u, &zoom_on, sizeof(zoom_on));
-    }
     if (!chrview_is_active()) {
         if (g_cv_chara >= 0) {
             chrview_release_fighter();
@@ -257,7 +252,7 @@ static int menu_pad_hook(int32_t socket, uint8_t data[18]) {
     if (k & SC_3DS_KEY_SELECT) held |= SC_PS2_SELECT;
 
     if (chrview_is_active()) {
-        /* 3D Model Viewer: analog Circle Pad (or D-Pad) orbits yaw/pitch; L/R (or C-Stick) zooms. */
+        /* 3D Model Viewer: analog Circle Pad (or D-Pad) orbits yaw/pitch (authentic PS2: no camera zoom). */
         int lx = (int)SC_PS2_STICK_CENTER;
         int ly = (int)SC_PS2_STICK_CENTER;
         if (in3ds.cpad_x < -16 || in3ds.cpad_x > 16 || in3ds.cpad_y < -16 || in3ds.cpad_y > 16) {
@@ -269,15 +264,8 @@ static int menu_pad_hook(int32_t socket, uint8_t data[18]) {
             if (k & SC_3DS_KEY_DUP)    ly = 28;
             if (k & SC_3DS_KEY_DDOWN)  ly = 228;
         }
-        int ry = (int)SC_PS2_STICK_CENTER;
-        if (k & SC_3DS_KEY_L)      ry = 28;  /* Zoom in */
-        else if (k & SC_3DS_KEY_R) ry = 228; /* Zoom out */
-        else if (in3ds.cstick_y < -16 || in3ds.cstick_y > 16) {
-            ry = 128 - ((int)in3ds.cstick_y * 127) / 146;
-        }
         ps2.lx = clamp_stick_u8(lx);
         ps2.ly = clamp_stick_u8(ly);
-        ps2.ry = clamp_stick_u8(ry);
     } else {
         if (in3ds.cpad_x < -45)      held |= SC_PS2_LEFT;
         else if (in3ds.cpad_x > 45)  held |= SC_PS2_RIGHT;

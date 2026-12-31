@@ -1318,7 +1318,7 @@ void sc_input_draw_menu_bottom(ScMenuBottomScreen screen, uint32_t pressed_btn_m
                        screen == SC_MENU_BOT_OPTIONS || screen == SC_MENU_BOT_CHARREF) {
                 hint = "D-PAD / C-PAD: SELECT   A: OK   B: BACK";
             } else if (screen == SC_MENU_BOT_CHRVIEW) {
-                hint = "C-PAD/D-PAD: ROTATE   L/R: ZOOM   B: BACK";
+                hint = "C-PAD / D-PAD: ROTATE   B: BACK";
             } else if (screen == SC_MENU_BOT_LOADING) {
                 hint = "Y:ATK  X:KI  B:DSH  A:GRD  L:CHG  R:UP";
             } else if (screen == SC_MENU_BOT_PAUSE) {
