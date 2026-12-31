@@ -99,6 +99,7 @@ def build_bundle(
         "--hidden-import", "cook_audio",
         "--hidden-import", "cook_scdb",
         "--hidden-import", "cook_cia",
+        "--hidden-import", "cook_video",
         "--hidden-import", "gs_tex",
         "--hidden-import", "vif_mesh",
         "--hidden-import", "PIL",
