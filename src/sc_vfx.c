@@ -7,6 +7,7 @@
 #include "pica_assets.h"
 #include "sc_formats.h"
 #include "sc_menu_gfx.h"
+#include "sc_renderer.h"
 
 #define VFX_MAX_QUADS   512u
 #define VFX_MAX_VERTS   (VFX_MAX_QUADS * 6u)
@@ -129,10 +130,18 @@ void sc_vfx_set_high_visuals(int enabled) {
     g_vfx_high_visuals = enabled ? 1 : 0;
 }
 
+typedef struct ScOtVertex {
+    float px, py, pz, pw;
+    float u, v;
+    uint8_t r, g, b, a;
+} ScOtVertex;
+
 static uint8_t *g_ot_pkt_buf = NULL;
 static ScOtSlot *g_ot_slots = NULL;
 static ScOtPrim *g_ot_heads = NULL;
-static ScStageVertex *g_ot_vbo = NULL;
+static ScOtVertex *g_ot_vbo = NULL;
+static C3D_AttrInfo g_attr_ot;
+static int g_attr_ot_ok = 0;
 static ScOtBatch g_ot_batches[OT_MAX_BATCHES];
 static uint32_t g_ot_nbatches = 0u;
 static uint32_t g_ot_vcount = 0u;
@@ -242,7 +251,14 @@ int sc_vfx_init(void) {
     g_ot_pkt_buf = (uint8_t *)malloc(OT_PRIM_BUF_SZ);
     g_ot_slots = (ScOtSlot *)malloc(OT_SLOT_COUNT * sizeof(ScOtSlot));
     g_ot_heads = (ScOtPrim *)calloc(OT_ENTRY_COUNT, sizeof(ScOtPrim));
-    g_ot_vbo = (ScStageVertex *)linearAlloc(OT_MAX_VERTS * sizeof(ScStageVertex));
+    g_ot_vbo = (ScOtVertex *)linearAlloc(OT_MAX_VERTS * sizeof(ScOtVertex));
+    if (!g_attr_ot_ok) {
+        AttrInfo_Init(&g_attr_ot);
+        AttrInfo_AddLoader(&g_attr_ot, 0, GPU_FLOAT, 4);         /* inpos (px, py, pz, pw) */
+        AttrInfo_AddLoader(&g_attr_ot, 1, GPU_FLOAT, 2);         /* inuv */
+        AttrInfo_AddLoader(&g_attr_ot, 2, GPU_UNSIGNED_BYTE, 4); /* inclr */
+        g_attr_ot_ok = 1;
+    }
     if (!g_ot_pkt_buf || !g_ot_slots || !g_ot_heads || !g_ot_vbo) {
         free(g_ot_pkt_buf); g_ot_pkt_buf = NULL;
         free(g_ot_slots);   g_ot_slots = NULL;
@@ -1049,6 +1065,7 @@ uint32_t sc_vfx_draw_burst(const C3D_Mtx *mvp_world, const C3D_Mtx *view_world, 
     C3D_TexEnvFunc(env, C3D_Both, GPU_MODULATE);
     C3D_AlphaTest(false, GPU_ALWAYS, 0);
     C3D_DepthTest(true, GPU_GEQUAL, GPU_WRITE_ALL);
+    C3D_SetAttrInfo(sc_renderer_stage_attr());
     C3D_AlphaBlend(GPU_BLEND_ADD, GPU_BLEND_ADD,
                    GPU_SRC_ALPHA, GPU_ONE_MINUS_SRC_ALPHA,
                    GPU_SRC_ALPHA, GPU_ONE_MINUS_SRC_ALPHA);
@@ -1348,7 +1365,7 @@ static inline float u32_bits_to_f32(uint32_t bits) {
 
 /* Commutative additive OT triangle bucketing (collapses 60-80 interleaved draw calls to ~6-10). */
 #define OT_ADD_MAX_BUCKETS 32u
-static ScStageVertex g_ot_add_verts[OT_MAX_TRIS_N3DS * 3u];
+static ScOtVertex   g_ot_add_verts[OT_MAX_TRIS_N3DS * 3u];
 static int16_t       g_ot_add_next[OT_MAX_TRIS_N3DS];
 static int16_t       g_ot_add_head[OT_ADD_MAX_BUCKETS];
 static int16_t       g_ot_add_tail[OT_ADD_MAX_BUCKETS];
@@ -1356,7 +1373,7 @@ static C3D_Tex      *g_ot_add_tex[OT_ADD_MAX_BUCKETS];
 static uint32_t      g_ot_add_nbuckets = 0u;
 static uint32_t      g_ot_add_ntris = 0u;
 
-static inline void ot_push_tri_direct(const ScStageVertex *a, const ScStageVertex *b, const ScStageVertex *c,
+static inline void ot_push_tri_direct(const ScOtVertex *a, const ScOtVertex *b, const ScOtVertex *c,
                                       C3D_Tex *tex, uint8_t blend) {
     uint32_t max_verts = g_vfx_high_visuals ? (OT_MAX_TRIS_N3DS * 3u) : (OT_MAX_TRIS_O3DS * 3u);
     if (g_ot_vcount + 3u > max_verts) {
@@ -1380,7 +1397,7 @@ static inline void ot_push_tri_direct(const ScStageVertex *a, const ScStageVerte
     g_ot_batches[g_ot_nbatches - 1u].count += 3u;
 }
 
-static inline void ot_push_tri(const ScStageVertex *a, const ScStageVertex *b, const ScStageVertex *c,
+static inline void ot_push_tri(const ScOtVertex *a, const ScOtVertex *b, const ScOtVertex *c,
                                C3D_Tex *tex, uint8_t blend) {
     /* Fast PS2 screen-pixel off-screen reject (640x448) to save VBO space & GPU fillrate. */
     if ((a->px < -32.0f && b->px < -32.0f && c->px < -32.0f) ||
@@ -1412,7 +1429,7 @@ static inline void ot_push_tri(const ScStageVertex *a, const ScStageVertex *b, c
             }
         }
         int16_t ti = (int16_t)g_ot_add_ntris++;
-        ScStageVertex *dst = &g_ot_add_verts[(uint32_t)ti * 3u];
+        ScOtVertex *dst = &g_ot_add_verts[(uint32_t)ti * 3u];
         dst[0] = *a;
         dst[1] = *b;
         dst[2] = *c;
@@ -1440,7 +1457,7 @@ static void ot_flush_additive_buckets(void) {
         bat->count = 0u;
         bat->blend = OT_BLEND_ADD;
         for (int16_t ti = g_ot_add_head[bi]; ti >= 0 && g_ot_vcount + 3u <= max_verts; ti = g_ot_add_next[ti]) {
-            const ScStageVertex *src = &g_ot_add_verts[(uint32_t)ti * 3u];
+            const ScOtVertex *src = &g_ot_add_verts[(uint32_t)ti * 3u];
             g_ot_vbo[g_ot_vcount++] = src[0];
             g_ot_vbo[g_ot_vcount++] = src[1];
             g_ot_vbo[g_ot_vcount++] = src[2];
@@ -1622,8 +1639,8 @@ static void ot_decode_packet(const ScOtPrim *pkt, uint32_t layer, uint32_t slot)
     uint8_t cur_r = 255u, cur_g = 255u, cur_b = 255u, cur_a = 255u;
     float cur_q = 1.0f;
     float cur_inv_q = 1.0f;
-    float cur_u = 0.0f, cur_v = 0.0f;
-    ScStageVertex verts[16];
+    float cur_s = 0.0f, cur_t = 0.0f;
+    ScOtVertex verts[16];
     uint32_t vcnt = 0u;
     const uint32_t *d32 = (const uint32_t *)(qw + 2);
     uint32_t slot_iz = (slot > 0u && slot < OT_SLOT_COUNT - 1u) ? (((slot - 1u) << 8) + 128u) : 0u;
@@ -1655,15 +1672,8 @@ static void ot_decode_packet(const ScOtPrim *pkt, uint32_t layer, uint32_t slot)
                 break;
             }
             case 0x2u: { /* ST */
-                float s = u32_bits_to_f32(lo);
-                float t = u32_bits_to_f32(hi);
-                if (cur_inv_q == 1.0f) {
-                    cur_u = s;
-                    cur_v = t;
-                } else {
-                    cur_u = s * cur_inv_q;
-                    cur_v = t * cur_inv_q;
-                }
+                cur_s = u32_bits_to_f32(lo);
+                cur_t = u32_bits_to_f32(hi);
                 break;
             }
             case 0x4u: /* XYZF2 */
@@ -1693,7 +1703,12 @@ static void ot_decode_packet(const ScOtPrim *pkt, uint32_t layer, uint32_t slot)
                         if (pz < g_ot_z_min) pz = g_ot_z_min;
                         if (pz > g_ot_z_max) pz = g_ot_z_max;
                     }
-                    verts[vcnt++] = (ScStageVertex){ px, py, pz, cur_u, cur_v, cur_r, cur_g, cur_b, cur_a };
+                    /* Defer ST / Q division until vertex emit so ST-before-RGBAQ REGLIST packets use this vertex's Q,
+                     * and pass pw = (1/Q) - 1.0 for PICA200 perspective-correct beam UV interpolation. */
+                    float u = (cur_inv_q == 1.0f) ? cur_s : (cur_s * cur_inv_q);
+                    float v = (cur_inv_q == 1.0f) ? cur_t : (cur_t * cur_inv_q);
+                    float pw = (cur_inv_q >= 0.05f && cur_inv_q <= 200.0f) ? (cur_inv_q - 1.0f) : 0.0f;
+                    verts[vcnt++] = (ScOtVertex){ px, py, pz, pw, u, v, cur_r, cur_g, cur_b, cur_a };
                 }
                 break;
             default:
@@ -1755,10 +1770,10 @@ static void ot_decode_packet(const ScOtPrim *pkt, uint32_t layer, uint32_t slot)
         }
     } else if (ptype == 6u) { /* SPRITE (2 corners -> axis-aligned quad) */
         for (uint32_t k = 0u; k + 1u < vcnt; k += 2u) {
-            ScStageVertex v0 = verts[k];
-            ScStageVertex v2 = verts[k + 1u];
-            ScStageVertex v1 = v2; v1.py = v0.py; v1.v = v0.v;
-            ScStageVertex v3 = v2; v3.px = v0.px; v3.u = v0.u;
+            ScOtVertex v0 = verts[k];
+            ScOtVertex v2 = verts[k + 1u];
+            ScOtVertex v1 = v2; v1.py = v0.py; v1.v = v0.v;
+            ScOtVertex v3 = v2; v3.px = v0.px; v3.u = v0.u;
             ot_push_tri(&v0, &v1, &v2, tex, blend);
             ot_push_tri(&v0, &v2, &v3, tex, blend);
         }
@@ -1944,10 +1959,10 @@ uint32_t sc_vfx_draw_ot(const C3D_Mtx *ortho, int u_mvp_loc) {
             if (!depth_mapped) {
                 ot_init_depth_mapping(ortho);
             }
-            ScStageVertex q0 = {   0.0f,   0.0f, g_ot_z_front, 0.0f, 0.0f, wr, wg, wb, 255u };
-            ScStageVertex q1 = { 512.0f,   0.0f, g_ot_z_front, 0.0f, 0.0f, wr, wg, wb, 255u };
-            ScStageVertex q2 = { 512.0f, 448.0f, g_ot_z_front, 0.0f, 0.0f, wr, wg, wb, 255u };
-            ScStageVertex q3 = {   0.0f, 448.0f, g_ot_z_front, 0.0f, 0.0f, wr, wg, wb, 255u };
+            ScOtVertex q0 = {   0.0f,   0.0f, g_ot_z_front, 0.0f, 0.0f, 0.0f, wr, wg, wb, 255u };
+            ScOtVertex q1 = { 512.0f,   0.0f, g_ot_z_front, 0.0f, 0.0f, 0.0f, wr, wg, wb, 255u };
+            ScOtVertex q2 = { 512.0f, 448.0f, g_ot_z_front, 0.0f, 0.0f, 0.0f, wr, wg, wb, 255u };
+            ScOtVertex q3 = {   0.0f, 448.0f, g_ot_z_front, 0.0f, 0.0f, 0.0f, wr, wg, wb, 255u };
             ot_push_tri(&q0, &q1, &q2, NULL, OT_BLEND_MUL);
             ot_push_tri(&q0, &q2, &q3, NULL, OT_BLEND_MUL);
         }
@@ -1960,16 +1975,17 @@ uint32_t sc_vfx_draw_ot(const C3D_Mtx *ortho, int u_mvp_loc) {
         return 0u;
     }
 
-    GSPGPU_FlushDataCache(g_ot_vbo, g_ot_vcount * sizeof(ScStageVertex));
+    GSPGPU_FlushDataCache(g_ot_vbo, g_ot_vcount * sizeof(ScOtVertex));
 
     C3D_FVUnifMtx4x4(GPU_VERTEX_SHADER, u_mvp_loc, ortho);
     C3D_DepthTest(true, GPU_GEQUAL, GPU_WRITE_COLOR);
     C3D_AlphaTest(false, GPU_ALWAYS, 0);
     C3D_CullFace(GPU_CULL_NONE);
 
+    C3D_SetAttrInfo(&g_attr_ot);
     C3D_BufInfo *buf = C3D_GetBufInfo();
     BufInfo_Init(buf);
-    BufInfo_Add(buf, g_ot_vbo, sizeof(ScStageVertex), 3, 0x210);
+    BufInfo_Add(buf, g_ot_vbo, sizeof(ScOtVertex), 3, 0x210);
 
     C3D_Tex *bound_tex = (C3D_Tex *)1; /* sentinel */
     uint8_t cur_blend = 0xFFu;
@@ -2020,6 +2036,7 @@ uint32_t sc_vfx_draw_ot(const C3D_Mtx *ortho, int u_mvp_loc) {
                    GPU_SRC_ALPHA, GPU_ONE_MINUS_SRC_ALPHA,
                    GPU_SRC_ALPHA, GPU_ONE_MINUS_SRC_ALPHA);
     C3D_DepthTest(true, GPU_GEQUAL, GPU_WRITE_ALL);
+    C3D_SetAttrInfo(sc_renderer_stage_attr());
 
     g_vfx_stats.ot_dec_us = (uint32_t)(((svcGetSystemTick() - t1) * 1000u) / 268112u);
     return g_ot_vcount / 3u;
