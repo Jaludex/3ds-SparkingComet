@@ -786,6 +786,64 @@ def cook_vfx_assets(
     return {"total_bytes": total_bytes, "tex_count": len(meta)}
 
 
+def cook_btl_objects(
+    iso_path: pathlib.Path | None,
+    out_dir: pathlib.Path,
+    extracted_dir: pathlib.Path | None = None,
+    force: bool = False,
+    obj_ids: list[int] | tuple[int, ...] | range = range(0x100, 0x12C),
+    vram_budget_bytes: int = 256 * 1024,
+) -> dict[str, int]:
+    """Cook auxiliary BTL_FILE_OBJECT 3D props (0x0D1C..0x0D47) to btlobj_XXX.scmdl/.sctex."""
+    out_dir.mkdir(parents=True, exist_ok=True)
+    cooked_count = 0
+    total_geo_bytes = 0
+    total_tex_bytes = 0
+    worst_tex_bytes = 0
+    with cooker.DiscReader(iso_path, extracted_dir=extracted_dir, force=force) as reader:
+        for obj_id in obj_ids:
+            fid = 0xC1C + int(obj_id)
+            try:
+                pak_data, _ = reader.read_file_id(fid)
+                if len(pak_data) < 64:
+                    continue
+                spans = cooker.parse_pak(pak_data)
+                if len(spans) <= 11 or spans[2][1] == 0 or spans[11][1] == 0:
+                    continue
+                pmdl = pak_data[spans[2][0] : spans[2][0] + spans[2][1]]
+                tex_bytes = pak_data[spans[11][0] : spans[11][0] + spans[11][1]]
+                model = vif_mesh.parse_fighter_pmdl(pmdl, tex_bytes)
+                if not model.chunks:
+                    continue
+            except Exception:
+                continue
+            geo_blob = cook_scmd(model)
+            tex_list = prune_unused_textures(model.textures, model.chunks)
+            tex_blob, tmeta = cook_sctx(
+                tex_list, max_w=128, max_h=128, vram_budget_bytes=vram_budget_bytes
+            )
+            stem = f"btlobj_{int(obj_id):03x}"
+            (out_dir / f"{stem}.scmdl").write_bytes(geo_blob)
+            (out_dir / f"{stem}.sctex").write_bytes(tex_blob)
+            t_bytes = sum(sz for _, _, _, sz in tmeta)
+            cooked_count += 1
+            total_geo_bytes += len(geo_blob)
+            total_tex_bytes += t_bytes
+            if t_bytes > worst_tex_bytes:
+                worst_tex_bytes = t_bytes
+    print(
+        f"Cooked {cooked_count} auxiliary BtlObj props: "
+        f"geo={total_geo_bytes // 1024} KiB, tex={total_tex_bytes // 1024} KiB, "
+        f"worst_vram={worst_tex_bytes // 1024} KiB"
+    )
+    return {
+        "cooked_count": cooked_count,
+        "total_geo_bytes": total_geo_bytes,
+        "total_tex_bytes": total_tex_bytes,
+        "worst_tex_bytes": worst_tex_bytes,
+    }
+
+
 def cook_vertical_slice(
     iso_path: pathlib.Path,
     out_dir: pathlib.Path,

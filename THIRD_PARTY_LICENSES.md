@@ -10,6 +10,7 @@
 | [`z3xox/Tenkaichi3Decomp`](https://github.com/z3xox/Tenkaichi3Decomp) | **AGPL-3.0-only** | Reference native PC port (MIT up to commit `06e4671`, AGPL-3.0-only thereafter). Imported files under `third_party/bt3/src/{sys,battle}/`, `third_party/bt3/include/`, `third_party/bt3/port/` (portable VU0 softfloat math + `mathf_pc.c`), and `third_party/bt3/data/` (value-free `.space`/`.zero`/`.long` skeleton table shapes with zero copyrighted disc bytes and zero `DBZP.BIN`/menu/movie/memcard code) remain under AGPL-3.0-only. |
 | [`libctru`](https://github.com/devkitPro/libctru) & [`citro3d`](https://github.com/devkitPro/citro3d) (devkitPro) | **zlib License** | Nintendo 3DS system and PICA200 graphics libraries linked into `.3dsx` / `.cia` builds. |
 | `pycgfx` (`third_party/pycgfx/`) | **MIT License** | Copyright (c) 2025 Floogle. Vendored Python CGFX/BMD builder used by `tools/cook_cia.py` to generate 3D HOME Menu `.cia` banners offline and packaged by `tools/package_cooker.py`. |
+| `FFmpeg` (via `imageio-ffmpeg`) | **LGPL v2.1+ / GPL v2+** | Static `ffmpeg` binary packaged into desktop `SparkingComet-Cooker` release bundles (`tools/package_cooker.py`) to decode PS2 `.PSS`/`.ADX` intro video into `intro.scvid` offline. |
 | `newlib` & `libgcc` (`devkitARM`) | **Permissive (BSD / Red Hat / PD)** + **GCC Runtime Library Exception 3.1** | C standard library and compiler runtime linked into 3DS executables. |
 | Python 3 Standard Library | **PSF License** | Used exclusively by the offline host asset cooker (`tools/cooker.py`). |
 

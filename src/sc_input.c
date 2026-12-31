@@ -836,35 +836,15 @@ typedef struct ScMenuBotBtn {
     int primary; /* 1 = bright BT3 orange/gold selected plate, 0 = bright BT3 sky-blue/white plate */
 } ScMenuBotBtn;
 
-static int g_title_tour_shortcut = 0;
-static int g_title_ub_shortcut = 0;
 static int g_menu_visuals_high = 0;
-
-void sc_input_set_title_shortcuts(int tour_enabled, int ub_enabled) {
-    g_title_tour_shortcut = tour_enabled ? 1 : 0;
-    g_title_ub_shortcut = ub_enabled ? 1 : 0;
-}
 
 void sc_input_set_visuals_mode_label(int high_visuals) {
     g_menu_visuals_high = high_visuals ? 1 : 0;
 }
 
 static uint32_t get_menu_bottom_buttons(ScMenuBottomScreen screen, const ScMenuBotBtn **out_btns) {
-    static const ScMenuBotBtn k_title_solo[1] = {
+    static const ScMenuBotBtn k_title[1] = {
         { 40u, 96u, 240u, 58u, SC_PS2_START, "PRESS START / TOUCH", "START", 1 },
-    };
-    static const ScMenuBotBtn k_title_tour[2] = {
-        { 40u,  80u, 240u, 52u, SC_PS2_START, "DUEL (PRESS START)", "START", 1 },
-        { 40u, 144u, 240u, 46u, 0u,           "WORLD TOURNAMENT",   "TAP",   0 },
-    };
-    static const ScMenuBotBtn k_title_ub[2] = {
-        { 40u,  80u, 240u, 52u, SC_PS2_START, "DUEL (PRESS START)",     "START", 1 },
-        { 40u, 144u, 240u, 46u, 0u,           "ULTIMATE BATTLE / M100", "TAP",   0 },
-    };
-    static const ScMenuBotBtn k_title_both[3] = {
-        { 40u,  42u, 240u, 44u, SC_PS2_START, "DUEL (PRESS START)",     "START", 1 },
-        { 40u,  98u, 240u, 44u, 0u,           "WORLD TOURNAMENT",       "TAP",   0 },
-        { 40u, 154u, 240u, 44u, 0u,           "ULTIMATE BATTLE / M100", "TAP",   0 },
     };
     static ScMenuBotBtn k_duel[4] = {
         {  20u,  38u, 134u, 48u, SC_PS2_CROSS,    "CONFIRM",        "A",      1 },
@@ -890,26 +870,17 @@ static uint32_t get_menu_bottom_buttons(ScMenuBottomScreen screen, const ScMenuB
         { 166u,  66u, 134u, 56u, SC_PS2_TRIANGLE, "BACK",    "B", 0 },
         {  60u, 134u, 200u, 50u, SC_PS2_START,    "RESUME BATTLE", "START", 1 },
     };
+    static const ScMenuBotBtn k_main[2] = {
+        {  20u, 88u, 134u, 62u, SC_PS2_CROSS,    "CONFIRM", "A", 1 },
+        { 166u, 88u, 134u, 62u, SC_PS2_TRIANGLE, "BACK",    "B", 0 },
+    };
     static const ScMenuBotBtn k_demo[1] = {
         { 36u, 86u, 248u, 64u, SC_PS2_START, "RETURN TO TITLE", "ANY BUTTON", 1 },
     };
 
     switch (screen) {
-    case SC_MENU_BOT_TITLE:
-        if (g_title_tour_shortcut && g_title_ub_shortcut) {
-            *out_btns = k_title_both;
-            return 3u;
-        }
-        if (g_title_tour_shortcut) {
-            *out_btns = k_title_tour;
-            return 2u;
-        }
-        if (g_title_ub_shortcut) {
-            *out_btns = k_title_ub;
-            return 2u;
-        }
-        *out_btns = k_title_solo;
-        return 1u;
+    case SC_MENU_BOT_TITLE:   *out_btns = k_title;   return 1u;
+    case SC_MENU_BOT_MAIN:    *out_btns = k_main;    return 2u;
     case SC_MENU_BOT_DUEL:    *out_btns = k_duel;    return 4u;
     case SC_MENU_BOT_CHARSEL: *out_btns = k_charsel; return 2u;
     case SC_MENU_BOT_TOUR:    *out_btns = k_charsel; return 2u;
@@ -930,9 +901,8 @@ uint32_t sc_input_menu_touch_ps2_mask(ScMenuBottomScreen screen,
     if (!touch_active || screen == SC_MENU_BOT_NONE) {
         return 0u;
     }
-    /* On Port Splash, Demo, and Title (without shortcuts), tapping anywhere activates the main prompt/skip. */
-    if ((screen == SC_MENU_BOT_TITLE && !g_title_tour_shortcut && !g_title_ub_shortcut) ||
-        screen == SC_MENU_BOT_PORT_INFO || screen == SC_MENU_BOT_DEMO) {
+    /* On Title, Port Splash, and Demo, tapping anywhere activates the main prompt/skip. */
+    if (screen == SC_MENU_BOT_TITLE || screen == SC_MENU_BOT_PORT_INFO || screen == SC_MENU_BOT_DEMO) {
         if (out_btn_mask != NULL) *out_btn_mask = 1u;
         return SC_PS2_START;
     }
@@ -1197,7 +1167,10 @@ void sc_input_draw_menu_bottom(ScMenuBottomScreen screen, uint32_t pressed_btn_m
             /* Subtle divider */
             fill_rect_bottom(fb, fmt, 56u, 126u, 208u, 1u, 0x2A4878u);
 
-            draw_centered_text(fb, fmt, 0u, 320u, 134u, "VERSION  V0.2.0-DEV", 0xFFFFFFu, 0x050C20u, 1);
+#ifndef SC_APP_VERSION
+#define SC_APP_VERSION "0.3.0-DEV"
+#endif
+            draw_centered_text(fb, fmt, 0u, 320u, 134u, "VERSION  V" SC_APP_VERSION, 0xFFFFFFu, 0x050C20u, 1);
             draw_centered_text(fb, fmt, 0u, 320u, 150u, "AUTHORS: JALUDEX & KIWIEZZZ", 0xFFD470u, 0x050C20u, 1);
             draw_centered_text(fb, fmt, 0u, 320u, 168u, "BASED ON BT3-DECOMPILED", 0x9CB4D8u, 0x050C20u, 1);
             draw_centered_text(fb, fmt, 0u, 320u, 180u, "& TENKAICHI3DECOMP", 0x9CB4D8u, 0x050C20u, 1);
@@ -1239,7 +1212,8 @@ void sc_input_draw_menu_bottom(ScMenuBottomScreen screen, uint32_t pressed_btn_m
             fill_rect_bottom(fb, fmt, 0u, 0u, SC_BOTTOM_SCREEN_W, 1u, 0xFFF0A0u);
 
             const char *title = "DUEL MENU";
-            if (screen == SC_MENU_BOT_CHARSEL)      title = "FIGHTER & STAGE SELECT";
+            if (screen == SC_MENU_BOT_MAIN)         title = "MAIN MENU";
+            else if (screen == SC_MENU_BOT_CHARSEL) title = "FIGHTER & STAGE SELECT";
             else if (screen == SC_MENU_BOT_TOUR)    title = "WORLD TOURNAMENT";
             else if (screen == SC_MENU_BOT_UB)      title = "ULTIMATE BATTLE";
             else if (screen == SC_MENU_BOT_LOADING) title = "NOW LOADING...";
@@ -1251,7 +1225,9 @@ void sc_input_draw_menu_bottom(ScMenuBottomScreen screen, uint32_t pressed_btn_m
             fill_rect_bottom(fb, fmt, 0u, 214u, SC_BOTTOM_SCREEN_W, 26u, 0x0A1E4Cu);
             fill_rect_bottom(fb, fmt, 0u, 214u, SC_BOTTOM_SCREEN_W, 2u, 0x62B8FCu);
             const char *hint = "D-PAD / C-PAD: MOVE   A: OK   B: BACK";
-            if (screen == SC_MENU_BOT_LOADING) {
+            if (screen == SC_MENU_BOT_MAIN) {
+                hint = "D-PAD / C-PAD: SELECT   A: ENTER   B: TITLE";
+            } else if (screen == SC_MENU_BOT_LOADING) {
                 hint = "Y:ATK  X:KI  B:DSH  A:GRD  L:CHG  R:UP";
             } else if (screen == SC_MENU_BOT_PAUSE) {
                 hint = "D-PAD: MOVE   A: OK   B: BACK   START: RESUME";
@@ -1397,43 +1373,41 @@ void sc_input_draw_uds_lobby(const ScUdsLobbyView *view) {
     fill_rect_bottom(fb, fmt, 0u, 24u, SC_BOTTOM_SCREEN_W, 2u, 0x0A1C44u);
     draw_centered_text(fb, fmt, 0u, 320u, 8u, "LOCAL WIRELESS (NWM:UDS 2P)", 0xFFFFFFu, 0x4A1C00u, 1);
 
-    /* Info bar: Fighter + Stage */
-    fill_rect_bottom(fb, fmt, 12u, 32u, 296u, 34u, 0x0C2458u);
+    /* Sub-banner explaining authentic BT3 CharSel flow */
+    fill_rect_bottom(fb, fmt, 12u, 32u, 296u, 32u, 0x0C2458u);
     fill_rect_bottom(fb, fmt, 12u, 32u, 296u, 1u, 0x7AC8FFu);
-    fill_rect_bottom(fb, fmt, 12u, 65u, 296u, 1u, 0x7AC8FFu);
-    char line_buf[64];
-    snprintf(line_buf, sizeof(line_buf), "FIGHTER (L/R): %s", view->fighter_name ? view->fighter_name : "Goku");
-    draw_text_bottom(fb, fmt, 20u, 38u, line_buf, 0xFFE870u, 1u);
-    snprintf(line_buf, sizeof(line_buf), "STAGE   (X/Y): %s", view->stage_name ? view->stage_name : "Wasteland");
-    draw_text_bottom(fb, fmt, 20u, 52u, line_buf, 0xC8E8FFu, 1u);
+    fill_rect_bottom(fb, fmt, 12u, 63u, 296u, 1u, 0x7AC8FFu);
+    draw_centered_text(fb, fmt, 12u, 296u, 38u,
+                       view->mode == 3 ? "SYNCING AUTHENTIC CHARSEL PICKS" : "CONNECT 3DS THEN PICK IN CHARSEL",
+                       0xFFE870u, 0x051028u, 1);
+    draw_centered_text(fb, fmt, 12u, 296u, 51u,
+                       "HOST: P1 + STAGE   CLIENT: P2",
+                       0xC8E8FFu, 0x051028u, 1);
 
+    char line_buf[64];
     if (view->mode == 0) {
         /* Role selection: Host vs Find Nearby */
-        ScMenuBotBtn b_host = { 24u,  80u, 272u, 42u, 0u, "HOST ROOM (P1)",     "A / TOUCH", view->cursor == 0 ? 1 : 0 };
-        ScMenuBotBtn b_join = { 24u, 130u, 272u, 42u, 0u, "FIND NEARBY 3DS",    "A / TOUCH", view->cursor == 1 ? 1 : 0 };
+        ScMenuBotBtn b_host = { 24u,  78u, 272u, 44u, 0u, "HOST ROOM (P1)",  "A / TOUCH", view->cursor == 0 ? 1 : 0 };
+        ScMenuBotBtn b_join = { 24u, 130u, 272u, 44u, 0u, "FIND NEARBY 3DS", "A / TOUCH", view->cursor == 1 ? 1 : 0 };
         draw_bt3_menu_pill(fb, fmt, &b_host, 0);
         draw_bt3_menu_pill(fb, fmt, &b_join, 0);
     } else if (view->mode == 1) {
-        /* Hosting room */
-        fill_rect_bottom(fb, fmt, 20u, 78u, 280u, 88u, 0x0B204Eu);
-        fill_rect_bottom(fb, fmt, 20u, 78u, 280u, 2u, view->can_start ? 0xFFE058u : 0x58B4FFu);
-        draw_centered_text(fb, fmt, 20u, 280u, 94u,
-                           view->can_start ? "NEARBY 3DS CONNECTED!" : "WAITING FOR NEARBY 3DS...",
-                           view->can_start ? 0x80FF98u : 0xFFE870u, 0x051028u, 1);
-        draw_centered_text(fb, fmt, 20u, 280u, 114u,
-                           view->can_start ? "PRESS A TO START 2P MATCH" : "OPEN SPARKING COMET ON 2ND 3DS",
-                           0xFFFFFFu, 0x051028u, 1);
-        draw_centered_text(fb, fmt, 20u, 280u, 136u, "FULL-SCREEN VIEW PER CONSOLE", 0x9AD4FFu, 0x051028u, 1);
+        /* Hosting room, waiting for peer to connect before entering authentic CharSel */
+        fill_rect_bottom(fb, fmt, 20u, 76u, 280u, 94u, 0x0B204Eu);
+        fill_rect_bottom(fb, fmt, 20u, 76u, 280u, 2u, 0x58B4FFu);
+        draw_centered_text(fb, fmt, 20u, 280u, 94u, "WAITING FOR NEARBY 3DS...", 0xFFE870u, 0x051028u, 1);
+        draw_centered_text(fb, fmt, 20u, 280u, 114u, "OPEN LOCAL WIRELESS ON 2ND 3DS", 0xFFFFFFu, 0x051028u, 1);
+        draw_centered_text(fb, fmt, 20u, 280u, 136u, "CHARSEL OPENS ON CONNECTION", 0x9AD4FFu, 0x051028u, 1);
     } else if (view->mode == 2) {
         /* Scanning / Room list */
-        fill_rect_bottom(fb, fmt, 20u, 76u, 280u, 96u, 0x0B204Eu);
-        fill_rect_bottom(fb, fmt, 20u, 76u, 280u, 2u, 0x58B4FFu);
+        fill_rect_bottom(fb, fmt, 20u, 74u, 280u, 98u, 0x0B204Eu);
+        fill_rect_bottom(fb, fmt, 20u, 74u, 280u, 2u, 0x58B4FFu);
         if (view->room_count <= 0) {
             draw_centered_text(fb, fmt, 20u, 280u, 106u, "NO NEARBY ROOMS FOUND", 0xFFE070u, 0x051028u, 1);
             draw_centered_text(fb, fmt, 20u, 280u, 126u, "PRESS Y TO RESCAN  /  B: BACK", 0xC8E4FFu, 0x051028u, 1);
         } else {
             for (int i = 0; i < view->room_count && i < 4; ++i) {
-                uint16_t ry = (uint16_t)(84u + (uint16_t)i * 21u);
+                uint16_t ry = (uint16_t)(82u + (uint16_t)i * 21u);
                 int sel = (i == view->cursor);
                 fill_rect_bottom(fb, fmt, 28u, ry, 264u, 18u, sel ? 0xE89C18u : 0x163A7Eu);
                 snprintf(line_buf, sizeof(line_buf), "%d. %s  [1/2]", i + 1,
@@ -1443,11 +1417,16 @@ void sc_input_draw_uds_lobby(const ScUdsLobbyView *view) {
             }
         }
     } else {
-        /* Client connected, waiting for host start */
-        fill_rect_bottom(fb, fmt, 20u, 78u, 280u, 88u, 0x0B204Eu);
-        fill_rect_bottom(fb, fmt, 20u, 78u, 280u, 2u, 0x80FF98u);
-        draw_centered_text(fb, fmt, 20u, 280u, 98u, "CONNECTED TO HOST!", 0x80FF98u, 0x051028u, 1);
-        draw_centered_text(fb, fmt, 20u, 280u, 120u, "WAITING FOR HOST TO START...", 0xFFFFFFu, 0x051028u, 1);
+        /* Post-CharSel sync screen: waiting for rival pick / handshake */
+        fill_rect_bottom(fb, fmt, 20u, 76u, 280u, 94u, 0x0B204Eu);
+        fill_rect_bottom(fb, fmt, 20u, 76u, 280u, 2u, view->peer_ready ? 0x80FF98u : 0xFFE058u);
+        draw_centered_text(fb, fmt, 20u, 280u, 94u,
+                           view->peer_ready ? "BOTH PLAYERS READY!" : "YOUR FIGHTER IS LOCKED IN!",
+                           0x80FF98u, 0x051028u, 1);
+        draw_centered_text(fb, fmt, 20u, 280u, 116u,
+                           view->is_host ? "WAITING FOR RIVAL FIGHTER PICK..." : "WAITING FOR HOST STAGE & START...",
+                           0xFFFFFFu, 0x051028u, 1);
+        draw_centered_text(fb, fmt, 20u, 280u, 138u, "FULL-SCREEN VIEW PER CONSOLE", 0x9AD4FFu, 0x051028u, 1);
     }
 
     /* Status line + bottom footer bar */
@@ -1456,7 +1435,7 @@ void sc_input_draw_uds_lobby(const ScUdsLobbyView *view) {
     }
     fill_rect_bottom(fb, fmt, 0u, 214u, 320u, 26u, 0x0A1C46u);
     fill_rect_bottom(fb, fmt, 0u, 214u, 320u, 2u, 0xFFD040u);
-    draw_centered_text(fb, fmt, 0u, 320u, 223u, "A: CONFIRM   B: BACK   L/R: CHAR", 0xD8ECFFu, 0x040C20u, 1);
+    draw_centered_text(fb, fmt, 0u, 320u, 223u, "A: CONFIRM   B: BACK   Y: RESCAN", 0xD8ECFFu, 0x040C20u, 1);
     gfxFlushBuffers();
 }
 

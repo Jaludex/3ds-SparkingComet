@@ -18,18 +18,18 @@
 
 ---
 
-**3ds-SparkingComet** ejecuta *Dragon Ball Z: Budokai Tenkaichi 3* (USA) de forma nativa en la familia **Old Nintendo 3DS / 2DS**. Está construido sobre `BT3-Decompiled`, por lo que el motor de combate original corre directamente en el ARM11 de la 3DS junto a un renderer nativo PICA200/`citro3d`. **No** es un emulador.
-
-> [!WARNING]
-> **Falta testing en consola física.** Hasta ahora todo se ha desarrollado y verificado en el emulador **Azahar**; aún no se ha completado la validación en una Old Nintendo 3DS / 2DS real (ni las partidas `nwm:UDS` entre 2 consolas). Se agradecen mucho los reportes de quienes prueben en hardware físico.
+**3ds-SparkingComet** ejecuta *Dragon Ball Z: Budokai Tenkaichi 3* (USA) de forma nativa en la familia **Old Nintendo 3DS / 2DS**. Construido sobre `BT3-Decompiled`, porta el motor de combate original, menús y modos de juego auténticos en doble pantalla y el video intro directamente al ARM11 de la 3DS junto a un renderer nativo PICA200/`citro3d`. **No** es un emulador.
 
 > [!NOTE]
-> **No se incluyen datos del juego.** Necesitas tu propia copia legal de la ISO de PlayStation 2 USA (`SLUS-21678`). El *cooker* offline en PC extrae y convierte todos los modelos 3D, texturas, tablas de simulación y audio directamente desde tu disco.
+> **Estado en hardware:** El combate individual, el streaming de roster completo y los modos de juego ya están verificados en **Old 3DS física** (`29.7 FPS` promedio, 0 crashes) y **New 3DS XL** (velocidad completa). El multijugador local `nwm:UDS` entre 2 consolas físicas está actualmente en fase de pruebas.
+
+> [!NOTE]
+> **No se incluyen datos del juego.** Necesitas tu propia copia legal de la ISO de PlayStation 2 USA (`SLUS-21678`). El *cooker* offline en PC extrae y convierte todos los modelos 3D, texturas, tablas de simulación, video y audio directamente desde tu disco.
 
 > [!IMPORTANT]
 > Este proyecto **no** está afiliado ni respaldado por Bandai Namco Entertainment, Spike Chunsoft, Bird Studio / Shueisha ni Toei Animation.
 
-Esta versión (`v0.2.3`) apunta a **30 FPS bloqueados** (`400×240` 2D mono) dentro del presupuesto de memoria de Old 3DS (`< 20 MiB` de heap de juego), con soporte para **1v1 y 5v5 Team Battle**, menús auténticos BT3 en doble pantalla, destrucción de props y cambio de planeta en combate, cel-shading + animaciones faciales, VFX OT, multijugador local inalámbrico `nwm:UDS`, reglas persistentes (`save.bin`), roster completo (**161 luchadores + 35 escenarios**, voces y BGM) y un **cooker visual autocontenido (`cook_gui.py`)** que también genera tu **`.cia` personalizado con banner 3D**.
+Actualmente en desarrollo hacia **`v0.3.0`** en `develop` (**30 FPS bloqueados**, `400×240` 2D mono, `< 20 MiB` de heap de juego), con soporte para **1v1 y 5v5 Team Battle**, **World Tournament (*Tenkaichi Budokai*)**, **Ultimate Battle (*Mission 100*, *Sim Dragon*, *Survival*, *UBZ*)**, **Opening Movie (`SCVD`) + boot de 6 logos y Attract Demo**, menús auténticos BT3 en doble pantalla, destrucción de props y cambio de planeta en combate, cel-shading + animaciones faciales, **44 props 3D auxiliares de ataques (`BTL_FILE_OBJECT`)**, VFX OT, selector **Performance (O3DS) / High Visuals (N3DS)**, multijugador local inalámbrico `nwm:UDS`, guardado persistente `save/save.bin` (`McFlow`), roster completo (**161 luchadores, 188 trajes, 35 escenarios, 16,495 voces ADX y 84 BGM**) y un **cooker visual autocontenido (`cook_gui.py`)** que también genera tu **`.cia` personalizado con banner 3D**.
 
 ## Qué necesitas
 
@@ -47,12 +47,12 @@ Esta versión (`v0.2.3`) apunta a **30 FPS bloqueados** (`400×240` 2D mono) den
 > **Ya no se publican archivos `.cia` precompilados en GitHub Releases.** Usa el bundle **SparkingComet-Cooker** para generar un `.cia` personalizado con **banner 3D de 10 capas y audio del título** extraídos directamente de tu propia ISO, o descarga el `.3dsx` para Homebrew Launcher / Azahar.
 
 ### Recomendado (Cooker GUI de escritorio)
-1. Descarga el bundle `SparkingComet-Cooker-0.2.3-*` de tu SO (y `3ds-SparkingComet-0.2.3-o3ds.3dsx` si usas Homebrew Launcher / Azahar) desde [Releases](https://github.com/Jaludex/3ds-SparkingComet/releases).
+1. Descarga el bundle `SparkingComet-Cooker-*` de tu SO (y `3ds-SparkingComet-*-o3ds.3dsx` si usas Homebrew Launcher / Azahar) desde [Releases](https://github.com/Jaludex/3ds-SparkingComet/releases).
 2. Descomprime el archivo y abre `SparkingComet-Cooker`.
 3. Selecciona tu ISO USA `SLUS-21678`, elige la carpeta de destino en tu SD (o `sdmc/` de Azahar), selecciona **Curated** o **Full Roster** y ejecuta el cocinado (también genera tu `.cia` con banner 3D para instalar con FBI).
 
 ### CLI manual (desde código fuente)
-1. Descarga `3ds-SparkingComet-0.2.3-o3ds.3dsx` desde [Releases](https://github.com/Jaludex/3ds-SparkingComet/releases).
+1. Descarga `3ds-SparkingComet-*-o3ds.3dsx` desde [Releases](https://github.com/Jaludex/3ds-SparkingComet/releases) (o compila desde código fuente con `make 3ds`).
 2. Clona este repositorio en tu PC (para usar `tools/cooker.py`) y apunta `SDMC` a tu tarjeta SD de 3DS (o a la carpeta `sdmc` de Azahar):
 
 ```bash
@@ -62,19 +62,13 @@ export SDMC="ruta/a/sdmc/3ds/SparkingComet"
 # 1. Verificar tu imagen ISO USA SLUS-21678
 python3 tools/cooker.py verify-iso "$ISO"
 
-# 2. Cocinar escenarios y luchadores 3D (7 escenarios + 17 luchadores con presupuesto VRAM de Old 3DS)
-python3 tools/cooker.py cook-roster "$ISO" --out "$SDMC"
-
-# 3. Cocinar datos de simulación de combate (slus_data.scdb + archivos AFS necesarios)
-python3 tools/cooker.py cook-sim-slice --iso "$ISO" --out "$SDMC/sim" --stage 0 --chara0 0 --chara1 1
-
-# 4. Cocinar bancos reales de SFX de combate y escenario a PCM16 (.scaud)
-python3 tools/cooker.py cook-audio "$SDMC/sim/pzs3us1/00329.bin" --out "$SDMC/sfx_common.scaud" --highpass-hz 120
-python3 tools/cooker.py cook-audio "$SDMC/sim/pzs3us1/00333.bin" --out "$SDMC/sfx_stage_00.scaud" --highpass-hz 120
+# 2. Cocinar modelos, texturas, props 3D, simulación, video, SFX, voces y BGM
+#    (añade --full-roster para los 161 luchadores + 35 escenarios + 84 BGM)
+python3 tools/cooker.py cook-all --iso "$ISO" --out "$SDMC"
 ```
 
 > [!TIP]
-> Para una prueba rápida de un solo escenario, reemplaza el paso 2 por `python3 tools/cooker.py cook-slice "$ISO" --out "$SDMC" --stage 0 --fighters 0,1,2`. Pasa `--stage 8` en el paso 3 para añadir la simulación de la **Habitación del Tiempo**, y cocina los bancos de voz `003033.bin`..`003035.bin` como `sfx_voice_000.scaud`..`sfx_voice_002.scaud`.
+> Para una prueba rápida de un solo escenario, usa `python3 tools/cooker.py cook-slice "$ISO" --out "$SDMC" --stage 0 --fighters 0,1,2` junto con `cook-sim-slice`.
 
 3. Comprueba que la estructura en tu SD quede así:
 
@@ -82,26 +76,28 @@ python3 tools/cooker.py cook-audio "$SDMC/sim/pzs3us1/00333.bin" --out "$SDMC/sf
 sdmc:/
 └── 3ds/
     ├── dspfirm.cdc
-    ├── 3ds-SparkingComet-0.2.3-o3ds.3dsx   (si usas Homebrew Launcher / Azahar)
+    ├── 3ds-SparkingComet.3dsx              (si usas Homebrew Launcher / Azahar)
     └── SparkingComet/
-        ├── stage_00.scstg  / stage_00.sctex
-        ├── fighter_000.scmdl / fighter_000.sctex   (y 001, 002)
-        ├── sfx_common.scaud / sfx_stage_00.scaud
+        ├── stage_*.scstg / stage_*.sctex
+        ├── fighter_*.scmdl / fighter_*.sctex
+        ├── btlobj_*.scmdl / btlobj_*.sctex
+        ├── sfx_*.scaud / bgm.scvpk / voices_en.scvpk
+        ├── save/save.bin                   (creado dentro del juego)
         └── sim/
             ├── slus_data.scdb
             └── pzs3us1/*.bin
 ```
 
-4. Abre **3ds-SparkingComet** desde Homebrew Launcher, Menú HOME (`.cia`) o Azahar. La pantalla inferior abrirá el selector nativo (`DSP: OK  SFX: OK` confirma que el audio está activo).
+4. Abre **3ds-SparkingComet** desde Homebrew Launcher, Menú HOME (`.cia`) o Azahar.
 
 ## Controles (Híbrido Old 3DS)
 
 | Entrada | Acción |
 |---|---|
-| **Circle Pad** | Moverse |
-| **Y / X / A / B** | Cuerpo a cuerpo / Ki y Súper / Guardia / Dash *(también salta la intro)* |
+| **Circle Pad** | Moverse *(o Cruceta 1:1 PS2)* |
+| **Cruceta (D-Pad)** | Moverse y combos direccionales *(1:1 PS2)* |
+| **Y / X / A / B** | Cuerpo a cuerpo / Ki y Súper / Guardia / Dash *(machaque rápido de `A` en choques; también salta la intro)* |
 | **L / R** | Cargar Ki y modificador de Súper (`L2`) / Ascender (`R1`) |
-| **Cruceta Arriba / Abajo / Izq-Der** | Fijar objetivo (`L1`) / Descender (`R2`) / Transformar (`R3`) |
 | **Pad táctil inferior** | `TRANSFORM`, `SWITCH (5v5)`, `DESCEND`, `Z-SEARCH` |
 | **START + SELECT** | Volver a revancha / menú |
 

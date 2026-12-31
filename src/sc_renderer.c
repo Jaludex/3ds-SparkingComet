@@ -475,20 +475,25 @@ u32 sc_renderer_draw_fighter_live(ScFighterAsset *f, int32_t obj_id, const C3D_M
     C3D_Tex *bound_tex = NULL;
     u32 tris = 0u;
 
-    /* Live facial animation state from BT3 BtlObjFace (bobj_b.h:240, 340, gfxm_d_c.c:297, 542). */
-    int32_t sub_state = BtlObj_GetSubState(obj);
-    uint16_t want_mouth_v = (sub_state >= 0 && sub_state < 8 && (f->mouth_mask & (uint16_t)(1u << sub_state)))
-                                ? (uint16_t)(sub_state + 1)
-                                : 0u;
+    /* Live facial animation state applies only to BTL_OBJ_TYPE_CHARA (type == 0), not auxiliary BtlObj props. */
+    int32_t obj_type = *(const int32_t *)(obj_bytes + 0x0000);
+    int32_t sub_state = 0;
+    uint16_t want_mouth_v = 0u;
     int32_t face_tex_idx = -1;
-    const uint8_t *mdl_hdr = *(const uint8_t *const *)(obj_bytes + 0x0040);
-    if (mdl_hdr != NULL) {
-        face_tex_idx = (int32_t)mdl_hdr[0x4C];
-    }
     int32_t eye_frame = 0;
-    const uint8_t *face_st = *(const uint8_t *const *)(obj_bytes + 0x1664);
-    if (face_st != NULL) {
-        eye_frame = *(const int32_t *)(face_st + 0x10);
+    if (obj_type == 0) {
+        sub_state = BtlObj_GetSubState(obj);
+        want_mouth_v = (sub_state >= 0 && sub_state < 8 && (f->mouth_mask & (uint16_t)(1u << sub_state)))
+                           ? (uint16_t)(sub_state + 1)
+                           : 0u;
+        const uint8_t *mdl_hdr = *(const uint8_t *const *)(obj_bytes + 0x0040);
+        if (mdl_hdr != NULL) {
+            face_tex_idx = (int32_t)mdl_hdr[0x4C];
+        }
+        const uint8_t *face_st = *(const uint8_t *const *)(obj_bytes + 0x1664);
+        if (face_st != NULL) {
+            eye_frame = *(const int32_t *)(face_st + 0x10);
+        }
     }
 
     static C3D_Mtx s_bone_a[SC_MAX_BONES];

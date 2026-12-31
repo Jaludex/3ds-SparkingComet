@@ -525,6 +525,14 @@ void CharSel_Init(s32 section) {
     *(CharSelPick *)gCharSel->side[0] = CSPROG->side[0].pick;
     *(CharSelPick *)gCharSel->side[1] = CSPROG->side[1].pick;
     gCharSel->players = CSPROG->players;
+#ifdef __3DS__
+    {
+        extern s32 Sc_UdsCharSelMode(void);
+        if (Sc_UdsCharSelMode() != 0) {
+            gCharSel->players = 0;
+        }
+    }
+#endif
     stageCols = 6;
     stageRows = 6;
     gCharSel->stage->col = CSPROG->stage % stageCols;
@@ -1019,6 +1027,25 @@ void CharSel_Input(s32 *running) {
                 IconWin_Close();
                 CharSel_ClipGoto(0, 0, CHARSEL_CLIP_STAGE_CHIP, "fl_off_start");
                 if (gCharSel->players != 1) {
+#ifdef __3DS__
+                    extern s32 Sc_UdsCharSelMode(void);
+                    s32 backSide = (Sc_UdsCharSelMode() == 1) ? 0 : 1;
+                    if (backSide == 0) {
+                        gCharSel->turn = 0;
+                        gCharSel->side[1]->state = CHARSEL_ST_GRID;
+                    }
+                    Flash_GotoLabel(&gCharSel->flash[1 + backSide], "fl_in", 1);
+                    if (gCharSel->side[backSide]->flags & CHARSEL_SIDE_FORMS) {
+                        CharSel_ClipGoto(1 + backSide, backSide, CHARSEL_CLIP_FORM_CHIP, "fl_on_start");
+                        gCharSel->side[backSide]->state = CHARSEL_ST_FORM;
+                    } else if (gCharSel->side[backSide]->flags & CHARSEL_SIDE_CUSTOM) {
+                        CharSel_ClipGoto(1 + backSide, backSide, CHARSEL_CLIP_CUSTOM_CHIP, "fl_on_start");
+                        gCharSel->side[backSide]->state = CHARSEL_ST_FORM;
+                    } else {
+                        CharSel_ClipGoto(1 + backSide, backSide, CHARSEL_CLIP_CHIP, "fl_on_start");
+                        gCharSel->side[backSide]->state = CHARSEL_ST_GRID;
+                    }
+#else
                     Flash_GotoLabel(&gCharSel->flash[2], "fl_in", 1);
                     if (gCharSel->side[1]->flags & CHARSEL_SIDE_FORMS) {
                         CharSel_ClipGoto(2, 1, CHARSEL_CLIP_FORM_CHIP, "fl_on_start");
@@ -1030,6 +1057,7 @@ void CharSel_Input(s32 *running) {
                         CharSel_ClipGoto(2, 1, CHARSEL_CLIP_CHIP, "fl_on_start");
                         gCharSel->side[1]->state = CHARSEL_ST_GRID;
                     }
+#endif
                 } else {
                     for (j = 0; j < CHARSEL_SIDES; j++) {
                         Flash_GotoLabel(&gCharSel->flash[1 + j], "fl_in", 1);
@@ -1419,12 +1447,33 @@ void CharSel_Input(s32 *running) {
                     CharSel_ClipGoto(CS_N + 1, CS_N, CHARSEL_CLIP_CHIP, "fl_off_start");
                 }
                 CS_SIDE->state = CHARSEL_ST_DONE;
+#ifdef __3DS__
+                {
+                    extern s32 Sc_UdsCharSelMode(void);
+                    s32 udsMode = Sc_UdsCharSelMode();
+                    if (udsMode == 1) {
+                        /* UDS Host: P1 fighter picked; skip side 1 so CharSel advances straight to StageSel. */
+                        gCharSel->side[1]->state = CHARSEL_ST_DONE;
+                    } else if (udsMode == 2) {
+                        /* UDS Client: P2 fighter picked; Host owns StageSel, so leave CharSel cleanly. */
+                        gCharSel->side[1]->state = CHARSEL_ST_DONE;
+                        gCharSel->flags |= CHARSEL_LEAVING;
+                        gCharSel->flags |= CHARSEL_FLAG10;
+                        gCharSel->timer = 15;
+                    } else if (gCharSel->players != 1 && gCharSel->turn == 0) {
+                        gCharSel->turn = 1;
+                        CharSel_ClipGoto(CS_N + 1, CS_N, CHARSEL_CLIP_CHIP, "fl_on_start");
+                        CS_SIDE->state = CHARSEL_ST_GRID;
+                    }
+                }
+#else
                 if (gCharSel->players != 1 && gCharSel->turn == 0) {
                     /* one pad: now choose for the other side */
                     gCharSel->turn = 1;
                     CharSel_ClipGoto(CS_N + 1, CS_N, CHARSEL_CLIP_CHIP, "fl_on_start");
                     CS_SIDE->state = CHARSEL_ST_GRID;
                 }
+#endif
                 Snd_PlaySe(1, 1);
             } else if (gPad[i].gamePressed & 0x400) {
                 Flash_GotoLabel(CS_PLATE, "fl_color_cansel", 1);

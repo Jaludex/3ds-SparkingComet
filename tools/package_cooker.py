@@ -8,6 +8,7 @@ End users can run the resulting archive without installing Python, devkitPro,
 from __future__ import annotations
 
 import argparse
+import os
 import pathlib
 import platform
 import shutil
@@ -36,6 +37,20 @@ def _collect_payloads(repo: pathlib.Path) -> list[tuple[pathlib.Path, str]]:
     return items
 
 
+def _find_ffmpeg_for_bundle() -> pathlib.Path | None:
+    """Prefer static ffmpeg from imageio-ffmpeg when available, else bundled/PATH ffmpeg."""
+    try:
+        import imageio_ffmpeg  # type: ignore[import-not-found]
+
+        exe = pathlib.Path(imageio_ffmpeg.get_ffmpeg_exe())
+        if exe.is_file():
+            return exe
+    except Exception:
+        pass
+    found = cook_cia.find_bundled_tool("ffmpeg")
+    return pathlib.Path(found) if found else None
+
+
 def _collect_tools() -> list[tuple[pathlib.Path, str]]:
     """Locate native helper binaries to embed into `<bundle>/bin/`."""
     tools = []
@@ -45,6 +60,10 @@ def _collect_tools() -> list[tuple[pathlib.Path, str]]:
             raise RuntimeError(f"Missing required native tool in PATH: {name}")
         p = pathlib.Path(found)
         tools.append((p, p.name))
+    ffmpeg = _find_ffmpeg_for_bundle()
+    if not ffmpeg:
+        raise RuntimeError("Missing required ffmpeg (install imageio-ffmpeg or add ffmpeg to PATH)")
+    tools.append((ffmpeg, "ffmpeg.exe" if sys.platform == "win32" else "ffmpeg"))
     return tools
 
 
@@ -99,6 +118,7 @@ def build_bundle(
         "--hidden-import", "cook_audio",
         "--hidden-import", "cook_scdb",
         "--hidden-import", "cook_cia",
+        "--hidden-import", "cook_video",
         "--hidden-import", "gs_tex",
         "--hidden-import", "vif_mesh",
         "--hidden-import", "PIL",
@@ -121,7 +141,10 @@ def build_bundle(
         shutil.rmtree(dat_dst)
 
     for src, dst_name in tools:
-        shutil.copy2(src, bin_dst / dst_name)
+        dst_tool = bin_dst / dst_name
+        shutil.copy2(src, dst_tool)
+        if sys.platform != "win32":
+            os.chmod(dst_tool, 0o755)
     strip_exe = _find_arm_strip()
     for src, dst_name in payloads:
         dst = pay_dst / dst_name
