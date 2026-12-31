@@ -132,6 +132,8 @@ typedef struct ScAppState {
     C3D_Mtx           proj_world;
     int               assets_ok;
     int               hud_ok;
+    int               is_new_3ds;
+    int               high_visuals;
 
     /* Input configuration & bottom combat pad state */
     ScInputConfig     input_cfg;

@@ -8,6 +8,7 @@
 .fvec ofsB
 .fvec lightDir
 .fvec tintColor
+.fvec outlineScale
 
 .constf c_scale(0.0, 1.0, 0.0039215686, 0.0078740157) ; 0, 1, 1/255, 1/127
 .constf c_ramp(0.5, 0.03125, 0.96875, 0.0001)         ; 0.5, u_min, u_max, eps
@@ -66,6 +67,10 @@
 	add r5.x,   c_ramp.w, r5.x
 	rsq r5.x,   r5.x
 	mul r4.xyz, r4, r5.xxxx
+
+	; Optional inverted-hull anime outline extrusion along skinned world normal (0 on O3DS / cel pass)
+	mul r0.xyz, outlineScale.xxxx, r4
+	add r6.xyz, r6, r0
 
 	; Project to clip space
 	dp4 outpos.x, mvp[0], r6

@@ -57,26 +57,22 @@ static GPU_TEXCOLOR map_tex_fmt(uint16_t fmt) {
 
 // ---- SCTX texture pack ----
 
-int sc_tex_pack_load(const char *path, ScTexPack *out) {
+int sc_tex_pack_load_mem(const uint8_t *buf, size_t file_sz, ScTexPack *out) {
     memset(out, 0, sizeof(*out));
     for (uint32_t i = 0u; i < 256u; ++i) {
         out->lut[i] = -1;
     }
-    size_t file_sz = 0;
-    uint8_t *buf = read_file_sdmc(path, &file_sz);
-    if (buf == NULL) {
+    if (buf == NULL || file_sz == 0u) {
         return 0;
     }
 
     ScTexHeader tex_hdr;
     if (sc_tex_validate(buf, file_sz, &tex_hdr) != SC_OK) {
-        free(buf);
         return 0;
     }
 
     out->count = tex_hdr.tex_count;
     if (out->count == 0u) {
-        free(buf);
         return 1;
     }
 
@@ -85,7 +81,6 @@ int sc_tex_pack_load(const char *path, ScTexPack *out) {
     out->src_indices = (uint16_t *)calloc(out->count, sizeof(uint16_t));
     if (out->textures == NULL || out->valid == NULL || out->src_indices == NULL) {
         sc_tex_pack_free(out);
-        free(buf);
         return 0;
     }
 
@@ -103,7 +98,6 @@ int sc_tex_pack_load(const char *path, ScTexPack *out) {
     void *staging = max_blob > 0 ? linearAlloc(max_blob) : NULL;
     if (max_blob > 0 && staging == NULL) {
         sc_tex_pack_free(out);
-        free(buf);
         return 0;
     }
 
@@ -146,8 +140,22 @@ int sc_tex_pack_load(const char *path, ScTexPack *out) {
     if (staging != NULL) {
         linearFree(staging);
     }
-    free(buf);
     return 1;
+}
+
+int sc_tex_pack_load(const char *path, ScTexPack *out) {
+    memset(out, 0, sizeof(*out));
+    for (uint32_t i = 0u; i < 256u; ++i) {
+        out->lut[i] = -1;
+    }
+    size_t file_sz = 0;
+    uint8_t *buf = read_file_sdmc(path, &file_sz);
+    if (buf == NULL) {
+        return 0;
+    }
+    int ok = sc_tex_pack_load_mem(buf, file_sz, out);
+    free(buf);
+    return ok;
 }
 
 void sc_tex_pack_free(ScTexPack *pack) {
@@ -206,17 +214,15 @@ C3D_Tex *sc_tex_pack_find(ScTexPack *pack, uint16_t src_index) {
 
 // ---- SCMD fighter asset ----
 
-int sc_fighter_load(const char *mdl_path, const char *tex_path, ScFighterAsset *out) {
+int sc_fighter_load_mem(const uint8_t *buf, size_t file_sz,
+                        const uint8_t *tex_buf, size_t tex_len, ScFighterAsset *out) {
     memset(out, 0, sizeof(*out));
-    size_t file_sz = 0;
-    uint8_t *buf = read_file_sdmc(mdl_path, &file_sz);
-    if (buf == NULL) {
+    if (buf == NULL || file_sz == 0u || tex_buf == NULL || tex_len == 0u) {
         return 0;
     }
 
     ScFighterHeader hdr;
     if (sc_fighter_validate(buf, file_sz, &hdr) != SC_OK) {
-        free(buf);
         return 0;
     }
 
@@ -236,7 +242,6 @@ int sc_fighter_load(const char *mdl_path, const char *tex_path, ScFighterAsset *
     out->vbo = linearAlloc(verts_sz ? verts_sz : 16u);
     out->ibo = (uint16_t *)linearAlloc(idx_sz ? idx_sz : 16u);
     if (out->bones == NULL || out->parts == NULL || out->vbo == NULL || out->ibo == NULL) {
-        free(buf);
         sc_fighter_free(out);
         return 0;
     }
@@ -288,13 +293,31 @@ int sc_fighter_load(const char *mdl_path, const char *tex_path, ScFighterAsset *
         }
         GSPGPU_FlushDataCache(out->ibo, idx_sz);
     }
-    free(buf);
 
-    if (!sc_tex_pack_load(tex_path, &out->tex_pack)) {
+    if (!sc_tex_pack_load_mem(tex_buf, tex_len, &out->tex_pack)) {
         sc_fighter_free(out);
         return 0;
     }
     return 1;
+}
+
+int sc_fighter_load(const char *mdl_path, const char *tex_path, ScFighterAsset *out) {
+    memset(out, 0, sizeof(*out));
+    size_t mdl_sz = 0;
+    uint8_t *mdl_buf = read_file_sdmc(mdl_path, &mdl_sz);
+    if (mdl_buf == NULL) {
+        return 0;
+    }
+    size_t tex_sz = 0;
+    uint8_t *tex_buf = read_file_sdmc(tex_path, &tex_sz);
+    if (tex_buf == NULL) {
+        free(mdl_buf);
+        return 0;
+    }
+    int ok = sc_fighter_load_mem(mdl_buf, mdl_sz, tex_buf, tex_sz, out);
+    free(tex_buf);
+    free(mdl_buf);
+    return ok;
 }
 
 void sc_fighter_free(ScFighterAsset *asset) {

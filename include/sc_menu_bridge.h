@@ -48,13 +48,18 @@ void sc_menu_bridge_sync_unlocks(const char *base_sd_dir,
 /* Re-apply cached SDMC unlock bits to gSaveData in O(1) RAM time (0 SD I/O, audio-safe). */
 void sc_menu_bridge_apply_cached_unlocks(void);
 
-/* Load / persist DuelMenu rule preferences (gSaveData + 0x0C34) to <base_sd_dir>/save/save.bin. */
+/* Load / persist DuelMenu rule preferences (gSaveData + 0x0C34) and 3DS visuals mode to <base_sd_dir>/save/save.bin. */
 void sc_menu_bridge_set_save_dir(const char *base_sd_dir);
 const char *sc_menu_bridge_get_save_dir(void);
 int sc_menu_bridge_save_exists(const char *base_sd_dir);
 int sc_menu_bridge_load_save(const char *base_sd_dir);
 int sc_menu_bridge_save_prefs(const char *base_sd_dir);
 int sc_menu_bridge_force_save(const char *base_sd_dir);
+
+/* Visuals preference: 0 = Auto (High on New 3DS, Perf on Old 3DS), 1 = Perf (O3DS), 2 = High (N3DS). */
+uint32_t sc_menu_bridge_get_visuals_pref(void);
+void     sc_menu_bridge_set_visuals_pref(uint32_t pref);
+int      sc_menu_bridge_resolve_high_visuals(int is_new_3ds);
 
 /* Hooks called from BattleSetup_SetRule / SetSide / SetMember so 3DS knows which cooked assets to load. */
 void Sc_OnBattleSetupRule(int32_t screen_mode, int32_t mode, int32_t bgm,

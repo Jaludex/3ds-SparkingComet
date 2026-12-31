@@ -189,6 +189,7 @@ uint32_t sc_input_menu_touch_ps2_mask(ScMenuBottomScreen screen,
 
 /* Draw the BT3 menu-styled bottom screen (0 extra VRAM; only redraws when screen or pressed button changes). */
 void sc_input_draw_menu_bottom(ScMenuBottomScreen screen, uint32_t pressed_btn_mask, int force_redraw);
+void sc_input_set_visuals_mode_label(int high_visuals);
 
 /* Draw the boot loading screen with real progress bar (0..100%) on the bottom screen (0 extra VRAM). */
 void sc_input_draw_boot_loading(uint32_t percent, const char *stage_label);

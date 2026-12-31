@@ -836,15 +836,24 @@ typedef struct ScMenuBotBtn {
     int primary; /* 1 = bright BT3 orange/gold selected plate, 0 = bright BT3 sky-blue/white plate */
 } ScMenuBotBtn;
 
+static int g_menu_visuals_high = 0;
+
+void sc_input_set_visuals_mode_label(int high_visuals) {
+    g_menu_visuals_high = high_visuals ? 1 : 0;
+}
+
 static uint32_t get_menu_bottom_buttons(ScMenuBottomScreen screen, const ScMenuBotBtn **out_btns) {
     static const ScMenuBotBtn k_title[1] = {
         { 40u, 96u, 240u, 58u, SC_PS2_START, "PRESS START / TOUCH", "START", 1 },
     };
-    static const ScMenuBotBtn k_duel[3] = {
-        {  20u,  60u, 134u, 56u, SC_PS2_CROSS,    "CONFIRM",        "A",      1 },
-        { 166u,  60u, 134u, 56u, SC_PS2_TRIANGLE, "BACK",           "B",      0 },
-        {  30u, 130u, 260u, 52u, SC_PS2_SELECT,   "LOCAL WIRELESS", "SELECT", 1 },
+    static ScMenuBotBtn k_duel[4] = {
+        {  20u,  38u, 134u, 48u, SC_PS2_CROSS,    "CONFIRM",        "A",      1 },
+        { 166u,  38u, 134u, 48u, SC_PS2_TRIANGLE, "BACK",           "B",      0 },
+        {  30u,  98u, 260u, 46u, SC_PS2_SELECT,   "LOCAL WIRELESS", "SELECT", 1 },
+        {  30u, 156u, 260u, 44u, 0u,              "FX: PERF (O3DS)","TAP",    0 },
     };
+    k_duel[3].label = g_menu_visuals_high ? "FX: HIGH (N3DS)" : "FX: PERF (O3DS)";
+    k_duel[3].primary = g_menu_visuals_high ? 1 : 0;
     static const ScMenuBotBtn k_charsel[2] = {
         {  20u, 88u, 134u, 62u, SC_PS2_CROSS,    "CONFIRM", "A", 1 },
         { 166u, 88u, 134u, 62u, SC_PS2_TRIANGLE, "BACK",    "B", 0 },
@@ -863,7 +872,7 @@ static uint32_t get_menu_bottom_buttons(ScMenuBottomScreen screen, const ScMenuB
 
     switch (screen) {
     case SC_MENU_BOT_TITLE:   *out_btns = k_title;   return 1u;
-    case SC_MENU_BOT_DUEL:    *out_btns = k_duel;    return 3u;
+    case SC_MENU_BOT_DUEL:    *out_btns = k_duel;    return 4u;
     case SC_MENU_BOT_CHARSEL: *out_btns = k_charsel; return 2u;
     case SC_MENU_BOT_LOADING: *out_btns = k_loading; return 1u;
     case SC_MENU_BOT_PAUSE:   *out_btns = k_pause;   return 3u;

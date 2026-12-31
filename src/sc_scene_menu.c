@@ -12,6 +12,18 @@
 #include "sc_menu_gfx.h"
 #include "sc_renderer.h"
 #include "sc_scene_battle.h"
+#include "sc_vfx.h"
+
+static void apply_visuals_profile(void) {
+    int high = sc_menu_bridge_resolve_high_visuals(g_sc_app.is_new_3ds);
+    g_sc_app.high_visuals = high;
+    sc_renderer_set_high_visuals(high);
+    sc_vfx_set_high_visuals(high);
+    sc_menu_gfx_set_vfx_max_dim(high ? 256u : 128u);
+    sc_input_set_visuals_mode_label(high);
+}
+
+static uint32_t g_prev_duel_fx_touch = 0u;
 
 static int menu_pad_hook(int32_t socket, uint8_t data[18]) {
     if (socket != 0) {
@@ -43,7 +55,24 @@ static int menu_pad_hook(int32_t socket, uint8_t data[18]) {
     held |= sc_input_menu_touch_ps2_mask(bot_scr,
                                          in3ds.touch_active || (k & SC_3DS_KEY_TOUCH),
                                          in3ds.touch_x, in3ds.touch_y, &touch_btn);
-    sc_input_draw_menu_bottom(bot_scr, touch_btn, 0);
+    if (g_sc_app.high_visuals != sc_menu_bridge_resolve_high_visuals(g_sc_app.is_new_3ds)) {
+        apply_visuals_profile();
+    }
+    int force_bot_redraw = 0;
+    if (bot_scr == SC_MENU_BOT_DUEL) {
+        uint32_t fx_hit = (touch_btn & (1u << 3)) ? 1u : 0u;
+        if (fx_hit && !g_prev_duel_fx_touch) {
+            int next_high = g_sc_app.high_visuals ? 0 : 1;
+            sc_menu_bridge_set_visuals_pref(next_high ? 2u : 1u);
+            apply_visuals_profile();
+            (void)sc_menu_bridge_save_prefs(SC_BASE_SD_DIR);
+            force_bot_redraw = 1;
+        }
+        g_prev_duel_fx_touch = fx_hit;
+    } else {
+        g_prev_duel_fx_touch = 0u;
+    }
+    sc_input_draw_menu_bottom(bot_scr, touch_btn, force_bot_redraw);
 
     /* Natural Nintendo 3DS menu controls -> PS2 BT3 menu buttons:
      * D-Pad / Circle Pad = cursor, A = Cross (confirm), B = Triangle (back/cancel),
@@ -345,6 +374,7 @@ void sc_scene_game_loop_run(void) {
     uint32_t unlocked_stages = 0u;
     sc_menu_bridge_sync_unlocks(SC_BASE_SD_DIR, &unlocked_fighters, &unlocked_stages);
     (void)sc_menu_bridge_load_save(SC_BASE_SD_DIR);
+    apply_visuals_profile();
     sc_menu_bridge_set_boot_mode(1); /* Boot: FirstRun (6 logos + Opening Movie) -> Title Screen (mode 1). */
     int has_boot_sequence = 0;
     {
@@ -546,9 +576,16 @@ void sc_scene_game_loop_run(void) {
             }
         }
         if (setjmp(g_sc_app.live_missing_jmp) != 0) {
+            extern void Adx_StopAll(void);
+            extern void Snd_UnloadBank(uint32_t mask);
+            extern void SpuHeap_Init(void);
             if (sc_scene_battle_is_loading_active()) {
                 Sc_LoadingEnd();
             }
+            /* longjmp skips Battle_Term(), so release battle SPU banks before Progress_Main loads bank 2. */
+            Adx_StopAll();
+            Snd_UnloadBank(0xFFu);
+            SpuHeap_Init();
             if (g_sc_app.telemetry_enabled) {
                 FILE *tfp = fopen(SC_BASE_SD_DIR "/live_telemetry.txt", "a");
                 if (tfp != NULL) {

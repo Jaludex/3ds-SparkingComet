@@ -24,25 +24,35 @@ extern uint8_t *gSaveData;
 #define SC_SAVE_OFS_DUELRULES 0x0C34u /* s32[6], DuelMenu rules */
 
 #define SC_SAVE_MAGIC   0x56534353u /* 'SCSV' */
-#define SC_SAVE_VERSION 2u
+#define SC_SAVE_VERSION 3u
 
 typedef struct ScSaveFile {
     uint32_t magic;
     uint32_t version;
-    int32_t duel_rules[6];
+    int32_t  duel_rules[6];
+    uint32_t visuals_pref; /* 0 = Auto (N3DS=High, O3DS=Perf), 1 = Perf, 2 = High */
     uint32_t crc32;
 } ScSaveFile;
+
+typedef struct ScSaveFileV2 {
+    uint32_t magic;
+    uint32_t version;
+    int32_t  duel_rules[6];
+    uint32_t crc32;
+} ScSaveFileV2;
 
 typedef struct ScSaveFileV1 {
     uint32_t magic;
     uint32_t version;
-    int32_t duel_rules[6];
+    int32_t  duel_rules[6];
 } ScSaveFileV1;
 
-static int g_saved_rules_valid = 0;
-static int32_t g_saved_rules[6];
-static char g_save_dir[256] = "";
-static int g_cached_unlocks_valid = 0;
+static int      g_saved_rules_valid = 0;
+static int32_t  g_saved_rules[6];
+static uint32_t g_visuals_pref = 0u;
+static uint32_t g_saved_visuals_pref = 0u;
+static char     g_save_dir[256] = "";
+static int      g_cached_unlocks_valid = 0;
 static uint64_t g_cached_chara_bits[3] = { 0ull, 0ull, 0ull };
 static uint64_t g_cached_stage_bits = 0ull;
 static uint32_t g_cached_bgm_bits = 0x000FFFFFu;
@@ -187,6 +197,20 @@ void sc_menu_bridge_sync_unlocks(const char *base_sd_dir,
     }
 }
 
+uint32_t sc_menu_bridge_get_visuals_pref(void) {
+    return g_visuals_pref;
+}
+
+void sc_menu_bridge_set_visuals_pref(uint32_t pref) {
+    g_visuals_pref = (pref <= 2u) ? pref : 0u;
+}
+
+int sc_menu_bridge_resolve_high_visuals(int is_new_3ds) {
+    if (g_visuals_pref == 1u) return 0;
+    if (g_visuals_pref == 2u) return 1;
+    return is_new_3ds ? 1 : 0;
+}
+
 void sc_menu_bridge_apply_cached_unlocks(void) {
     if (gSaveData == NULL || !g_cached_unlocks_valid) {
         return;
@@ -236,20 +260,33 @@ int sc_menu_bridge_load_save(const char *base_sd_dir) {
         return 0;
     }
     ScSaveFile sf;
+    memset(&sf, 0, sizeof(sf));
     size_t got = fread(&sf, 1u, sizeof(sf), fp);
     fclose(fp);
+    uint32_t loaded_vis = 0u;
     if (got == sizeof(sf) && sf.magic == SC_SAVE_MAGIC && sf.version == SC_SAVE_VERSION) {
-        uint32_t expect = sc_crc32((const uint8_t *)sf.duel_rules, sizeof(sf.duel_rules));
+        uint32_t expect = sc_crc32((const uint8_t *)sf.duel_rules,
+                                   sizeof(sf.duel_rules) + sizeof(sf.visuals_pref));
         if (sf.crc32 != expect) {
             return 0;
         }
+        loaded_vis = (sf.visuals_pref <= 2u) ? sf.visuals_pref : 0u;
+    } else if (got == sizeof(ScSaveFileV2) && sf.magic == SC_SAVE_MAGIC && sf.version == 2u) {
+        ScSaveFileV2 v2;
+        memcpy(&v2, &sf, sizeof(v2));
+        uint32_t expect = sc_crc32((const uint8_t *)v2.duel_rules, sizeof(v2.duel_rules));
+        if (v2.crc32 != expect) {
+            return 0;
+        }
     } else if (got == sizeof(ScSaveFileV1) && sf.magic == SC_SAVE_MAGIC && sf.version == 1u) {
-        /* Accept legacy v1 save once; next save upgrades it atomically to v2 with CRC32. */
+        /* Accept legacy v1 save once; next save upgrades it atomically to v3 with CRC32. */
     } else {
         return 0;
     }
     memcpy(gSaveData + SC_SAVE_OFS_DUELRULES, sf.duel_rules, sizeof(sf.duel_rules));
     memcpy(g_saved_rules, sf.duel_rules, sizeof(g_saved_rules));
+    g_visuals_pref = loaded_vis;
+    g_saved_visuals_pref = loaded_vis;
     g_saved_rules_valid = 1;
     if (gProgress != NULL) {
         int32_t flags = 0;
@@ -266,7 +303,9 @@ static int save_prefs_internal(const char *base_sd_dir, int force) {
     }
     int32_t cur_rules[6];
     memcpy(cur_rules, gSaveData + SC_SAVE_OFS_DUELRULES, sizeof(cur_rules));
-    if (!force && g_saved_rules_valid && memcmp(cur_rules, g_saved_rules, sizeof(cur_rules)) == 0) {
+    if (!force && g_saved_rules_valid &&
+        g_visuals_pref == g_saved_visuals_pref &&
+        memcmp(cur_rules, g_saved_rules, sizeof(cur_rules)) == 0) {
         return 1;
     }
     char dir_path[384];
@@ -289,7 +328,9 @@ static int save_prefs_internal(const char *base_sd_dir, int force) {
     sf.magic = SC_SAVE_MAGIC;
     sf.version = SC_SAVE_VERSION;
     memcpy(sf.duel_rules, cur_rules, sizeof(sf.duel_rules));
-    sf.crc32 = sc_crc32((const uint8_t *)sf.duel_rules, sizeof(sf.duel_rules));
+    sf.visuals_pref = g_visuals_pref;
+    sf.crc32 = sc_crc32((const uint8_t *)sf.duel_rules,
+                        sizeof(sf.duel_rules) + sizeof(sf.visuals_pref));
     size_t wrote = fwrite(&sf, 1u, sizeof(sf), fp);
     int flush_rc = fflush(fp);
     int close_rc = fclose(fp);
@@ -303,6 +344,7 @@ static int save_prefs_internal(const char *base_sd_dir, int force) {
         return 0;
     }
     memcpy(g_saved_rules, cur_rules, sizeof(g_saved_rules));
+    g_saved_visuals_pref = g_visuals_pref;
     g_saved_rules_valid = 1;
     if (gProgress != NULL) {
         int32_t flags = 0;
