@@ -70,6 +70,7 @@ static void chrview_release_all(void) {
 
 /* ---- Shenron / Porunga / Red Shenron 3D Summoning Scene (ShenScene, modes 70-71) ---- */
 extern void *gShenScene;
+extern void *gBtlScene;
 extern void Sc_MainMenuUnlockShenron(void);
 extern void Snd_PlaySe(uint32_t mask, int32_t id);
 
@@ -114,7 +115,9 @@ static int shen_render_frame(void) {
         }
         return 0;
     }
-    if (gBtlCamView == NULL) {
+    /* Do not render 3D ShenScene while Load_RunBlocking() is still running inside ShenScene_Init()
+     * (before DemoCam_Init / Ot_Init / BtlScene_Init(8) have initialized gBtlCamView, gBtlScene, gEftVram). */
+    if (g_sc_app.menu_loading_active || gBtlCamView == NULL || gBtlScene == NULL) {
         return 0;
     }
 
@@ -172,7 +175,7 @@ static int shen_render_frame(void) {
 
     C3D_Mtx proj_sky, proj_world, view_world, view_sky, mvp_sky, mvp_world;
     Mtx_PerspTilt(&proj_sky, fovy, C3D_AspectRatioTop, 10.0f, 80000.0f, false);
-    Mtx_PerspTilt(&proj_world, fovy, C3D_AspectRatioTop, 1.5f, 12000.0f, false);
+    Mtx_PerspTilt(&proj_world, fovy, C3D_AspectRatioTop, 0.2f, 25000.0f, false);
     sc_ps2_mtx_to_c3d(world2view, &view_world);
     view_sky = view_world;
     view_sky.r[0].w = 0.0f;
@@ -184,15 +187,35 @@ static int shen_render_frame(void) {
     if (g_shen_stage_loaded) {
         (void)sc_renderer_draw_stage_pass(&g_shen_stage, &mvp_sky, &mvp_world, &view_world, 0);
     }
+    /* Disable fighter inverted-hull outline on Shenron & Dragon Balls (0.06f hull swallows 0.04-radius balls). */
+    int prev_hi = sc_renderer_get_high_visuals();
+    sc_renderer_set_high_visuals(0);
     if (g_shen_dragon_loaded && oid_dragon >= 0) {
         (void)sc_renderer_draw_fighter_live(&g_shen_dragon, oid_dragon, &mvp_world);
     }
     if (g_shen_balls_loaded && oid_balls >= 0) {
         (void)sc_renderer_draw_fighter_live(&g_shen_balls, oid_balls, &mvp_world);
     }
+    sc_renderer_set_high_visuals(prev_hi);
     if (g_shen_stage_loaded) {
         (void)sc_renderer_draw_stage_pass(&g_shen_stage, &mvp_sky, &mvp_world, &view_world, 1);
     }
+
+    /* Render ShenScene's BT3 BtlScene / OT VFX (view_b_d.c: BtlScene_Draw + Ot_Draw only;
+     * never call sc_vfx_draw() here because ShenScene uses BtlScene_Init(8) without gEftCharSlot). */
+    C3D_BindProgram(sc_renderer_stage_prog());
+    C3D_SetAttrInfo(sc_renderer_stage_attr());
+    C3D_TexEnv *env = C3D_GetTexEnv(0);
+    C3D_TexEnvInit(env);
+    C3D_TexEnvSrc(env, C3D_Both, GPU_TEXTURE0, GPU_PRIMARY_COLOR, 0);
+    C3D_TexEnvFunc(env, C3D_Both, GPU_MODULATE);
+    int u_mvp = sc_renderer_stage_u_mvp();
+    (void)sc_vfx_draw_ot(sc_renderer_bt3_hud_ortho(), u_mvp);
+    {
+        extern void EftVram_Reset(void);
+        EftVram_Reset();
+    }
+
     sc_menu_gfx_render_overlay();
 
     C3D_FrameEnd(0);
@@ -227,7 +250,7 @@ static int chrview_render_frame(void) {
         }
         return 0;
     }
-    if (gBtlCamView == NULL) {
+    if (g_sc_app.menu_loading_active || gBtlCamView == NULL) {
         return 0;
     }
 
@@ -463,8 +486,14 @@ static void uds_poll_peer_ready_bg(void) {
     }
 }
 
+static int32_t g_menu_cur_vsyncs = 1;
+
 static int32_t menu_frame_hook(int32_t vsyncs) {
-    (void)vsyncs;
+    int32_t want_v = (vsyncs >= 2) ? 2 : 1;
+    if (want_v != g_menu_cur_vsyncs) {
+        C3D_FrameRate(want_v >= 2 ? 30.0f : 60.0f);
+        g_menu_cur_vsyncs = want_v;
+    }
     if (!chrview_render_frame() && !shen_render_frame()) {
         sc_menu_gfx_render(g_sc_app.top_target);
     }
@@ -492,6 +521,7 @@ static int uds_run_authentic_charsel(int is_host, ScMenuBattleSelection *out_sel
     }
     sc_input_draw_menu_bottom(SC_MENU_BOT_NONE, 0u, 0);
     C3D_FrameRate(60.0f);
+    g_menu_cur_vsyncs = 1;
 
     sc_vfs_clear_missing();
     sc_vfs_set_missing_hook(sc_scene_battle_missing_hook);
@@ -1090,6 +1120,7 @@ void sc_scene_game_loop_run(void) {
         first_menu_entry = 0;
         sc_assets_unload_combat_for_menu();
         C3D_FrameRate(60.0f);
+        g_menu_cur_vsyncs = 1;
 
         sc_vfs_clear_missing();
         sc_vfs_set_missing_hook(sc_scene_battle_missing_hook);
@@ -1399,27 +1430,34 @@ void sc_scene_game_loop_run(void) {
         } else if (was_replay) {
             BattleReplay_SetActive(0);
             sc_menu_bridge_set_boot_mode(56);
-        } else if (was_demo) {
-            /* Attract Demo always returns to Title Screen (mode 1). */
-            sc_menu_bridge_set_boot_mode(1);
-        } else if (g_sc_app.live_user_quit) {
-            /* START+SELECT quick-exit returns to the active mode's select screen rather than quitting the app. */
-            int32_t cur_m = sc_menu_bridge_get_mode();
-            int32_t back_m = was_story ? 7 : 39;
-            if (!was_story) {
-                if (cur_m == 16) back_m = 14;       /* Mission 100 list */
-                else if (cur_m == 19) back_m = 17;  /* Survival select */
-                else if (cur_m == 23) back_m = 20;  /* Sim Dragon top */
-                else if (cur_m == 27) back_m = 26;  /* Ranking ladder */
-                else if (cur_m == 30) back_m = 28;  /* Ultimate Battle Z courses */
-                else if (cur_m >= 13 && cur_m <= 30) back_m = 13;
-                else if (cur_m >= 33 && cur_m <= 35) back_m = 33;
-                else if (cur_m == 44 || cur_m == 45) {
-                    sc_menu_bridge_clear_train_session();
-                    back_m = 44;
-                }
+        } else {
+            /* Clear active flag when leaving a match after previewing a replay via result id 0x18,
+             * preserving gBattleReplay.setup/data so ReplayMenu can still save it. */
+            if (BattleReplay_IsActive()) {
+                BattleReplay_SetActive(0);
             }
-            sc_menu_bridge_set_boot_mode(back_m);
+            if (was_demo) {
+                /* Attract Demo always returns to Title Screen (mode 1). */
+                sc_menu_bridge_set_boot_mode(1);
+            } else if (g_sc_app.live_user_quit) {
+                /* START+SELECT quick-exit returns to the active mode's select screen rather than quitting the app. */
+                int32_t cur_m = sc_menu_bridge_get_mode();
+                int32_t back_m = was_story ? 7 : 39;
+                if (!was_story) {
+                    if (cur_m == 16) back_m = 14;       /* Mission 100 list */
+                    else if (cur_m == 19) back_m = 17;  /* Survival select */
+                    else if (cur_m == 23) back_m = 20;  /* Sim Dragon top */
+                    else if (cur_m == 27) back_m = 26;  /* Ranking ladder */
+                    else if (cur_m == 30) back_m = 28;  /* Ultimate Battle Z courses */
+                    else if (cur_m >= 13 && cur_m <= 30) back_m = 13;
+                    else if (cur_m >= 33 && cur_m <= 35) back_m = 33;
+                    else if (cur_m == 44 || cur_m == 45) {
+                        sc_menu_bridge_clear_train_session();
+                        back_m = 44;
+                    }
+                }
+                sc_menu_bridge_set_boot_mode(back_m);
+            }
         }
     }
 

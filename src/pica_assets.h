@@ -52,6 +52,7 @@ void sc_tex_pack_free(ScTexPack *pack);
 void sc_tex_pack_set_wrap(ScTexPack *pack, GPU_TEXTURE_WRAP_PARAM wrap_s, GPU_TEXTURE_WRAP_PARAM wrap_t);
 C3D_Tex *sc_tex_pack_find(ScTexPack *pack, uint16_t src_index);
 C3D_Tex *sc_tex_pack_find_exact(ScTexPack *pack, uint16_t src_index);
+int sc_tex_pack_is_alpha(const ScTexPack *pack, uint16_t src_index);
 
 int sc_fighter_load(const char *mdl_path, const char *tex_path, ScFighterAsset *out);
 int sc_fighter_load_mem(const uint8_t *mdl_buf, size_t mdl_len,

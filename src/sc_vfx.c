@@ -1077,7 +1077,6 @@ uint32_t sc_vfx_draw(const C3D_Mtx *mvp_world, const C3D_Mtx *view_world, int u_
     if (!g_vfx_tex_ok || g_vfx_vbo == NULL) {
         return 0u;
     }
-    vfx_begin_ot_tex_cache_frame();
     uint32_t surf_tris = draw_eft_surf_3d(mvp_world, u_mvp_loc);
 
     g_vfx_vcount = 0u;
@@ -1791,6 +1790,7 @@ uint32_t sc_vfx_draw_ot(const C3D_Mtx *ortho, int u_mvp_loc) {
     if (gBtlScene == NULL) {
         return 0u;
     }
+    vfx_begin_ot_tex_cache_frame();
     void *root = *(void **)gBtlScene;
     if (root == NULL) {
         return 0u;

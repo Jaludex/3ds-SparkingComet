@@ -90,8 +90,8 @@ Milestones follow a strict **kill-gate** discipline: each phase must pass its ob
    - [x] **Visuals (Attack Props / BtlObj):** Cook and render all 44 auxiliary 3D battle models (`BTL_FILE_OBJECT` `0x0D1C..0x0D47` — e.g. Dragon Fist dragon, Majin Buu chocolate candy)
    - [ ] **Visuals (3D `EftObj`):** Hook and cook effect-embedded 3D models (`EftObj_Create` `type == 1`) if any attack still needs them
    - [x] **Visuals (Laser/Beam OT Zigzag):** Fix perspective warping on straight OT laser/beam `TRIANGLE_STRIP` effects in `src/sc_vfx.c` (pass `w = 1/Q` for PICA200 perspective-correct UV interpolation and defer `ST * inv_q` to `XYZ2`/`XYZF2`)
-   - [ ] **Bugfix (Visuals — Vegeta Scouter):** Investigate and fix visual glitches on Vegeta (Scouter)'s skin/model
-   - [ ] **Visuals (Ground Shadows):** Render fighter ground shadows using the terrain triangles & height-based alpha already collected every frame by `ObjShadow_Update` / `StgShadow_Collect` (`obj->shadow->tris`) — soft projected shadow texture on O3DS / PERF (< 0.2 ms/frame, ~2 KiB VRAM) and optional 64×64 silhouette render-target pass on N3DS / HIGH
+   - [x] **Bugfix (Visuals — Vegeta Scouter):** Investigate and fix visual glitches on Vegeta (Scouter)'s skin/model *(enabled 2-pass opaque→translucent fighter rendering for `SC_TEX_ETC1A4` `flags & 1` parts with depth-write OFF and skipped them in the inverted-hull outline pass, fixing Vegeta Scouter's lens and 43 affected fighter costumes with zero re-cooking)*
+   - [x] **Visuals (Ground Shadows):** Render fighter ground shadows using the terrain triangles & height-based alpha already collected every frame by `ObjShadow_Update` / `StgShadow_Collect` (`obj->shadow->tris`) — soft projected shadow texture on O3DS / PERF (< 0.2 ms/frame, ~2 KiB VRAM) *(optional 64×64 silhouette render-target pass on N3DS / HIGH deferred)*
 2. **Physical Hardware Kill Gates (Old 3DS / 2DS)** *(deferred until hardware is available)*
    - [x] 10-match stress test + transformations + `.cia` install (FBI) on physical Old 3DS (`< 64 KiB` memory drift, 10 min continuous `ndsp` audio, `< 52 MiB` FCRAM, full-roster check) *(verified on physical Old 3DS by user)*
    - [x] Verify `v0.2.3` multiplicative underwater filter (`GfxWater_Draw`) on physical Old 3DS *(confirmed looking good on physical Old 3DS)*
@@ -99,7 +99,7 @@ Milestones follow a strict **kill-gate** discipline: each phase must pass its ob
 3. **Multiplayer & Cooker UX / Tooling**
    - [x] **Bugfix (UDS Crash):** Fix `SpuHeap_Alloc` (`fit == NULL`, `far = 0x4`) crash on both consoles when launching battle from `sc_scene_uds_lobby_run()` — `longjmp` out of `Progress_Main(0)` skips `Snd_UnloadBank(2)` and `MENU_ARC_FREE(gMenuArc0..11)` (`progress.c:229-241`)
    - [ ] Add automated non-hardware UDS integration test coverage (e.g. `sc_scene_menu` UDS transition + `Snd_Init`/`SpuHeap` check in host/Azahar or dual-instance loopback) while physical consoles are unavailable
-   - [ ] Replace the iterative L/R fighter & X/Y stage picker in `run_uds_lobby()` with authentic BT3 `CharSel` / `StageSel` screens once two consoles connect (Host = P1 picks stage)
+   - [x] Replace the iterative L/R fighter & X/Y stage picker in `run_uds_lobby()` with authentic BT3 `CharSel` / `StageSel` screens once two consoles connect (Host = P1 picks stage)
    - [x] Review & integrate Windows Cooker fixes from collaborator PR *(merged in PR `#20`, `b6265da`)*
    - [x] Run local Linux `-m32` ASan/UBSan 1,800-frame real-ISO determinism check *(passed 2x 1,800 frames with 0 ASan errors and bit-identical `SHA-256=6f3c4884...`)*
 4. **Additional Game Modes**

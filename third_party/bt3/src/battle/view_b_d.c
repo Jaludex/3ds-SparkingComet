@@ -538,10 +538,12 @@ s32 ShenScene_Update(void) {
     Dbg_ProfColor(gBattleProf, 0x80FFFFFF);
     Gfx_MarkPass(0);
 #else
+#ifndef __3DS__
     {
         extern void EftVram_Reset(void);
         EftVram_Reset();
     }
+#endif
 #endif
     return 0;
 }

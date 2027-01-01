@@ -125,7 +125,7 @@ int sc_tex_pack_load_mem(const uint8_t *buf, size_t file_sz, ScTexPack *out) {
         }
         C3D_TexSetFilter(&out->textures[i], GPU_LINEAR, GPU_LINEAR);
         C3D_TexSetWrap(&out->textures[i], GPU_REPEAT, GPU_REPEAT);
-        out->valid[i] = 1u;
+        out->valid[i] = (uint8_t)(1u | ((ent.flags & 1u) ? 2u : 0u));
         if (ent.src_index < 256u && out->lut[ent.src_index] < 0 && i < 32767u) {
             out->lut[ent.src_index] = (int16_t)i;
         }
@@ -210,6 +210,22 @@ C3D_Tex *sc_tex_pack_find(ScTexPack *pack, uint16_t src_index) {
         return &pack->textures[0];
     }
     return NULL;
+}
+
+int sc_tex_pack_is_alpha(const ScTexPack *pack, uint16_t src_index) {
+    if (pack == NULL || pack->count == 0u || pack->valid == NULL) {
+        return 0;
+    }
+    if (src_index < 256u) {
+        int16_t idx = pack->lut[src_index];
+        return (idx >= 0 && (uint32_t)idx < pack->count && (pack->valid[idx] & 2u) != 0u) ? 1 : 0;
+    }
+    for (uint32_t i = 0; i < pack->count; ++i) {
+        if (pack->src_indices[i] == src_index) {
+            return (pack->valid[i] & 2u) != 0u ? 1 : 0;
+        }
+    }
+    return 0;
 }
 
 // ---- SCMD fighter asset ----

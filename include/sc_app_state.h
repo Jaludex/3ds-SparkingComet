@@ -128,6 +128,7 @@ extern int32_t BattleSide_GetMemberChara(int32_t side, int32_t idx);
 extern int32_t BattleSide_GetMemberCostume(int32_t side, int32_t idx);
 extern void *gBtlObjWork;
 extern void BtlObjLight_GetDir(float *out);
+extern void BtlObjLight_GetColor(float *out);
 
 /* ---- Coordinate conversion: PS2 Y-down row-major -> PICA200 Y-up C3D_Mtx ---- */
 

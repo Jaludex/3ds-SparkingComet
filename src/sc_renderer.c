@@ -43,6 +43,8 @@ typedef struct ScBt3HudBatch {
 
 #define BT3_HUD_MAX_BATCHES 256u
 #define BT3_HUD_MAX_VERTS   (512u * 6u)
+#define SC_SHADOW_TEX_SIZE  32u
+#define SC_SHADOW_MAX_VERTS 1024u
 
 static ScShaderPair   g_sh_stage;
 static ScShaderPair   g_sh_fighter;
@@ -50,6 +52,10 @@ static C3D_AttrInfo   g_attr_stage;
 static C3D_AttrInfo   g_attr_fighter;
 static C3D_Tex        g_toon_tex;
 static int            g_toon_tex_ok = 0;
+static C3D_Tex        g_shadow_tex;
+static int            g_shadow_tex_ok = 0;
+static ScStageVertex *g_shadow_vbo[2] = { NULL, NULL };
+static uint32_t       g_shadow_vbo_idx = 0u;
 static int            g_high_visuals = 0;
 
 static ScTexPack      g_hud_res[4];
@@ -125,6 +131,50 @@ int sc_renderer_init(void) {
         }
     }
 
+    /* Build 32x32 Morton-swizzled RGBA4444 soft radial ground shadow texture (2 KiB VRAM). */
+    bool sh_vram = C3D_TexInitVRAM(&g_shadow_tex, SC_SHADOW_TEX_SIZE, SC_SHADOW_TEX_SIZE, GPU_RGBA4);
+    if (sh_vram || C3D_TexInit(&g_shadow_tex, SC_SHADOW_TEX_SIZE, SC_SHADOW_TEX_SIZE, GPU_RGBA4)) {
+        uint16_t *st = (uint16_t *)linearAlloc(SC_SHADOW_TEX_SIZE * SC_SHADOW_TEX_SIZE * sizeof(uint16_t));
+        if (st != NULL) {
+            uint8_t morton[64];
+            for (uint32_t i = 0u; i < 64u; ++i) {
+                uint32_t x = (i & 1u) | ((i & 4u) >> 1) | ((i & 16u) >> 2);
+                uint32_t y = ((i & 2u) >> 1) | ((i & 8u) >> 2) | ((i & 32u) >> 3);
+                morton[i] = (uint8_t)(y * 8u + x);
+            }
+            uint32_t pos = 0u;
+            for (uint32_t ty = 0u; ty < SC_SHADOW_TEX_SIZE; ty += 8u) {
+                for (uint32_t tx = 0u; tx < SC_SHADOW_TEX_SIZE; tx += 8u) {
+                    for (uint32_t m = 0u; m < 64u; ++m) {
+                        uint32_t sx = tx + (morton[m] & 7u);
+                        uint32_t sy = (SC_SHADOW_TEX_SIZE - 1u) - (ty + (morton[m] >> 3));
+                        float dx = ((float)sx + 0.5f) / (float)SC_SHADOW_TEX_SIZE * 2.0f - 1.0f;
+                        float dy = ((float)sy + 0.5f) / (float)SC_SHADOW_TEX_SIZE * 2.0f - 1.0f;
+                        float r = sqrtf(dx * dx + dy * dy) / 0.90f;
+                        if (r > 1.0f) r = 1.0f;
+                        float t = 1.0f - r;
+                        float af = t * t * (3.0f - 2.0f * t);
+                        uint32_t a4 = (uint32_t)(af * 15.0f + 0.5f);
+                        if (a4 > 15u) a4 = 15u;
+                        st[pos++] = (uint16_t)(0xFFF0u | a4);
+                    }
+                }
+            }
+            GSPGPU_FlushDataCache(st, SC_SHADOW_TEX_SIZE * SC_SHADOW_TEX_SIZE * sizeof(uint16_t));
+            C3D_TexLoadImage(&g_shadow_tex, st, GPU_TEXFACE_2D, 0);
+            if (!sh_vram) {
+                C3D_TexFlush(&g_shadow_tex);
+            }
+            C3D_TexSetFilter(&g_shadow_tex, GPU_LINEAR, GPU_LINEAR);
+            C3D_TexSetWrap(&g_shadow_tex, GPU_CLAMP_TO_EDGE, GPU_CLAMP_TO_EDGE);
+            linearFree(st);
+            g_shadow_tex_ok = 1;
+        }
+    }
+    g_shadow_vbo[0] = (ScStageVertex *)linearAlloc(SC_SHADOW_MAX_VERTS * sizeof(ScStageVertex));
+    g_shadow_vbo[1] = (ScStageVertex *)linearAlloc(SC_SHADOW_MAX_VERTS * sizeof(ScStageVertex));
+    g_shadow_vbo_idx = 0u;
+
     AttrInfo_Init(&g_attr_stage);
     AttrInfo_AddLoader(&g_attr_stage, 0, GPU_FLOAT, 3);         /* v0: position */
     AttrInfo_AddLoader(&g_attr_stage, 1, GPU_FLOAT, 2);         /* v1: uv */
@@ -177,6 +227,16 @@ void sc_renderer_fini(void) {
     if (g_portrait_vbo != NULL) {
         linearFree(g_portrait_vbo);
         g_portrait_vbo = NULL;
+    }
+    for (int i = 0; i < 2; ++i) {
+        if (g_shadow_vbo[i] != NULL) {
+            linearFree(g_shadow_vbo[i]);
+            g_shadow_vbo[i] = NULL;
+        }
+    }
+    if (g_shadow_tex_ok) {
+        C3D_TexDelete(&g_shadow_tex);
+        g_shadow_tex_ok = 0;
     }
     if (g_toon_tex_ok) {
         C3D_TexDelete(&g_toon_tex);
@@ -347,14 +407,9 @@ int sc_renderer_get_high_visuals(void) {
     return g_high_visuals;
 }
 
-static void setup_fighter_draw_state(const C3D_Mtx *mvp) {
-    C3D_BindProgram(&g_sh_fighter.prog);
-    C3D_SetAttrInfo(&g_attr_fighter);
-    C3D_DepthTest(true, GPU_GEQUAL, GPU_WRITE_ALL);
-    C3D_AlphaTest(false, GPU_ALWAYS, 0);
-    C3D_AlphaBlend(GPU_BLEND_ADD, GPU_BLEND_ADD, GPU_ONE, GPU_ZERO, GPU_ONE, GPU_ZERO);
-    C3D_CullFace(GPU_CULL_NONE);
-
+static void apply_fighter_color_env(float tint_rgb, float tint_a,
+                                    int has_kaioken, float kaioken_fade,
+                                    float add_r, float add_g, float add_b) {
     C3D_TexEnv *env = C3D_GetTexEnv(0);
     C3D_TexEnvInit(env);
     C3D_TexEnvSrc(env, C3D_Both, GPU_TEXTURE0, GPU_PRIMARY_COLOR, 0);
@@ -370,6 +425,47 @@ static void setup_fighter_draw_state(const C3D_Mtx *mvp) {
         C3D_TexEnvFunc(env1, C3D_Alpha, GPU_REPLACE);
     }
 
+    C3D_TexEnv *env2 = C3D_GetTexEnv(2);
+    C3D_TexEnvInit(env2);
+    if (has_kaioken) {
+        uint32_t ka = (uint32_t)(kaioken_fade * (70.0f / 128.0f) * 255.0f + 0.5f);
+        if (ka > 255u) ka = 255u;
+        /* PICA200 TEXENV color layout: 0xAABBGGRR; PS2 Kaioken RGB = (0xFF, 0x44, 0x66). */
+        C3D_TexEnvSrc(env2, C3D_RGB, GPU_CONSTANT, GPU_PREVIOUS, GPU_CONSTANT);
+        C3D_TexEnvOpRgb(env2, GPU_TEVOP_RGB_SRC_COLOR, GPU_TEVOP_RGB_SRC_COLOR, GPU_TEVOP_RGB_SRC_ALPHA);
+        C3D_TexEnvFunc(env2, C3D_RGB, GPU_INTERPOLATE);
+        C3D_TexEnvSrc(env2, C3D_Alpha, GPU_PREVIOUS, 0, 0);
+        C3D_TexEnvFunc(env2, C3D_Alpha, GPU_REPLACE);
+        C3D_TexEnvColor(env2, (ka << 24) | 0x006644FFu);
+    }
+
+    C3D_TexEnv *env3 = C3D_GetTexEnv(3);
+    C3D_TexEnvInit(env3);
+    if (add_r > 0.5f || add_g > 0.5f || add_b > 0.5f) {
+        uint32_t ar = (add_r >= 255.0f) ? 255u : (uint32_t)(add_r + 0.5f);
+        uint32_t ag = (add_g >= 255.0f) ? 255u : (uint32_t)(add_g + 0.5f);
+        uint32_t ab = (add_b >= 255.0f) ? 255u : (uint32_t)(add_b + 0.5f);
+        C3D_TexEnvSrc(env3, C3D_RGB, GPU_PREVIOUS, GPU_CONSTANT, 0);
+        C3D_TexEnvFunc(env3, C3D_RGB, GPU_ADD);
+        C3D_TexEnvSrc(env3, C3D_Alpha, GPU_PREVIOUS, 0, 0);
+        C3D_TexEnvFunc(env3, C3D_Alpha, GPU_REPLACE);
+        C3D_TexEnvColor(env3, 0xFF000000u | (ab << 16) | (ag << 8) | ar);
+    }
+
+    C3D_FVUnifSet(GPU_VERTEX_SHADER, g_sh_fighter.u_tint, tint_rgb, tint_rgb, tint_rgb, tint_a);
+    C3D_FVUnifSet(GPU_VERTEX_SHADER, g_sh_fighter.u_outline_scale, 0.0f, 0.0f, 0.0f, 0.0f);
+}
+
+static void setup_fighter_draw_state(const C3D_Mtx *mvp) {
+    C3D_BindProgram(&g_sh_fighter.prog);
+    C3D_SetAttrInfo(&g_attr_fighter);
+    C3D_DepthTest(true, GPU_GEQUAL, GPU_WRITE_ALL);
+    C3D_AlphaTest(false, GPU_ALWAYS, 0);
+    C3D_AlphaBlend(GPU_BLEND_ADD, GPU_BLEND_ADD, GPU_ONE, GPU_ZERO, GPU_ONE, GPU_ZERO);
+    C3D_CullFace(GPU_CULL_NONE);
+
+    apply_fighter_color_env(1.0f, 1.0f, 0, 0.0f, 0.0f, 0.0f, 0.0f);
+
     float lx = 0.35f, ly = 0.72f, lz = 0.60f;
     if (gBtlObjWork != NULL) {
         _Alignas(16) float ldir[4] = { 0.0f, 0.0f, 0.0f, 0.0f };
@@ -384,8 +480,6 @@ static void setup_fighter_draw_state(const C3D_Mtx *mvp) {
 
     C3D_FVUnifMtx4x4(GPU_VERTEX_SHADER, g_sh_fighter.u_mvp, mvp);
     C3D_FVUnifSet(GPU_VERTEX_SHADER, g_sh_fighter.u_light_dir, lx, ly, lz, 0.0f);
-    C3D_FVUnifSet(GPU_VERTEX_SHADER, g_sh_fighter.u_tint, 1.0f, 1.0f, 1.0f, 1.0f);
-    C3D_FVUnifSet(GPU_VERTEX_SHADER, g_sh_fighter.u_outline_scale, 0.0f, 0.0f, 0.0f, 0.0f);
 }
 
 static void finish_fighter_draw_state(void) {
@@ -399,37 +493,59 @@ static void finish_fighter_draw_state(void) {
 u32 sc_renderer_draw_fighter_idle(ScFighterAsset *f, const C3D_Mtx *mvp, float anim_t) {
     static C3D_Mtx bone_world[SC_MAX_BONES];
     u32 tris = 0u;
+    int has_alpha_parts = 0;
 
     build_fighter_pose_idle(f, anim_t, bone_world);
     setup_fighter_draw_state(mvp);
 
     C3D_Tex *bound_tex = NULL;
-    for (uint32_t i = 0; i < f->part_count; ++i) {
-        const ScFighterPart *part = &f->parts[i];
-        if (part->index_count < 3u || part->flags != 0u) {
-            continue;
+    for (int pass = 0; pass < 2; ++pass) {
+        if (pass == 1) {
+            if (!has_alpha_parts) {
+                break;
+            }
+            C3D_CullFace(GPU_CULL_NONE);
+            C3D_DepthTest(true, GPU_GEQUAL, GPU_WRITE_COLOR);
+            C3D_AlphaTest(true, GPU_GREATER, 8);
+            C3D_AlphaBlend(GPU_BLEND_ADD, GPU_BLEND_ADD,
+                           GPU_SRC_ALPHA, GPU_ONE_MINUS_SRC_ALPHA,
+                           GPU_ONE, GPU_ZERO);
         }
-        uint32_t bi = part->bone_index < f->bone_count && part->bone_index < SC_MAX_BONES ? part->bone_index : 0u;
-        const ScFighterBone *b = &f->bones[bi];
+        for (uint32_t i = 0; i < f->part_count; ++i) {
+            const ScFighterPart *part = &f->parts[i];
+            if (part->index_count < 3u || part->flags != 0u) {
+                continue;
+            }
+            int is_alpha = sc_tex_pack_is_alpha(&f->tex_pack, part->tex_index);
+            if (pass == 0 && is_alpha) {
+                has_alpha_parts = 1;
+                continue;
+            }
+            if (pass == 1 && !is_alpha) {
+                continue;
+            }
+            uint32_t bi = part->bone_index < f->bone_count && part->bone_index < SC_MAX_BONES ? part->bone_index : 0u;
+            const ScFighterBone *b = &f->bones[bi];
 
-        C3D_Tex *tex = sc_tex_pack_find(&f->tex_pack, part->tex_index);
-        if (tex != NULL && tex != bound_tex) {
-            C3D_TexBind(0, tex);
-            bound_tex = tex;
+            C3D_Tex *tex = sc_tex_pack_find(&f->tex_pack, part->tex_index);
+            if (tex != NULL && tex != bound_tex) {
+                C3D_TexBind(0, tex);
+                bound_tex = tex;
+            }
+
+            C3D_FVUnifMtx3x4(GPU_VERTEX_SHADER, g_sh_fighter.u_mtx_a, &bone_world[bi]);
+            C3D_FVUnifMtx3x4(GPU_VERTEX_SHADER, g_sh_fighter.u_mtx_b, &bone_world[bi]);
+            C3D_FVUnifSet(GPU_VERTEX_SHADER, g_sh_fighter.u_ofs_a, b->ofs_a[0], b->ofs_a[1], b->ofs_a[2], 1.0f);
+            C3D_FVUnifSet(GPU_VERTEX_SHADER, g_sh_fighter.u_ofs_b, b->ofs_a[0], b->ofs_a[1], b->ofs_a[2], 1.0f);
+
+            C3D_BufInfo *buf = C3D_GetBufInfo();
+            BufInfo_Init(buf);
+            const uint8_t *vptr = (const uint8_t *)f->vbo +
+                                  (f->ibo_baked ? 0u : (size_t)part->vertex_base * sizeof(ScFighterVertex));
+            BufInfo_Add(buf, vptr, sizeof(ScFighterVertex), 4, 0x3210);
+            C3D_DrawElements(GPU_TRIANGLES, (int)part->index_count, C3D_UNSIGNED_SHORT, f->ibo + part->index_offset);
+            tris += part->index_count / 3u;
         }
-
-        C3D_FVUnifMtx3x4(GPU_VERTEX_SHADER, g_sh_fighter.u_mtx_a, &bone_world[bi]);
-        C3D_FVUnifMtx3x4(GPU_VERTEX_SHADER, g_sh_fighter.u_mtx_b, &bone_world[bi]);
-        C3D_FVUnifSet(GPU_VERTEX_SHADER, g_sh_fighter.u_ofs_a, b->ofs_a[0], b->ofs_a[1], b->ofs_a[2], 1.0f);
-        C3D_FVUnifSet(GPU_VERTEX_SHADER, g_sh_fighter.u_ofs_b, b->ofs_a[0], b->ofs_a[1], b->ofs_a[2], 1.0f);
-
-        C3D_BufInfo *buf = C3D_GetBufInfo();
-        BufInfo_Init(buf);
-        const uint8_t *vptr = (const uint8_t *)f->vbo +
-                              (f->ibo_baked ? 0u : (size_t)part->vertex_base * sizeof(ScFighterVertex));
-        BufInfo_Add(buf, vptr, sizeof(ScFighterVertex), 4, 0x3210);
-        C3D_DrawElements(GPU_TRIANGLES, (int)part->index_count, C3D_UNSIGNED_SHORT, f->ibo + part->index_offset);
-        tris += part->index_count / 3u;
     }
 
     finish_fighter_draw_state();
@@ -487,38 +603,10 @@ u32 sc_renderer_draw_fighter_live(ScFighterAsset *f, int32_t obj_id, const C3D_M
     }
 
     setup_fighter_draw_state(mvp);
-    if (tint_rgb != 1.0f || tint_a != 1.0f) {
-        C3D_FVUnifSet(GPU_VERTEX_SHADER, g_sh_fighter.u_tint, tint_rgb, tint_rgb, tint_rgb, tint_a);
-    }
-
-    C3D_TexEnv *env2 = C3D_GetTexEnv(2);
-    C3D_TexEnvInit(env2);
-    if (has_kaioken) {
-        uint32_t ka = (uint32_t)(kaioken_fade * (70.0f / 128.0f) * 255.0f + 0.5f);
-        if (ka > 255u) ka = 255u;
-        /* PICA200 TEXENV color layout: 0xAABBGGRR; PS2 Kaioken RGB = (0xFF, 0x44, 0x66). */
-        C3D_TexEnvSrc(env2, C3D_RGB, GPU_CONSTANT, GPU_PREVIOUS, GPU_CONSTANT);
-        C3D_TexEnvOpRgb(env2, GPU_TEVOP_RGB_SRC_COLOR, GPU_TEVOP_RGB_SRC_COLOR, GPU_TEVOP_RGB_SRC_ALPHA);
-        C3D_TexEnvFunc(env2, C3D_RGB, GPU_INTERPOLATE);
-        C3D_TexEnvSrc(env2, C3D_Alpha, GPU_PREVIOUS, 0, 0);
-        C3D_TexEnvFunc(env2, C3D_Alpha, GPU_REPLACE);
-        C3D_TexEnvColor(env2, (ka << 24) | 0x006644FFu);
-    }
-
-    C3D_TexEnv *env3 = C3D_GetTexEnv(3);
-    C3D_TexEnvInit(env3);
-    if (add_r > 0.5f || add_g > 0.5f || add_b > 0.5f) {
-        uint32_t ar = (add_r >= 255.0f) ? 255u : (uint32_t)(add_r + 0.5f);
-        uint32_t ag = (add_g >= 255.0f) ? 255u : (uint32_t)(add_g + 0.5f);
-        uint32_t ab = (add_b >= 255.0f) ? 255u : (uint32_t)(add_b + 0.5f);
-        C3D_TexEnvSrc(env3, C3D_RGB, GPU_PREVIOUS, GPU_CONSTANT, 0);
-        C3D_TexEnvFunc(env3, C3D_RGB, GPU_ADD);
-        C3D_TexEnvSrc(env3, C3D_Alpha, GPU_PREVIOUS, 0, 0);
-        C3D_TexEnvFunc(env3, C3D_Alpha, GPU_REPLACE);
-        C3D_TexEnvColor(env3, 0xFF000000u | (ab << 16) | (ag << 8) | ar);
-    }
+    apply_fighter_color_env(tint_rgb, tint_a, has_kaioken, kaioken_fade, add_r, add_g, add_b);
     C3D_Tex *bound_tex = NULL;
     u32 tris = 0u;
+    int has_alpha_parts = 0;
 
     /* Live facial animation state applies only to BTL_OBJ_TYPE_CHARA (type == 0), not auxiliary BtlObj props. */
     int32_t obj_type = *(const int32_t *)(obj_bytes + 0x0000);
@@ -553,6 +641,7 @@ u32 sc_renderer_draw_fighter_live(ScFighterAsset *f, int32_t obj_id, const C3D_M
         BufInfo_Add(buf, f->vbo, sizeof(ScFighterVertex), 4, 0x3210);
     }
 
+    /* Pass 1: Opaque parts (populates s_bone_a/b cache for Pass 1b outline and Pass 2 alpha parts). */
     for (uint32_t i = 0; i < f->part_count; ++i) {
         const ScFighterPart *part = &f->parts[i];
         if (part->index_count < 3u) {
@@ -612,6 +701,11 @@ u32 sc_renderer_draw_fighter_live(ScFighterAsset *f, int32_t obj_id, const C3D_M
             mtx_b_ptr = &tmp_b;
         }
 
+        if (sc_tex_pack_is_alpha(&f->tex_pack, part->tex_index)) {
+            has_alpha_parts = 1;
+            continue;
+        }
+
         C3D_Tex *tex = NULL;
         if (face_tex_idx >= 0 && (int32_t)part->tex_index == face_tex_idx) {
             if (sub_state >= 4 && sub_state < 8) {
@@ -647,15 +741,16 @@ u32 sc_renderer_draw_fighter_live(ScFighterAsset *f, int32_t obj_id, const C3D_M
         tris += part->index_count / 3u;
     }
 
-    /* Optional N3DS / High-visuals inverted-hull anime ink outline pass (reuses cached s_bone_a/b). */
+    /* Pass 1b: Optional N3DS / High-visuals inverted-hull anime ink outline pass (opaque parts only). */
+    int did_outline = 0;
     if (g_high_visuals && tint_a >= 0.98f) {
+        did_outline = 1;
         C3D_CullFace(GPU_CULL_BACK_CCW);
         C3D_TexEnv *env0 = C3D_GetTexEnv(0);
         C3D_TexEnvInit(env0);
         C3D_TexEnvSrc(env0, C3D_Both, GPU_PRIMARY_COLOR, 0, 0);
         C3D_TexEnvFunc(env0, C3D_Both, GPU_REPLACE);
-        C3D_TexEnv *env1 = C3D_GetTexEnv(1);
-        C3D_TexEnvInit(env1);
+        C3D_TexEnvInit(C3D_GetTexEnv(1));
         C3D_TexEnvInit(C3D_GetTexEnv(2));
         C3D_TexEnvInit(C3D_GetTexEnv(3));
         C3D_FVUnifSet(GPU_VERTEX_SHADER, g_sh_fighter.u_tint, 0.10f, 0.08f, 0.12f, 1.0f);
@@ -664,7 +759,7 @@ u32 sc_renderer_draw_fighter_live(ScFighterAsset *f, int32_t obj_id, const C3D_M
         last_bi = 0xFFFFFFFFu;
         for (uint32_t i = 0; i < f->part_count; ++i) {
             const ScFighterPart *part = &f->parts[i];
-            if (part->index_count < 3u) {
+            if (part->index_count < 3u || sc_tex_pack_is_alpha(&f->tex_pack, part->tex_index)) {
                 continue;
             }
             uint32_t bi = (part->bone_index < f->bone_count) ? part->bone_index : 0u;
@@ -696,8 +791,254 @@ u32 sc_renderer_draw_fighter_live(ScFighterAsset *f, int32_t obj_id, const C3D_M
         C3D_FVUnifSet(GPU_VERTEX_SHADER, g_sh_fighter.u_outline_scale, 0.0f, 0.0f, 0.0f, 0.0f);
     }
 
+    /* Pass 2: Translucent/cutout accessories (scouters, visors, glasses, halos) with depth-write OFF. */
+    if (has_alpha_parts) {
+        if (did_outline) {
+            apply_fighter_color_env(tint_rgb, tint_a, has_kaioken, kaioken_fade, add_r, add_g, add_b);
+        }
+        C3D_CullFace(GPU_CULL_NONE);
+        C3D_DepthTest(true, GPU_GEQUAL, GPU_WRITE_COLOR);
+        C3D_AlphaTest(true, GPU_GREATER, 8);
+        C3D_AlphaBlend(GPU_BLEND_ADD, GPU_BLEND_ADD,
+                       GPU_SRC_ALPHA, GPU_ONE_MINUS_SRC_ALPHA,
+                       GPU_ONE, GPU_ZERO);
+
+        last_bi = 0xFFFFFFFFu;
+        for (uint32_t i = 0; i < f->part_count; ++i) {
+            const ScFighterPart *part = &f->parts[i];
+            if (part->index_count < 3u || !sc_tex_pack_is_alpha(&f->tex_pack, part->tex_index)) {
+                continue;
+            }
+            uint32_t bi = (part->bone_index < f->bone_count) ? part->bone_index : 0u;
+            const ScFighterBone *b = &f->bones[bi];
+            int32_t node_id = (int32_t)b->node_id;
+            uint16_t expected_v = (node_id == 0x30) ? want_mouth_v : 0u;
+            if (part->flags != expected_v) {
+                continue;
+            }
+
+            const C3D_Mtx *mtx_a_ptr;
+            const C3D_Mtx *mtx_b_ptr;
+            C3D_Mtx tmp_a, tmp_b;
+            if (bi < SC_MAX_BONES) {
+                if (s_bone_state[bi] != 2u) {
+                    continue;
+                }
+                mtx_a_ptr = &s_bone_a[bi];
+                mtx_b_ptr = &s_bone_b[bi];
+            } else {
+                if (!BtlObj_IsNodeShown(obj, node_id)) {
+                    continue;
+                }
+                const uint8_t *node = BtlObj_GetNode(obj, node_id);
+                if (node == NULL || node[0x0C] == 0u) {
+                    continue;
+                }
+                sc_ps2_mtx_to_c3d((const float *)(node + 0x10), &tmp_a);
+                if (b->parent_id >= 0) {
+                    sc_ps2_mtx_to_c3d((const float *)(node + 0x50), &tmp_b);
+                } else {
+                    tmp_b = tmp_a;
+                }
+                mtx_a_ptr = &tmp_a;
+                mtx_b_ptr = &tmp_b;
+            }
+
+            C3D_Tex *tex = sc_tex_pack_find(&f->tex_pack, part->tex_index);
+            if (tex != NULL && tex != bound_tex) {
+                C3D_TexBind(0, tex);
+                bound_tex = tex;
+            }
+
+            if (bi >= SC_MAX_BONES || bi != last_bi) {
+                const float *ob = (b->parent_id >= 0) ? b->ofs_b : b->ofs_a;
+                C3D_FVUnifMtx3x4(GPU_VERTEX_SHADER, g_sh_fighter.u_mtx_a, mtx_a_ptr);
+                C3D_FVUnifMtx3x4(GPU_VERTEX_SHADER, g_sh_fighter.u_mtx_b, mtx_b_ptr);
+                C3D_FVUnifSet(GPU_VERTEX_SHADER, g_sh_fighter.u_ofs_a, b->ofs_a[0], b->ofs_a[1], b->ofs_a[2], 1.0f);
+                C3D_FVUnifSet(GPU_VERTEX_SHADER, g_sh_fighter.u_ofs_b, ob[0], ob[1], ob[2], 1.0f);
+                last_bi = (bi < SC_MAX_BONES) ? bi : 0xFFFFFFFFu;
+            }
+
+            if (!f->ibo_baked) {
+                C3D_BufInfo *buf = C3D_GetBufInfo();
+                BufInfo_Init(buf);
+                const uint8_t *vptr = (const uint8_t *)f->vbo + (size_t)part->vertex_base * sizeof(ScFighterVertex);
+                BufInfo_Add(buf, vptr, sizeof(ScFighterVertex), 4, 0x3210);
+            }
+            C3D_DrawElements(GPU_TRIANGLES, (int)part->index_count, C3D_UNSIGNED_SHORT, f->ibo + part->index_offset);
+            tris += part->index_count / 3u;
+        }
+    }
+
     finish_fighter_draw_state();
     return tris;
+}
+
+static uint8_t clamp_u8_shadow(float v) {
+    if (v <= 0.0f) return 0u;
+    if (v >= 255.0f) return 255u;
+    return (uint8_t)(v + 0.5f);
+}
+
+/* Batched terrain-conforming soft ground shadows from BT3 ObjShadow_Update / StgShadow_Collect triangles. */
+u32 sc_renderer_draw_ground_shadows(const int32_t *obj_ids, int obj_count, const C3D_Mtx *mvp_world) {
+    if (!g_shadow_tex_ok || obj_ids == NULL || obj_count <= 0 || mvp_world == NULL) {
+        return 0u;
+    }
+    ScStageVertex *vbo = g_shadow_vbo[g_shadow_vbo_idx & 1u];
+    if (vbo == NULL) {
+        return 0u;
+    }
+
+    float lcol[4] = { 10.0f, 10.0f, 40.0f, 64.0f };
+    if (gBtlObjWork != NULL) {
+        BtlObjLight_GetColor(lcol);
+    }
+    uint8_t cr = clamp_u8_shadow(lcol[0] * 1.5f);
+    uint8_t cg = clamp_u8_shadow(lcol[1] * 1.5f);
+    uint8_t cb = clamp_u8_shadow(lcol[2] * 1.5f);
+    float base_a = lcol[3] * (255.0f / 128.0f);
+    if (base_a < 96.0f) base_a = 96.0f;
+    if (base_a > 185.0f) base_a = 185.0f;
+
+    uint32_t vcount = 0u;
+    for (int k = 0; k < obj_count && vcount + 3u <= SC_SHADOW_MAX_VERTS; ++k) {
+        void *obj = (obj_ids[k] >= 0) ? BtlObj_Get(obj_ids[k]) : NULL;
+        if (obj == NULL) {
+            continue;
+        }
+        const uint8_t *obj_bytes = (const uint8_t *)obj;
+        int32_t obj_unk04 = *(const int32_t *)(obj_bytes + 0x0004);
+        int32_t obj_active = *(const int32_t *)(obj_bytes + 0x0008);
+        uint32_t flags = *(const uint32_t *)(obj_bytes + 0x0A40);
+        if (obj_unk04 == 0 || obj_active == 0 || (flags & 0x2u) == 0u) {
+            continue;
+        }
+        int has_ground = (flags & 0x10000000u) != 0u;
+        int has_flat = (flags & 0x20000000u) != 0u;
+        if (!has_ground && !has_flat) {
+            continue;
+        }
+
+        const float *box = (const float *)(obj_bytes + 0x0AF4);
+        const float *pos = (const float *)(obj_bytes + 0x0970);
+        float cx = 0.5f * (box[0] + box[3]);
+        float cz = 0.5f * (box[2] + box[5]);
+        if (box[3] <= box[0] && box[5] <= box[2]) {
+            cx = pos[0];
+            cz = pos[2];
+        }
+
+        float body_scale = *(const float *)(obj_bytes + 0x0FF4);
+        float R;
+        if (body_scale <= 23.0f) {
+            R = 7.0f;
+        } else if (body_scale <= 50.0f) {
+            R = 9.5f;
+        } else if (body_scale <= 70.0f) {
+            R = 19.0f;
+        } else {
+            R = 32.0f;
+        }
+        float inv_2r = 0.5f / R;
+
+        const uint8_t *sh = *(const uint8_t *const *)(obj_bytes + 0x1668);
+        if (has_ground && sh != NULL) {
+            uint32_t tri_cnt = *(const uint32_t *)(sh + 0x2010);
+            float sh_alpha = *(const float *)(sh + 0x2018);
+            if (tri_cnt == 0u || sh_alpha <= 0.01f) {
+                continue;
+            }
+            if (tri_cnt > 128u) tri_cnt = 128u;
+            if (sh_alpha > 1.0f) sh_alpha = 1.0f;
+            uint8_t ca = (uint8_t)(base_a * sh_alpha + 0.5f);
+            float min_cx = cx - R, max_cx = cx + R;
+            float min_cz = cz - R, max_cz = cz + R;
+
+            for (uint32_t ti = 0u; ti < tri_cnt; ++ti) {
+                const float *t = (const float *)(sh + 0x0010 + (size_t)ti * 0x40u);
+                const float *v0 = t + 0;
+                const float *v1 = t + 4;
+                const float *v2 = t + 8;
+                const float *n  = t + 12;
+
+                float tx_min = v0[0] < v1[0] ? v0[0] : v1[0];
+                if (v2[0] < tx_min) tx_min = v2[0];
+                float tx_max = v0[0] > v1[0] ? v0[0] : v1[0];
+                if (v2[0] > tx_max) tx_max = v2[0];
+                if (tx_max < min_cx || tx_min > max_cx) {
+                    continue;
+                }
+                float tz_min = v0[2] < v1[2] ? v0[2] : v1[2];
+                if (v2[2] < tz_min) tz_min = v2[2];
+                float tz_max = v0[2] > v1[2] ? v0[2] : v1[2];
+                if (v2[2] > tz_max) tz_max = v2[2];
+                if (tz_max < min_cz || tz_min > max_cz) {
+                    continue;
+                }
+                if (vcount + 3u > SC_SHADOW_MAX_VERTS) {
+                    break;
+                }
+                const float *vs[3] = { v0, v1, v2 };
+                for (int vi = 0; vi < 3; ++vi) {
+                    const float *v = vs[vi];
+                    float px = v[0] + n[0] * 0.18f;
+                    float py = v[1] + n[1] * 0.18f;
+                    float pz = v[2] + n[2] * 0.18f;
+                    float u = 0.5f + (v[0] - cx) * inv_2r;
+                    float tv = 0.5f + (v[2] - cz) * inv_2r;
+                    vbo[vcount++] = (ScStageVertex){ px, -py, -pz, u, tv, cr, cg, cb, ca };
+                }
+            }
+        } else if (has_flat && vcount + 6u <= SC_SHADOW_MAX_VERTS) {
+            float h = -pos[1];
+            float sh_alpha = 1.0f;
+            if (h >= 50.0f) {
+                continue;
+            } else if (h > 20.0f) {
+                sh_alpha = 1.0f - (h - 20.0f) / 30.0f;
+            }
+            uint8_t ca = (uint8_t)(base_a * sh_alpha + 0.5f);
+            float x0 = cx - R, x1 = cx + R;
+            float z0 = -(cz + R), z1 = -(cz - R);
+            float y = 0.18f;
+            vbo[vcount++] = (ScStageVertex){ x0, y, z0, 0.0f, 0.0f, cr, cg, cb, ca };
+            vbo[vcount++] = (ScStageVertex){ x1, y, z0, 1.0f, 0.0f, cr, cg, cb, ca };
+            vbo[vcount++] = (ScStageVertex){ x0, y, z1, 0.0f, 1.0f, cr, cg, cb, ca };
+            vbo[vcount++] = (ScStageVertex){ x1, y, z0, 1.0f, 0.0f, cr, cg, cb, ca };
+            vbo[vcount++] = (ScStageVertex){ x1, y, z1, 1.0f, 1.0f, cr, cg, cb, ca };
+            vbo[vcount++] = (ScStageVertex){ x0, y, z1, 0.0f, 1.0f, cr, cg, cb, ca };
+        }
+    }
+
+    if (vcount == 0u) {
+        return 0u;
+    }
+
+    g_shadow_vbo_idx ^= 1u;
+    GSPGPU_FlushDataCache(vbo, vcount * sizeof(ScStageVertex));
+
+    C3D_BindProgram(&g_sh_stage.prog);
+    C3D_SetAttrInfo(&g_attr_stage);
+    C3D_FVUnifMtx4x4(GPU_VERTEX_SHADER, g_sh_stage.u_mvp, mvp_world);
+    C3D_DepthTest(true, GPU_GEQUAL, GPU_WRITE_COLOR);
+    C3D_AlphaTest(true, GPU_GREATER, 4);
+    C3D_AlphaBlend(GPU_BLEND_ADD, GPU_BLEND_ADD,
+                   GPU_SRC_ALPHA, GPU_ONE_MINUS_SRC_ALPHA,
+                   GPU_ZERO, GPU_ONE);
+    C3D_CullFace(GPU_CULL_NONE);
+
+    C3D_TexEnv *env = C3D_GetTexEnv(0);
+    C3D_TexEnvInit(env);
+    C3D_TexEnvSrc(env, C3D_Both, GPU_TEXTURE0, GPU_PRIMARY_COLOR, 0);
+    C3D_TexEnvFunc(env, C3D_Both, GPU_MODULATE);
+    C3D_TexBind(0, &g_shadow_tex);
+
+    C3D_BufInfo *buf = C3D_GetBufInfo();
+    BufInfo_Init(buf);
+    BufInfo_Add(buf, vbo, sizeof(ScStageVertex), 3, 0x210);
+    C3D_DrawArrays(GPU_TRIANGLES, 0, (int)vcount);
+    return vcount / 3u;
 }
 
 /* ---- Native BT3 HUD & fallback portraits ---- */
