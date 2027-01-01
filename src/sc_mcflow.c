@@ -286,6 +286,7 @@ static void mcf_scan_replays(void) {
         if (fp == NULL) {
             continue;
         }
+        setvbuf(fp, NULL, _IOFBF, 64u << 10);
         ScReplayFileHdr hdr;
         memset(&hdr, 0, sizeof(hdr));
         if (fread(&hdr, 1u, sizeof(hdr), fp) == sizeof(hdr) &&
@@ -334,6 +335,7 @@ static int mcf_perform_replay_save(int32_t slot) {
     if (fp == NULL) {
         return 0;
     }
+    setvbuf(fp, NULL, _IOFBF, 64u << 10);
     size_t wh = fwrite(&hdr, 1u, sizeof(hdr), fp);
     size_t wb = fwrite(rep, 1u, (size_t)sz, fp);
     int fl = fflush(fp);
@@ -365,6 +367,7 @@ static int mcf_perform_replay_load(int32_t slot) {
     if (fp == NULL) {
         return 0;
     }
+    setvbuf(fp, NULL, _IOFBF, 64u << 10);
     ScReplayFileHdr hdr;
     memset(&hdr, 0, sizeof(hdr));
     if (fread(&hdr, 1u, sizeof(hdr), fp) != sizeof(hdr) ||

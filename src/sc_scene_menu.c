@@ -43,7 +43,9 @@ static int chrview_is_active(void) {
 
 static void chrview_release_fighter(void) {
     if (g_cv_chara >= 0) {
-        C3D_FrameSync();
+        if (!aptShouldClose()) {
+            C3D_FrameSync();
+        }
         C3D_TexBind(0, NULL);
         sc_fighter_free(&g_cv_fighter);
         memset(&g_cv_fighter, 0, sizeof(g_cv_fighter));
@@ -55,7 +57,9 @@ static void chrview_release_fighter(void) {
 static void chrview_release_all(void) {
     chrview_release_fighter();
     if (g_cv_stage_loaded) {
-        C3D_FrameSync();
+        if (!aptShouldClose()) {
+            C3D_FrameSync();
+        }
         C3D_TexBind(0, NULL);
         sc_stage_free(&g_cv_stage);
         memset(&g_cv_stage, 0, sizeof(g_cv_stage));
@@ -79,7 +83,9 @@ static int            g_shen_balls_loaded = 0;
 
 static void shen_release_all(void) {
     if (g_shen_loaded_id >= 0 || g_shen_stage_loaded || g_shen_dragon_loaded || g_shen_balls_loaded) {
-        C3D_FrameSync();
+        if (!aptShouldClose()) {
+            C3D_FrameSync();
+        }
         C3D_TexBind(0, NULL);
         if (g_shen_dragon_loaded) {
             sc_fighter_free(&g_shen_dragon);

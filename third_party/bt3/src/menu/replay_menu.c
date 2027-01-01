@@ -1,6 +1,8 @@
 #include "common.h"
 #include "menu/dc_password_replay.h"
 
+extern char *strcpy(char *, const char *);
+
 /* The screen's work (overlay .data, 0x3BC9F8). */
 ReplayMenu *gReplayMenu = NULL;
 
