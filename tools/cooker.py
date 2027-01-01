@@ -767,6 +767,7 @@ def sim_roster_file_ids(stages: list[int] | tuple[int, ...], charas: list[int] |
         0x1D0, 0x197,                # gMenuArc9 = baseFile + 15 (Character Reference) & ChrView 3D backdrop stage
         *range(0x1D1, 0x1D9),        # Dragon History 8 saga packs (baseFile + 0x10 + subMenu 0..7)
         0x1D9,                       # gMenuArc12 = baseFile + 0x18 (Shenron wish screen)
+        0x194, 0x195, 0x196,         # Shenron / Porunga / Red Shenron 3D summoning backdrop stages
         *range(0x1C7, 0x1CC),        # baseFile + 6..10 (World Tournament 5 bracket packs)
         *range(0x1FF, 0x2F9),        # BTL_FILE_SCRIPT (Dragon History, Attract Demos, Ultimate Training battle scripts)
         *range(0x3C4, 0x3CE),        # World Tournament invites (0x3C4..0x3C8) & rosters (0x3C9..0x3CD)

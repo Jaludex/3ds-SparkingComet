@@ -43,7 +43,9 @@ static int chrview_is_active(void) {
 
 static void chrview_release_fighter(void) {
     if (g_cv_chara >= 0) {
-        C3D_FrameSync();
+        if (!aptShouldClose()) {
+            C3D_FrameSync();
+        }
         C3D_TexBind(0, NULL);
         sc_fighter_free(&g_cv_fighter);
         memset(&g_cv_fighter, 0, sizeof(g_cv_fighter));
@@ -55,13 +57,181 @@ static void chrview_release_fighter(void) {
 static void chrview_release_all(void) {
     chrview_release_fighter();
     if (g_cv_stage_loaded) {
-        C3D_FrameSync();
+        if (!aptShouldClose()) {
+            C3D_FrameSync();
+        }
         C3D_TexBind(0, NULL);
         sc_stage_free(&g_cv_stage);
         memset(&g_cv_stage, 0, sizeof(g_cv_stage));
         g_cv_stage_loaded = 0;
     }
     g_cv_stage_tried = 0;
+}
+
+/* ---- Shenron / Porunga / Red Shenron 3D Summoning Scene (ShenScene, modes 70-71) ---- */
+extern void *gShenScene;
+extern void *gBtlScene;
+extern void Sc_MainMenuUnlockShenron(void);
+extern void Snd_PlaySe(uint32_t mask, int32_t id);
+
+static ScFighterAsset g_shen_dragon;
+static ScFighterAsset g_shen_balls;
+static ScStageAsset   g_shen_stage;
+static int32_t        g_shen_loaded_id = -1;
+static int            g_shen_stage_loaded = 0;
+static int            g_shen_dragon_loaded = 0;
+static int            g_shen_balls_loaded = 0;
+
+static void shen_release_all(void) {
+    if (g_shen_loaded_id >= 0 || g_shen_stage_loaded || g_shen_dragon_loaded || g_shen_balls_loaded) {
+        if (!aptShouldClose()) {
+            C3D_FrameSync();
+        }
+        C3D_TexBind(0, NULL);
+        if (g_shen_dragon_loaded) {
+            sc_fighter_free(&g_shen_dragon);
+            memset(&g_shen_dragon, 0, sizeof(g_shen_dragon));
+            g_shen_dragon_loaded = 0;
+        }
+        if (g_shen_balls_loaded) {
+            sc_fighter_free(&g_shen_balls);
+            memset(&g_shen_balls, 0, sizeof(g_shen_balls));
+            g_shen_balls_loaded = 0;
+        }
+        if (g_shen_stage_loaded) {
+            sc_stage_free(&g_shen_stage);
+            memset(&g_shen_stage, 0, sizeof(g_shen_stage));
+            g_shen_stage_loaded = 0;
+        }
+        g_shen_loaded_id = -1;
+        sc_menu_gfx_set_vram_cap(3072u * 1024u);
+    }
+}
+
+static int shen_render_frame(void) {
+    if (gShenScene == NULL) {
+        if (g_shen_loaded_id >= 0 || g_shen_stage_loaded || g_shen_dragon_loaded || g_shen_balls_loaded) {
+            shen_release_all();
+        }
+        return 0;
+    }
+    /* Do not render 3D ShenScene while Load_RunBlocking() is still running inside ShenScene_Init()
+     * (before DemoCam_Init / Ot_Init / BtlScene_Init(8) have initialized gBtlCamView, gBtlScene, gEftVram). */
+    if (g_sc_app.menu_loading_active || gBtlCamView == NULL || gBtlScene == NULL) {
+        return 0;
+    }
+
+    const uint8_t *ss = (const uint8_t *)gShenScene;
+    int32_t dragon = 0;
+    int32_t oid_dragon = -1;
+    int32_t oid_balls = -1;
+    /* Offsets verified against third_party/bt3/include/battle/view_b.h (ShenScene). */
+    memcpy(&oid_dragon, ss + 0x14u, sizeof(oid_dragon));
+    memcpy(&oid_balls,  ss + 0x3Cu, sizeof(oid_balls));
+    memcpy(&dragon,     ss + 0x7Cu, sizeof(dragon));
+    if (dragon < 0 || dragon > 2) {
+        dragon = 0;
+    }
+
+    if (g_shen_loaded_id != dragon) {
+        shen_release_all();
+        sc_menu_gfx_set_vram_cap(1536u * 1024u);
+        sc_menu_gfx_clear_cache();
+
+        static const unsigned k_dragon_obj[3] = { 0x120u, 0x121u, 0x129u };
+        static const unsigned k_balls_obj[3]  = { 0x12Au, 0x12Au, 0x12Bu };
+        char p_geo[128], p_tex[128];
+
+        snprintf(p_geo, sizeof(p_geo), SC_BASE_SD_DIR "/stage_shen_%d.scstg", (int)dragon);
+        snprintf(p_tex, sizeof(p_tex), SC_BASE_SD_DIR "/stage_shen_%d.sctex", (int)dragon);
+        if (sc_stage_load(p_geo, p_tex, &g_shen_stage)) {
+            g_shen_stage_loaded = 1;
+        }
+        snprintf(p_geo, sizeof(p_geo), SC_BASE_SD_DIR "/btlobj_%03x.scmdl", k_dragon_obj[dragon]);
+        snprintf(p_tex, sizeof(p_tex), SC_BASE_SD_DIR "/btlobj_%03x.sctex", k_dragon_obj[dragon]);
+        if (sc_fighter_load(p_geo, p_tex, &g_shen_dragon)) {
+            g_shen_dragon_loaded = 1;
+        }
+        snprintf(p_geo, sizeof(p_geo), SC_BASE_SD_DIR "/btlobj_%03x.scmdl", k_balls_obj[dragon]);
+        snprintf(p_tex, sizeof(p_tex), SC_BASE_SD_DIR "/btlobj_%03x.sctex", k_balls_obj[dragon]);
+        if (sc_fighter_load(p_geo, p_tex, &g_shen_balls)) {
+            g_shen_balls_loaded = 1;
+        }
+        g_shen_loaded_id = dragon;
+    }
+
+    C3D_FrameBegin(C3D_FRAME_SYNCDRAW);
+    C3D_RenderTargetClear(g_sc_app.top_target, C3D_CLEAR_ALL, 0x061028FFu, 0);
+    C3D_FrameDrawOn(g_sc_app.top_target);
+
+    const uint8_t *view_bytes = (const uint8_t *)gBtlCamView;
+    const float *world2view = (const float *)(view_bytes + 0x040);
+    float screen_dist = *(const float *)(view_bytes + 0x234);
+    float aspect_y = *(const float *)(view_bytes + 0x23C);
+    float fovy = 2.0f * atanf(224.0f / ((screen_dist > 1.0f ? screen_dist : 433.0f) *
+                                        (aspect_y > 0.1f ? aspect_y : 1.166667f)));
+    if (fovy < 0.45f) fovy = 0.45f;
+    if (fovy > 1.40f) fovy = 1.40f;
+
+    C3D_Mtx proj_sky, proj_world, view_world, view_sky, mvp_sky, mvp_world;
+    Mtx_PerspTilt(&proj_sky, fovy, C3D_AspectRatioTop, 10.0f, 80000.0f, false);
+    Mtx_PerspTilt(&proj_world, fovy, C3D_AspectRatioTop, 0.2f, 25000.0f, false);
+    sc_ps2_mtx_to_c3d(world2view, &view_world);
+    view_sky = view_world;
+    view_sky.r[0].w = 0.0f;
+    view_sky.r[1].w = 0.0f;
+    view_sky.r[2].w = 0.0f;
+    Mtx_Multiply(&mvp_sky, &proj_sky, &view_sky);
+    Mtx_Multiply(&mvp_world, &proj_world, &view_world);
+
+    if (g_shen_stage_loaded) {
+        (void)sc_renderer_draw_stage_pass(&g_shen_stage, &mvp_sky, &mvp_world, &view_world, 0);
+    }
+    /* Disable fighter inverted-hull outline on Shenron & Dragon Balls (0.06f hull swallows 0.04-radius balls). */
+    int prev_hi = sc_renderer_get_high_visuals();
+    sc_renderer_set_high_visuals(0);
+    if (g_shen_dragon_loaded && oid_dragon >= 0) {
+        (void)sc_renderer_draw_fighter_live(&g_shen_dragon, oid_dragon, &mvp_world);
+    }
+    if (g_shen_balls_loaded && oid_balls >= 0) {
+        (void)sc_renderer_draw_fighter_live(&g_shen_balls, oid_balls, &mvp_world);
+    }
+    sc_renderer_set_high_visuals(prev_hi);
+    if (g_shen_stage_loaded) {
+        (void)sc_renderer_draw_stage_pass(&g_shen_stage, &mvp_sky, &mvp_world, &view_world, 1);
+    }
+
+    /* Render ShenScene's BT3 BtlScene / OT VFX (view_b_d.c: BtlScene_Draw + Ot_Draw only;
+     * never call sc_vfx_draw() here because ShenScene uses BtlScene_Init(8) without gEftCharSlot). */
+    C3D_BindProgram(sc_renderer_stage_prog());
+    C3D_SetAttrInfo(sc_renderer_stage_attr());
+    C3D_TexEnv *env = C3D_GetTexEnv(0);
+    C3D_TexEnvInit(env);
+    C3D_TexEnvSrc(env, C3D_Both, GPU_TEXTURE0, GPU_PRIMARY_COLOR, 0);
+    C3D_TexEnvFunc(env, C3D_Both, GPU_MODULATE);
+    int u_mvp = sc_renderer_stage_u_mvp();
+    (void)sc_vfx_draw_ot(sc_renderer_bt3_hud_ortho(), u_mvp);
+    {
+        extern void EftVram_Reset(void);
+        EftVram_Reset();
+    }
+
+    sc_menu_gfx_render_overlay();
+
+    C3D_FrameEnd(0);
+    return 1;
+}
+
+/* Strong override of Sc_TourOnPvpMatchSetup for nwm:UDS multiplayer World Tournament brackets. */
+int32_t Sc_TourOnPvpMatchSetup(int32_t tour_id, int32_t round_idx,
+                               int32_t chara0, int32_t chara1, int32_t stage_id) {
+    g_sc_app.uds_tour_pending = 1;
+    g_sc_app.uds_tour_id = tour_id;
+    g_sc_app.uds_tour_round = round_idx;
+    g_sc_app.uds_tour_chara[0] = chara0;
+    g_sc_app.uds_tour_chara[1] = chara1;
+    g_sc_app.uds_tour_stage = stage_id;
+    return 1; /* Force single full-screen camera (no split-screen) on 3DS. */
 }
 
 static uint8_t clamp_stick_u8(int val) {
@@ -80,7 +250,7 @@ static int chrview_render_frame(void) {
         }
         return 0;
     }
-    if (gBtlCamView == NULL) {
+    if (g_sc_app.menu_loading_active || gBtlCamView == NULL) {
         return 0;
     }
 
@@ -200,6 +370,12 @@ static int menu_pad_hook(int32_t socket, uint8_t data[18]) {
         bot_scr = chrview_is_active() ? SC_MENU_BOT_CHRVIEW : SC_MENU_BOT_CHARREF;
     } else if (cur_mode == 62) {
         bot_scr = SC_MENU_BOT_OPTIONS;
+    } else if (cur_mode >= 48 && cur_mode <= 50) {
+        bot_scr = SC_MENU_BOT_EVO;
+    } else if (cur_mode >= 53 && cur_mode <= 56) {
+        bot_scr = SC_MENU_BOT_DC;
+    } else if (cur_mode == 70 || cur_mode == 71) {
+        bot_scr = SC_MENU_BOT_SHENRON;
     } else if (cur_mode == 33 || cur_mode == 35) {
         bot_scr = SC_MENU_BOT_TOUR;
     } else if (cur_mode == 34 || cur_mode == 39 || cur_mode == 40 || cur_mode == 45 ||
@@ -273,6 +449,16 @@ static int menu_pad_hook(int32_t socket, uint8_t data[18]) {
         else if (in3ds.cpad_y < -45) held |= SC_PS2_DOWN;
     }
 
+    if ((cur_mode == 1 && !g_sc_title_copyright_phase) || cur_mode == 4) {
+        if (sc_menu_bridge_konami_step(in3ds.keys_down)) {
+            (void)sc_menu_bridge_trigger_unlock_all(SC_BASE_SD_DIR);
+            if (cur_mode == 4) {
+                Sc_MainMenuUnlockShenron();
+            }
+            Snd_PlaySe(1u, 1);
+        }
+    }
+
     if (cur_mode == 38 && ((held & SC_PS2_SELECT) != 0u || (in3ds.keys_down & SC_3DS_KEY_SELECT) != 0u)) {
         g_sc_app.uds_lobby_requested = 1;
         longjmp(g_sc_app.menu_exit_jmp, 1);
@@ -300,9 +486,15 @@ static void uds_poll_peer_ready_bg(void) {
     }
 }
 
+static int32_t g_menu_cur_vsyncs = 1;
+
 static int32_t menu_frame_hook(int32_t vsyncs) {
-    (void)vsyncs;
-    if (!chrview_render_frame()) {
+    int32_t want_v = (vsyncs >= 2) ? 2 : 1;
+    if (want_v != g_menu_cur_vsyncs) {
+        C3D_FrameRate(want_v >= 2 ? 30.0f : 60.0f);
+        g_menu_cur_vsyncs = want_v;
+    }
+    if (!chrview_render_frame() && !shen_render_frame()) {
         sc_menu_gfx_render(g_sc_app.top_target);
     }
     g_sc_app.menu_frames++;
@@ -329,6 +521,7 @@ static int uds_run_authentic_charsel(int is_host, ScMenuBattleSelection *out_sel
     }
     sc_input_draw_menu_bottom(SC_MENU_BOT_NONE, 0u, 0);
     C3D_FrameRate(60.0f);
+    g_menu_cur_vsyncs = 1;
 
     sc_vfs_clear_missing();
     sc_vfs_set_missing_hook(sc_scene_battle_missing_hook);
@@ -642,6 +835,207 @@ int sc_scene_uds_lobby_run(ScMatchConfig *out_cfg, ScNetHandshake *out_hs) {
     return 0;
 }
 
+/* Streamlined UDS lobby for World Tournament PvP brackets (skips CharSel, keeps bracket rules). */
+static int sc_scene_uds_tour_lobby_run(ScMatchConfig *io_cfg, const ScMenuBattleSelection *sel, ScNetHandshake *out_hs) {
+    int mode = 0; /* 0=role select, 1=hosting, 2=scanning, 3=handshake */
+    int cursor = 0;
+    int connected = 0;
+    ScUdsRoomInfo rooms[SC_UDS_MAX_ROOMS];
+    uint32_t room_count = 0u;
+    const char *status_line = "TOURNAMENT MATCH (UDS)";
+    int needs_scan = 0;
+    u32 frame_cnt = 0u;
+
+    memset(&g_sc_app.uds_ctx, 0, sizeof(g_sc_app.uds_ctx));
+    g_sc_app.uds_is_host = 0;
+
+    while (aptMainLoop() && !connected) {
+        hidScanInput();
+        u32 down = hidKeysDown();
+        u32 held = hidKeysHeld();
+        touchPosition touch;
+        hidTouchRead(&touch);
+        int touched = (down & KEY_TOUCH) != 0u;
+
+        if ((held & (KEY_START | KEY_SELECT)) == (KEY_START | KEY_SELECT)) {
+            sc_uds_fini(&g_sc_app.uds_ctx);
+            return 0;
+        }
+        if (mode == 0) {
+            if (down & (KEY_DUP | KEY_DDOWN)) cursor ^= 1;
+            int pick = -1;
+            if (down & KEY_A) pick = cursor;
+            else if (touched) {
+                if (touch.px >= 24 && touch.px < 296 && touch.py >= 78 && touch.py < 122) pick = 0;
+                else if (touch.px >= 24 && touch.px < 296 && touch.py >= 130 && touch.py < 174) pick = 1;
+            }
+            if (down & KEY_B) {
+                sc_uds_fini(&g_sc_app.uds_ctx);
+                return 0;
+            }
+            if (pick == 0) {
+                if (sc_uds_init_host(&g_sc_app.uds_ctx, "TourP1", SC_UDS_PASSPHRASE)) {
+                    g_sc_app.uds_is_host = 1;
+                    mode = 1;
+                    status_line = "TOUR ROOM OPEN - WAITING";
+                } else {
+                    status_line = "WIFI OFF OR UDS INIT FAILED";
+                }
+            } else if (pick == 1) {
+                g_sc_app.uds_is_host = 0;
+                mode = 2;
+                cursor = 0;
+                needs_scan = 1;
+                status_line = "SCANNING FOR TOURNAMENT ROOM...";
+            }
+        } else if (mode == 1) {
+            if (down & KEY_B) {
+                sc_uds_fini(&g_sc_app.uds_ctx);
+                mode = 0;
+                cursor = 0;
+                status_line = "TOURNAMENT MATCH (UDS)";
+            } else {
+                uint8_t buf[32];
+                size_t got = 0u;
+                while (sc_uds_recv_raw(&g_sc_app.uds_ctx, buf, sizeof(buf), &got)) {
+                    ScNetClientReady rd;
+                    if (sc_net_unpack_ready(buf, got, &rd)) {
+                        connected = 1;
+                    }
+                }
+                if (sc_uds_host_peer_count(&g_sc_app.uds_ctx) >= 2) {
+                    connected = 1;
+                }
+            }
+        } else {
+            if (needs_scan || (down & KEY_Y)) {
+                needs_scan = 0;
+                room_count = 0u;
+                if (sc_uds_scan_rooms(rooms, SC_UDS_MAX_ROOMS, &room_count)) {
+                    status_line = (room_count > 0u) ? "SELECT ROOM AND PRESS A" : "NO ROOMS - Y TO RESCAN";
+                } else {
+                    status_line = "WIFI OFF OR UDS SCAN FAILED";
+                }
+                if (cursor >= (int)room_count) cursor = 0;
+            }
+            if (down & KEY_B) {
+                mode = 0;
+                cursor = 1;
+                status_line = "TOURNAMENT MATCH (UDS)";
+            } else if (room_count > 0u) {
+                if (down & KEY_DUP)   cursor = (cursor + (int)room_count - 1) % (int)room_count;
+                if (down & KEY_DDOWN) cursor = (cursor + 1) % (int)room_count;
+                if (down & KEY_A) {
+                    if (sc_uds_connect_room(&g_sc_app.uds_ctx, &rooms[cursor].network, "TourP2", SC_UDS_PASSPHRASE)) {
+                        connected = 1;
+                    } else {
+                        status_line = "FAILED TO JOIN - Y TO RESCAN";
+                    }
+                }
+            }
+        }
+
+        if (connected) break;
+
+        ScUdsLobbyView v;
+        memset(&v, 0, sizeof(v));
+        v.mode = mode;
+        v.cursor = cursor;
+        v.room_count = (int)room_count;
+        for (uint32_t i = 0u; i < room_count && i < SC_UDS_MAX_ROOMS; ++i) {
+            v.room_names[i] = rooms[i].host_name;
+        }
+        v.status_line = status_line;
+        v.is_host = g_sc_app.uds_is_host;
+        sc_input_draw_uds_lobby(&v);
+
+        C3D_FrameBegin(C3D_FRAME_SYNCDRAW);
+        C3D_RenderTargetClear(g_sc_app.top_target, C3D_CLEAR_ALL, 0x0A1C46FFu, 0);
+        C3D_FrameDrawOn(g_sc_app.top_target);
+        C3D_FrameEnd(0);
+    }
+
+    if (!connected || !aptMainLoop()) {
+        sc_uds_fini(&g_sc_app.uds_ctx);
+        return 0;
+    }
+
+    /* Broadcast Host's bracket match setup + shared RNG seed directly (no CharSel). */
+    status_line = g_sc_app.uds_is_host ? "SYNCING TOURNAMENT MATCH..." : "WAITING FOR HOST BRACKET...";
+    while (aptMainLoop()) {
+        hidScanInput();
+        u32 down = hidKeysDown();
+        u32 held = hidKeysHeld();
+        if ((down & KEY_B) || (held & (KEY_START | KEY_SELECT)) == (KEY_START | KEY_SELECT)) {
+            sc_uds_fini(&g_sc_app.uds_ctx);
+            return 0;
+        }
+        if (g_sc_app.uds_is_host) {
+            ScNetHandshake hs;
+            memset(&hs, 0, sizeof(hs));
+            hs.magic = SC_NET_HANDSHAKE_MAGIC;
+            hs.rng_seed = (uint32_t)(svcGetSystemTick() ^ 0x544F5552u);
+            if (hs.rng_seed == 0u) hs.rng_seed = 0x12345678u;
+            hs.stage_id = io_cfg->stage_id;
+            hs.chara[0] = io_cfg->chara[0];
+            hs.chara[1] = io_cfg->chara[1];
+            hs.costume[0] = io_cfg->costume[0];
+            hs.costume[1] = io_cfg->costume[1];
+            hs.bgm_id = (uint8_t)(sel->bgm_id >= 0 ? sel->bgm_id : 0x12);
+            hs.frame_delay = SC_NET_DEFAULT_DELAY;
+            hs.protocol_ver = SC_NET_PROTOCOL_VER;
+            uint8_t wire[20];
+            sc_net_pack_handshake(&hs, wire);
+            for (int rep = 0; rep < 6; ++rep) {
+                sc_uds_send_raw(&g_sc_app.uds_ctx, wire, sizeof(wire));
+                svcSleepThread(15000000LL);
+            }
+            *out_hs = hs;
+            return 1;
+        } else {
+            if ((frame_cnt % 15u) == 0u) {
+                ScNetClientReady rd;
+                memset(&rd, 0, sizeof(rd));
+                rd.magic = SC_NET_READY_MAGIC;
+                rd.ready = 1u;
+                rd.protocol_ver = SC_NET_PROTOCOL_VER;
+                uint8_t wire[16];
+                sc_net_pack_ready(&rd, wire);
+                sc_uds_send_raw(&g_sc_app.uds_ctx, wire, sizeof(wire));
+            }
+            uint8_t buf[32];
+            size_t got = 0u;
+            while (sc_uds_recv_raw(&g_sc_app.uds_ctx, buf, sizeof(buf), &got)) {
+                ScNetHandshake hs;
+                if (sc_net_unpack_handshake(buf, got, &hs)) {
+                    io_cfg->stage_id = hs.stage_id;
+                    io_cfg->chara[0] = hs.chara[0];
+                    io_cfg->chara[1] = hs.chara[1];
+                    io_cfg->costume[0] = hs.costume[0];
+                    io_cfg->costume[1] = hs.costume[1];
+                    *out_hs = hs;
+                    return 1;
+                }
+            }
+        }
+        ScUdsLobbyView v;
+        memset(&v, 0, sizeof(v));
+        v.mode = 3;
+        v.status_line = status_line;
+        v.is_host = g_sc_app.uds_is_host;
+        v.peer_ready = g_sc_app.uds_is_host ? 1 : 0;
+        sc_input_draw_uds_lobby(&v);
+
+        C3D_FrameBegin(C3D_FRAME_SYNCDRAW);
+        C3D_RenderTargetClear(g_sc_app.top_target, C3D_CLEAR_ALL, 0x0A1C46FFu, 0);
+        C3D_FrameDrawOn(g_sc_app.top_target);
+        C3D_FrameEnd(0);
+        frame_cnt++;
+    }
+    sc_uds_fini(&g_sc_app.uds_ctx);
+    return 0;
+}
+
 void sc_scene_game_loop_run(void) {
     sc_input_draw_boot_loading(72u, "INITIALIZING BT3 ENGINE...");
     sc_vfs_clear_missing();
@@ -726,6 +1120,7 @@ void sc_scene_game_loop_run(void) {
         first_menu_entry = 0;
         sc_assets_unload_combat_for_menu();
         C3D_FrameRate(60.0f);
+        g_menu_cur_vsyncs = 1;
 
         sc_vfs_clear_missing();
         sc_vfs_set_missing_hook(sc_scene_battle_missing_hook);
@@ -767,6 +1162,7 @@ void sc_scene_game_loop_run(void) {
             }
             sc_menu_gfx_set_active(0);
             chrview_release_all();
+            shen_release_all();
             sc_menu_gfx_clear_cache();
             sc_bt3_set_menu_frame_hook(NULL);
             sc_vfs_set_missing_hook(NULL);
@@ -781,6 +1177,7 @@ void sc_scene_game_loop_run(void) {
             if (!g_sc_app.uds_lobby_requested) {
                 sc_menu_gfx_set_active(0);
                 chrview_release_all();
+                shen_release_all();
                 sc_menu_gfx_clear_cache();
                 sc_bt3_set_menu_frame_hook(NULL);
                 sc_vfs_set_missing_hook(NULL);
@@ -797,6 +1194,7 @@ void sc_scene_game_loop_run(void) {
         sc_menu_gfx_set_vram_cap(0u);
         sc_menu_gfx_set_active(0);
         chrview_release_all();
+        shen_release_all();
         sc_menu_gfx_clear_cache();
         sc_bt3_set_menu_frame_hook(NULL);
         sc_vfs_set_missing_hook(NULL);
@@ -816,6 +1214,8 @@ void sc_scene_game_loop_run(void) {
 
         volatile int was_demo = 0;
         volatile int was_story = 0;
+        volatile int was_replay = 0;
+        volatile int was_tour_uds = 0;
         if (g_sc_app.uds_lobby_requested) {
             g_sc_app.uds_lobby_requested = 0;
             if (!sc_scene_uds_lobby_run(&cfg, &uds_hs)) {
@@ -850,6 +1250,67 @@ void sc_scene_game_loop_run(void) {
             sc_lockstep_init(&g_sc_app.uds_peer, g_sc_app.uds_is_host, uds_hs.frame_delay,
                              sc_uds_as_transport(&g_sc_app.uds_ctx));
             g_sc_app.uds_active = 1;
+        } else if (g_sc_app.uds_tour_pending) {
+            g_sc_app.uds_tour_pending = 0;
+            ScMenuBattleSelection sel;
+            sc_menu_bridge_get_selection(&sel);
+            cfg.stage_id   = (uint16_t)(sel.stage_id >= 0 ? sel.stage_id : g_sc_app.uds_tour_stage);
+            cfg.chara[0]   = (uint16_t)(sel.chara[0] >= 0 ? sel.chara[0] : g_sc_app.uds_tour_chara[0]);
+            cfg.chara[1]   = (uint16_t)(sel.chara[1] >= 0 ? sel.chara[1] : g_sc_app.uds_tour_chara[1]);
+            cfg.costume[0] = (uint8_t)(sel.costume[0] >= 0 ? sel.costume[0] : 0);
+            cfg.costume[1] = (uint8_t)(sel.costume[1] >= 0 ? sel.costume[1] : 0);
+            if (!sc_scene_uds_tour_lobby_run(&cfg, &sel, &uds_hs)) {
+                sc_menu_bridge_set_boot_mode(33);
+                continue;
+            }
+            if (!sc_assets_load_match(&cfg)) {
+                sc_uds_fini(&g_sc_app.uds_ctx);
+                sc_menu_bridge_set_boot_mode(33);
+                continue;
+            }
+            g_sc_app.uds_rng_seed = uds_hs.rng_seed;
+            sc_bt3_set_seed(uds_hs.rng_seed);
+            Rand_SeedFloat(0.1234141f);
+            Rand_Init();
+            /* Mirror Host's bracket match setup on Client while preserving Tournament rules (mode=4). */
+            if (!g_sc_app.uds_is_host) {
+                Battle_ClearWork();
+                BattleSetup_SetRule(0, 4, (int32_t)uds_hs.bgm_id, 0, sel.announcer > 0 ? sel.announcer : 4,
+                                    (int32_t)cfg.stage_id, 1);
+                BattleSetup_SetSide(0, 0, 0, 1, 1, 1, 0, NULL);
+                BattleSetup_SetSide(1, 0, 1, 1, 1, 1, 0, NULL);
+                BattleSetup_SetMember(0, 0, (int32_t)cfg.chara[0], (int32_t)cfg.costume[0], 0, 0, 100.0f, NULL);
+                BattleSetup_SetMember(1, 0, (int32_t)cfg.chara[1], (int32_t)cfg.costume[1], 0, 0, 100.0f, NULL);
+                BattleSetup_Finish();
+            }
+            g_sc_app.uds_last_hash = 0u;
+            memset(&g_sc_app.uds_p1_pkt, 0, sizeof(g_sc_app.uds_p1_pkt));
+            memset(&g_sc_app.uds_p2_pkt, 0, sizeof(g_sc_app.uds_p2_pkt));
+            g_sc_app.uds_p1_pkt.stick_x = SC_NET_STICK_CENTER;
+            g_sc_app.uds_p1_pkt.stick_y = SC_NET_STICK_CENTER;
+            g_sc_app.uds_p2_pkt.stick_x = SC_NET_STICK_CENTER;
+            g_sc_app.uds_p2_pkt.stick_y = SC_NET_STICK_CENTER;
+            sc_lockstep_init(&g_sc_app.uds_peer, g_sc_app.uds_is_host, uds_hs.frame_delay,
+                             sc_uds_as_transport(&g_sc_app.uds_ctx));
+            g_sc_app.uds_active = 1;
+            was_tour_uds = 1;
+        } else if (BattleReplay_IsActive()) {
+            was_replay = 1;
+            int32_t r_stage = Battle_GetStage();
+            int32_t r_c0 = BattleSide_GetMemberChara(0, 0);
+            int32_t r_c1 = BattleSide_GetMemberChara(1, 0);
+            int32_t r_cos0 = BattleSide_GetMemberCostume(0, 0);
+            int32_t r_cos1 = BattleSide_GetMemberCostume(1, 0);
+            cfg.stage_id   = (uint16_t)(r_stage >= 0 ? r_stage : 0);
+            cfg.chara[0]   = (uint16_t)(r_c0 >= 0 ? r_c0 : 0);
+            cfg.chara[1]   = (uint16_t)(r_c1 >= 0 ? r_c1 : 1);
+            cfg.costume[0] = (uint8_t)(r_cos0 >= 0 ? r_cos0 : 0);
+            cfg.costume[1] = (uint8_t)(r_cos1 >= 0 ? r_cos1 : 0);
+            if (!sc_assets_load_match(&cfg)) {
+                BattleReplay_SetActive(0);
+                sc_menu_bridge_set_boot_mode(56);
+                continue;
+            }
         } else if (Battle_GetScript() >= 0) {
             /* Dragon History battle: the .gsc script runs action 1000 inside Load_RunBlocking()
              * and invokes Sc_OnStoryScriptLoaded() with the exact stage & lead fighters. */
@@ -934,8 +1395,10 @@ void sc_scene_game_loop_run(void) {
                 }
             }
             int32_t cur_m = sc_menu_bridge_get_mode();
-            int32_t back_m = was_demo ? 1 : (was_story ? 7 : 39);
-            if (!was_demo && !was_story) {
+            int32_t back_m = was_replay ? 56 : (was_demo ? 1 : (was_story ? 7 : 39));
+            if (was_replay) {
+                BattleReplay_SetActive(0);
+            } else if (!was_demo && !was_story) {
                 if (cur_m >= 13 && cur_m <= 30) back_m = 13;
                 else if (cur_m >= 33 && cur_m <= 35) back_m = 33;
                 else if (cur_m == 44 || cur_m == 45) {
@@ -960,28 +1423,41 @@ void sc_scene_game_loop_run(void) {
             /* Restore live hardware clock RNG when leaving deterministic UDS 2P lockstep. */
             sc_bt3_set_seed(0u);
             Rand_Init();
-            sc_menu_bridge_set_boot_mode(38);
-        } else if (was_demo) {
-            /* Attract Demo always returns to Title Screen (mode 1). */
-            sc_menu_bridge_set_boot_mode(1);
-        } else if (g_sc_app.live_user_quit) {
-            /* START+SELECT quick-exit returns to the active mode's select screen rather than quitting the app. */
-            int32_t cur_m = sc_menu_bridge_get_mode();
-            int32_t back_m = was_story ? 7 : 39;
-            if (!was_story) {
-                if (cur_m == 16) back_m = 14;       /* Mission 100 list */
-                else if (cur_m == 19) back_m = 17;  /* Survival select */
-                else if (cur_m == 23) back_m = 20;  /* Sim Dragon top */
-                else if (cur_m == 27) back_m = 26;  /* Ranking ladder */
-                else if (cur_m == 30) back_m = 28;  /* Ultimate Battle Z courses */
-                else if (cur_m >= 13 && cur_m <= 30) back_m = 13;
-                else if (cur_m >= 33 && cur_m <= 35) back_m = 33;
-                else if (cur_m == 44 || cur_m == 45) {
-                    sc_menu_bridge_clear_train_session();
-                    back_m = 44;
-                }
+            /* Keep mode=35 for World Tournament brackets so the bracket advances naturally. */
+            if (!was_tour_uds) {
+                sc_menu_bridge_set_boot_mode(38);
             }
-            sc_menu_bridge_set_boot_mode(back_m);
+        } else if (was_replay) {
+            BattleReplay_SetActive(0);
+            sc_menu_bridge_set_boot_mode(56);
+        } else {
+            /* Clear active flag when leaving a match after previewing a replay via result id 0x18,
+             * preserving gBattleReplay.setup/data so ReplayMenu can still save it. */
+            if (BattleReplay_IsActive()) {
+                BattleReplay_SetActive(0);
+            }
+            if (was_demo) {
+                /* Attract Demo always returns to Title Screen (mode 1). */
+                sc_menu_bridge_set_boot_mode(1);
+            } else if (g_sc_app.live_user_quit) {
+                /* START+SELECT quick-exit returns to the active mode's select screen rather than quitting the app. */
+                int32_t cur_m = sc_menu_bridge_get_mode();
+                int32_t back_m = was_story ? 7 : 39;
+                if (!was_story) {
+                    if (cur_m == 16) back_m = 14;       /* Mission 100 list */
+                    else if (cur_m == 19) back_m = 17;  /* Survival select */
+                    else if (cur_m == 23) back_m = 20;  /* Sim Dragon top */
+                    else if (cur_m == 27) back_m = 26;  /* Ranking ladder */
+                    else if (cur_m == 30) back_m = 28;  /* Ultimate Battle Z courses */
+                    else if (cur_m >= 13 && cur_m <= 30) back_m = 13;
+                    else if (cur_m >= 33 && cur_m <= 35) back_m = 33;
+                    else if (cur_m == 44 || cur_m == 45) {
+                        sc_menu_bridge_clear_train_session();
+                        back_m = 44;
+                    }
+                }
+                sc_menu_bridge_set_boot_mode(back_m);
+            }
         }
     }
 

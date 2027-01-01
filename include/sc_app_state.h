@@ -64,7 +64,10 @@ extern void BattleSetup_SetMember(int32_t side_no, int32_t idx, int32_t chara, i
                                   int32_t variant, int32_t cpu_level, float health, void *items);
 extern void BattleSetup_Finish(void);
 extern int32_t Battle_GetMode(void);
+extern int32_t Battle_GetStage(void);
 extern int32_t Battle_GetScript(void);
+extern int32_t BattleReplay_IsActive(void);
+extern void    BattleReplay_SetActive(int32_t active);
 extern int32_t Battle_Main(void);
 extern int32_t Progress_Main(int32_t arg);
 extern void *gDuelMenu;
@@ -125,6 +128,7 @@ extern int32_t BattleSide_GetMemberChara(int32_t side, int32_t idx);
 extern int32_t BattleSide_GetMemberCostume(int32_t side, int32_t idx);
 extern void *gBtlObjWork;
 extern void BtlObjLight_GetDir(float *out);
+extern void BtlObjLight_GetColor(float *out);
 
 /* ---- Coordinate conversion: PS2 Y-down row-major -> PICA200 Y-up C3D_Mtx ---- */
 
@@ -153,6 +157,11 @@ typedef struct ScAppState {
 
     /* UDS local wireless lockstep session */
     int               uds_lobby_requested;
+    int               uds_tour_pending;
+    int32_t           uds_tour_id;
+    int32_t           uds_tour_round;
+    int32_t           uds_tour_chara[2];
+    int32_t           uds_tour_stage;
     int               uds_active;
     int               uds_is_host;
     ScUdsContext      uds_ctx;

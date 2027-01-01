@@ -31,6 +31,26 @@ void MainMenu_StartBallLoops(void) {
     }
 }
 
+#ifdef __3DS__
+/* Immediately expose Shenron (item 10) and glow all 7 Dragon Balls if MainMenu is currently open. */
+void Sc_MainMenuUnlockShenron(void) {
+    s32 i;
+    if (gMainMenu == NULL) {
+        return;
+    }
+    for (i = 0; i < gMainMenu->itemCount; i++) {
+        if (gMainMenu->items[i] == 10) {
+            MainMenu_StartBallLoops();
+            return;
+        }
+    }
+    if (gMainMenu->itemCount < MAINMENU_ITEM_MAX) {
+        gMainMenu->items[gMainMenu->itemCount++] = 10;
+    }
+    MainMenu_StartBallLoops();
+}
+#endif
+
 #define MM_RES(n) \
     res = (MTexRes *)MPACK_AT(gMainMenu->res, n); \
     Res_RelocateOffsets(&res, res, res)

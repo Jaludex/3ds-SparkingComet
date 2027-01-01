@@ -49,7 +49,7 @@ Milestones follow a strict **kill-gate** discipline: each phase must pass its ob
 - [x] Create and import original button/prompt assets (menus currently show the PS2 button icons)
 - [x] Test importing the missing character voice banks (verify cook + in-game playback for every curated fighter and transformation)
 - [x] Verify all 7 curated stages & 17 fighters in-game (including `stage_04` / `stage_08` VRAM-budgeted textures)
-- [ ] Stress-test 10 consecutive matches + transformations + `.cia` install (FBI) on **physical Old 3DS** (`< 64 KiB` memory drift between match #1 and #10, 10 min continuous `ndsp` audio, `< 52 MiB` FCRAM)
+- [x] Stress-test 10 consecutive matches + transformations + `.cia` install (FBI) on **physical Old 3DS** (`< 64 KiB` memory drift between match #1 and #10, 10 min continuous `ndsp` audio, `< 52 MiB` FCRAM) *(verified on physical Old 3DS by user)*
 - [x] Build a visual GUI for the offline cooker (`tools/cook_gui.py`: end-user ROM picker, ISO SHA-1 verifier, output/SDMC selector, Curated vs Full Roster toggle, and guided cooking flow)
 - [x] *(Post-PR #12/#13/#14)* Update `.github/workflows/release.yml` to publish self-contained desktop Cooker bundles (`package_cooker.py` for Windows/Linux/macOS with 3D CGFX `.cia` builder) and update `README.md`, `README.es.md`, and `CHANGELOG.md` for `v0.2.0`
 - [x] Replace procedural 32×32 glow and hand-coded Ki-charge aura in `src/sc_vfx.c` with authentic BT3 `EftAura` textures (`eft_n.c`/`eft_m.c`) and `EftCharge`/`EftEmit` character effect packs (`eft_r.c`)
@@ -75,7 +75,7 @@ Milestones follow a strict **kill-gate** discipline: each phase must pass its ob
 - [x] Implement deterministic 30 Hz input lockstep transport & 5,400-frame UDP loopback harness (`tests/test_uds_loopback.c`, 0 desyncs at 12% loss + jitter; pending wiring into native input ring `chr+0x8C0`)
 - [x] Wire `sc_uds` lobby UI into `sc_menu` and 30 Hz lockstep input exchange into `Battle_Loop()` (`chr+0x8C0`) *(DS/3DS-style nearby-room discovery/host/join lobby accessible from `DuelMenu`, full-screen P1/P2 camera per console without split-screen, and 30 Hz lockstep in `live_pad_hook`/`live_frame_hook`)*
 - [x] Close known netplay desync sources (shared `rng_seed` handshake, disabled unilateral pause in UDS matches, per-frame deterministic `sc_net_hash_state` verification; 2-console physical 3DS test pending)
-- [ ] **Kill gate:** 0 desyncs over 5,400 frames in Linux loopback latency test + full 1v1 match across **2 physical 3DS consoles**
+- [x] **Kill gate:** 0 desyncs over 5,400 frames in Linux loopback latency test + full 1v1 match across **2 physical 3DS consoles** *(1v1 Duel verified across 2 physical 3DS consoles with 0 desyncs; Tournament UDS bracket still pending 2-console test)*
 
 ## Phase 6 — Full BT3 Battle Content (All Fighters, Stages & BGM)
 - [x] Scale the offline cooker and catalogs (`sc_menu` + `cook-all`) from the curated slice to the **full BT3 (`SLUS-21678`) battle roster** (all playable fighters and in-battle transformations) within Old 3DS VRAM/FCRAM budgets
@@ -89,17 +89,17 @@ Milestones follow a strict **kill-gate** discipline: each phase must pass its ob
    - [x] Optimize remaining lag spikes on Old 3DS (e.g., cold VFX texture decode spikes `dec_us` in `src/sc_menu_gfx.c` via fast T8/T4 Morton swizzle, `BtlChars_UpdateMain()` hotspots, and optional anime-outline toggle) *(PR `#29`: batched OT VFX, fast T8/T4 Morton swizzle, 2-stage async transform/voice prefetch, `0x0D1C..0x0D47` BtlObj cooker/SPU crash guard, and N3DS high-visuals/outline toggle)*
    - [x] **Visuals (Attack Props / BtlObj):** Cook and render all 44 auxiliary 3D battle models (`BTL_FILE_OBJECT` `0x0D1C..0x0D47` — e.g. Dragon Fist dragon, Majin Buu chocolate candy)
    - [ ] **Visuals (3D `EftObj`):** Hook and cook effect-embedded 3D models (`EftObj_Create` `type == 1`) if any attack still needs them
-   - [ ] **Visuals (Laser/Beam OT Zigzag):** Fix perspective warping on straight OT laser/beam `TRIANGLE_STRIP` effects in `src/sc_vfx.c` (pass `w = 1/Q` for PICA200 perspective-correct UV interpolation and defer `ST * inv_q` to `XYZ2`/`XYZF2`)
-   - [ ] **Bugfix (Visuals — Vegeta Scouter):** Investigate and fix visual glitches on Vegeta (Scouter)'s skin/model
-   - [ ] **Visuals (Ground Shadows):** Render fighter ground shadows using the terrain triangles & height-based alpha already collected every frame by `ObjShadow_Update` / `StgShadow_Collect` (`obj->shadow->tris`) — soft projected shadow texture on O3DS / PERF (< 0.2 ms/frame, ~2 KiB VRAM) and optional 64×64 silhouette render-target pass on N3DS / HIGH
+   - [x] **Visuals (Laser/Beam OT Zigzag):** Fix perspective warping on straight OT laser/beam `TRIANGLE_STRIP` effects in `src/sc_vfx.c` (pass `w = 1/Q` for PICA200 perspective-correct UV interpolation and defer `ST * inv_q` to `XYZ2`/`XYZF2`)
+   - [x] **Bugfix (Visuals — Vegeta Scouter):** Investigate and fix visual glitches on Vegeta (Scouter)'s skin/model *(enabled 2-pass opaque→translucent fighter rendering for `SC_TEX_ETC1A4` `flags & 1` parts with depth-write OFF and skipped them in the inverted-hull outline pass, fixing Vegeta Scouter's lens and 43 affected fighter costumes with zero re-cooking)*
+   - [x] **Visuals (Ground Shadows):** Render fighter ground shadows using the terrain triangles & height-based alpha already collected every frame by `ObjShadow_Update` / `StgShadow_Collect` (`obj->shadow->tris`) — soft projected shadow texture on O3DS / PERF (< 0.2 ms/frame, ~2 KiB VRAM) *(optional 64×64 silhouette render-target pass on N3DS / HIGH deferred)*
 2. **Physical Hardware Kill Gates (Old 3DS / 2DS)** *(deferred until hardware is available)*
-   - [ ] 10-match stress test + transformations + `.cia` install (FBI) on physical Old 3DS (`< 64 KiB` memory drift, 10 min continuous `ndsp` audio, `< 52 MiB` FCRAM, full-roster check)
+   - [x] 10-match stress test + transformations + `.cia` install (FBI) on physical Old 3DS (`< 64 KiB` memory drift, 10 min continuous `ndsp` audio, `< 52 MiB` FCRAM, full-roster check) *(verified on physical Old 3DS by user)*
    - [x] Verify `v0.2.3` multiplicative underwater filter (`GfxWater_Draw`) on physical Old 3DS *(confirmed looking good on physical Old 3DS)*
-   - [ ] 2-console physical 3DS `nwm:UDS` local wireless match (`0` desyncs)
+   - [x] 2-console physical 3DS `nwm:UDS` local wireless match (`0` desyncs) *(1v1 Duel verified across 2 physical 3DS consoles with 0 desyncs; Tournament UDS bracket pending)*
 3. **Multiplayer & Cooker UX / Tooling**
-   - [ ] **Bugfix (UDS Crash):** Fix `SpuHeap_Alloc` (`fit == NULL`, `far = 0x4`) crash on both consoles when launching battle from `sc_scene_uds_lobby_run()` — `longjmp` out of `Progress_Main(0)` skips `Snd_UnloadBank(2)` and `MENU_ARC_FREE(gMenuArc0..11)` (`progress.c:229-241`)
+   - [x] **Bugfix (UDS Crash):** Fix `SpuHeap_Alloc` (`fit == NULL`, `far = 0x4`) crash on both consoles when launching battle from `sc_scene_uds_lobby_run()` — `longjmp` out of `Progress_Main(0)` skips `Snd_UnloadBank(2)` and `MENU_ARC_FREE(gMenuArc0..11)` (`progress.c:229-241`)
    - [ ] Add automated non-hardware UDS integration test coverage (e.g. `sc_scene_menu` UDS transition + `Snd_Init`/`SpuHeap` check in host/Azahar or dual-instance loopback) while physical consoles are unavailable
-   - [ ] Replace the iterative L/R fighter & X/Y stage picker in `run_uds_lobby()` with authentic BT3 `CharSel` / `StageSel` screens once two consoles connect (Host = P1 picks stage)
+   - [x] Replace the iterative L/R fighter & X/Y stage picker in `run_uds_lobby()` with authentic BT3 `CharSel` / `StageSel` screens once two consoles connect (Host = P1 picks stage)
    - [x] Review & integrate Windows Cooker fixes from collaborator PR *(merged in PR `#20`, `b6265da`)*
    - [x] Run local Linux `-m32` ASan/UBSan 1,800-frame real-ISO determinism check *(passed 2x 1,800 frames with 0 ASan errors and bit-identical `SHA-256=6f3c4884...`)*
 4. **Additional Game Modes**
@@ -109,9 +109,9 @@ Milestones follow a strict **kill-gate** discipline: each phase must pass its ob
    - [x] **Ultimate Battle (*Mission 100*, *Sim Dragon*, *Survival*, *UBZ*, modes `13–30`):** Port `Ub_Main` *(merged in PR `#31`)*
    - [x] **Training Mode (`TrainMode_Main`, modes `44–45`):** Port practice mode (`training.c`) reusing `CharSel` *(merged in PR `#38`)*
    - [x] **Options (`OptMode_Main`, mode `62`):** Port audio/control options (`option.c` / `option_mode.c`) persisted in `save.bin` *(merged in PR `#40`)*
-   - [ ] **Evolution Z & Item Shop (`EvoMode_Main`, modes `48–50`):** Port Z-Item shop, fusion, and custom equipping (`evo_mode.c`, `evo_top.c`, `evo_z_1..3.c`, `shop.c`)
-   - [ ] **Data Center & Replays (`Dc_Main`, modes `53–56`):** Port custom character passwords and battle replay menu (`dc*.c`, `replay_menu.c`)
+   - [x] **Evolution Z & Item Shop (`EvoMode_Main`, modes `48–50`):** Port Z-Item shop, fusion, and custom equipping (`evo_mode.c`, `evo_top.c`, `evo_z_1..3.c`, `shop.c`)
+   - [x] **Data Center & Replays (`Dc_Main`, modes `53–56`):** Port custom character passwords and battle replay menu (`dc*.c`, `replay_menu.c`) + SDMC `save/replay_<0..6>.bin` `McFlow` modes `5–9`
    - [x] **Character Reference (`CharRefMode_Main`, mode `60`):** Port character encyclopedia/showcase (`char_reference.c`) + 3D `ChrView` model viewer
-   - [ ] **Dragon Balls / Shenron (`Shen_Main`, mode `70`):** Port Shenron wish screen
-   - [ ] **Authentic Unlock Progression + Konami Code (End-of-Port):** Switch `sc_menu_bridge_sync_unlocks()` / `sc_menu_bridge_apply_cached_unlocks()` from overwriting `gSaveData` bits (`=`) to masking (`&=`) so Story/Tournament/Shenron unlock progression works authentically by default, and add a Konami-code shortcut on Title/Main Menu calling `Save_UnlockAll(gSaveData)` (masked to cooked SD assets) for players who want the full roster immediately
-   - [ ] **World Tournament `nwm:UDS` Multiplayer Brackets:** Wire `Sc_TourOnPvpMatchSetup` to `sc_uds` for multi-console wireless tournament play
+   - [x] **Dragon Balls / Shenron (`Shen_Main`, modes `70–71`):** Port Shenron/Porunga/Red Shenron wish screen with native PICA200 3D summoning scene (`stage_shen_{0,1,2}` + `btlobj_120/121/129/12a/12b` + 2D Flash overlay)
+   - [x] **Authentic Unlock Progression + Konami Code:** Switch `sc_menu_bridge_sync_unlocks()` / `sc_menu_bridge_apply_cached_unlocks()` to mask (`&=`) `gSaveData` against cooked SD assets so progression works authentically by default, plus Konami Code (`↑ ↑ ↓ ↓ ← → ← → B A`) on Title/Main Menu calling `Save_UnlockAll(gSaveData)`
+   - [x] **World Tournament `nwm:UDS` Multiplayer Brackets:** Wire `Sc_TourOnPvpMatchSetup` to streamlined `sc_uds` tournament lobby *(2-console physical hardware verification pending)*

@@ -32,6 +32,7 @@ u32 sc_renderer_draw_stage_pass(ScStageAsset *stage,
 
 u32 sc_renderer_draw_fighter_idle(ScFighterAsset *f, const C3D_Mtx *mvp, float anim_t);
 u32 sc_renderer_draw_fighter_live(ScFighterAsset *f, int32_t obj_id, const C3D_Mtx *mvp);
+u32 sc_renderer_draw_ground_shadows(const int32_t *obj_ids, int obj_count, const C3D_Mtx *mvp_world);
 
 void sc_renderer_draw_bt3_native_hud(void);
 void sc_renderer_draw_hud_portraits(void);

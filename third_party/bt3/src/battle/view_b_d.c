@@ -503,6 +503,7 @@ s32 ShenScene_Update(void) {
         gShenScene->frame++;
         Dbg_ProfColor(gBattleProf, 0x80FFFFFF);
     }
+#ifndef PORT
     view = gBtlCamView;
     Dbg_ProfMark(gBattleProf);
     Gfx_MarkPass(1);
@@ -536,6 +537,14 @@ s32 ShenScene_Update(void) {
     StgFx_DrawOverlay();
     Dbg_ProfColor(gBattleProf, 0x80FFFFFF);
     Gfx_MarkPass(0);
+#else
+#ifndef __3DS__
+    {
+        extern void EftVram_Reset(void);
+        EftVram_Reset();
+    }
+#endif
+#endif
     return 0;
 }
 
@@ -568,8 +577,16 @@ void ShenScene_Init(s32 dragon) {
 
 /* Ends the scene and frees everything ShenScene_Init set up, the backdrop file included. */
 void ShenScene_Term(void) {
+#ifdef PORT
+    if (gShenScene == NULL) {
+        return;
+    }
+#endif
     ShenScene_Nop();
     Heap_Free(gShenScene);
+#ifdef PORT
+    gShenScene = NULL;
+#endif
     File_CancelRequests();
     Job_Clear();
     BtlObj_Term();
@@ -580,6 +597,13 @@ void ShenScene_Term(void) {
     Ot_Term();
     Dma_ResetBuffers();
     Adx_StopAll();
+#ifdef PORT
+    if (((ShenCommon *)gCommonRes->unk20)->stage != NULL) {
+        Heap_Free(((ShenCommon *)gCommonRes->unk20)->stage);
+        ((ShenCommon *)gCommonRes->unk20)->stage = NULL;
+    }
+#else
     Heap_Free(((ShenCommon *)gCommonRes->unk20)->stage);
+#endif
     Fade_ResetAll();
 }

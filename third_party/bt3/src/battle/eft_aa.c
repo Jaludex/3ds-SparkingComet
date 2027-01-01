@@ -700,6 +700,11 @@ void EftCharSlot_Clear0(s32 objId) {
 
 /* The kind-0 effect task of a fighter, or NULL. */
 void *EftCharSlot_Get0(s32 objId) {
+#ifdef __3DS__
+    if (gEftCharSlot == NULL) {
+        return NULL;
+    }
+#endif
     return gEftCharSlot->kind0[objId].task;
 }
 

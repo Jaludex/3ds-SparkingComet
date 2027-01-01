@@ -21,6 +21,7 @@ typedef struct ScSimConfig {
     int32_t target_frames;
     int32_t stage;
     int32_t chara[2];
+    uint16_t items[2][8]; /* optional 1-based Z-Item IDs (all zero = none) */
     uint32_t seed;
     uint32_t heap_bytes;
 } ScSimConfig;
@@ -38,6 +39,8 @@ typedef struct ScSimReport {
     int32_t init_hp[2];
     int32_t min_hp[2];
     int32_t final_hp[2];
+    int32_t init_ki[2];
+    int32_t final_ki[2];
     float final_pos[2][4];
     float pos_delta_sum;
     uint32_t heap_total_bytes;

@@ -2125,8 +2125,8 @@ static void sc_menu_gfx_flush_batches(void) {
                 continue;
             }
             C3D_SetScissor(GPU_SCISSOR_NORMAL,
-                           (u32)(240 - sy1), (u32)sx0,
-                           (u32)(240 - sy0), (u32)sx1);
+                           (u32)(240 - sy1), (u32)(400 - sx1),
+                           (u32)(240 - sy0), (u32)(400 - sx0));
             prev_scissor = 1;
         } else if (prev_scissor) {
             C3D_SetScissor(GPU_SCISSOR_DISABLE, 0, 0, 0, 0);

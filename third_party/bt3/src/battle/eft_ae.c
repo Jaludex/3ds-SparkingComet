@@ -1715,6 +1715,11 @@ void EftVram_UploadAll(void) {
 
 /* Empties the list and rewinds the cursors (from BtlScene_Draw, after the upload). */
 void EftVram_Reset(void) {
+#ifdef __3DS__
+    if (gEftVram == NULL) {
+        return;
+    }
+#endif
     gEftVram->imageNext = 0x2B00;
     gEftVram->clutNext = 0x2A00;
     gEftVram->count = 0;

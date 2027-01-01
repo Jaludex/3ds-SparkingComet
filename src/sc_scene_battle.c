@@ -439,6 +439,18 @@ static int32_t live_frame_hook(void) {
         } else {
             if (stage_ready) {
                 tris += sc_renderer_draw_stage_pass(stage, &mvp_sky, &mvp_world, &view_world, 0);
+                int32_t sh_oids[8];
+                int sh_n = 0;
+                if (oid0 >= 0) sh_oids[sh_n++] = oid0;
+                if (oid1 >= 0) sh_oids[sh_n++] = oid1;
+                for (uint32_t ai = 0u; ai < sc_assets_aux_count() && sh_n < 8; ++ai) {
+                    int32_t aux_oid = -1;
+                    ScFighterAsset *aux = sc_assets_aux(ai, &aux_oid);
+                    if (aux != NULL && aux_oid >= 0) {
+                        sh_oids[sh_n++] = aux_oid;
+                    }
+                }
+                tris += sc_renderer_draw_ground_shadows(sh_oids, sh_n, &mvp_world);
             }
             tris += sc_renderer_draw_fighter_live(sc_assets_fighter(0), oid0, &mvp_world);
             tris += sc_renderer_draw_fighter_live(sc_assets_fighter(1), oid1, &mvp_world);
