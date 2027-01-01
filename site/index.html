@@ -9,11 +9,32 @@
   <link rel="icon" type="image/png" href="assets/favicon-32.png">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700&family=Russo+One&display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Fredoka:wght@600;700&family=M+PLUS+Rounded+1c:wght@500;700;800&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="style.css">
 </head>
 <body>
-  <div class="hero-backdrop" aria-hidden="true"></div>
+  <div class="hero-backdrop" aria-hidden="true">
+    <svg class="bt3-cloud bt3-cloud-left" viewBox="0 0 260 110" fill="none" xmlns="http://www.w3.org/2000/svg">
+      <path d="M-10 88C14 88 26 70 46 68C58 67 66 78 82 76C106 73 116 46 146 46C168 46 176 62 198 58C218 54 226 32 246 28C226 14 198 6 168 12C146 2 114 -4 82 8C52 -2 18 4 -10 18V88Z" fill="url(#cloudFillL)" stroke="#f6d56a" stroke-width="3.5" stroke-linejoin="round"/>
+      <path d="M12 66C30 56 48 54 62 62C74 44 102 36 124 44C144 26 178 24 202 36" stroke="#fff7cf" stroke-width="2.5" stroke-linecap="round" opacity="0.85"/>
+      <defs>
+        <linearGradient id="cloudFillL" x1="120" y1="0" x2="120" y2="90" gradientUnits="userSpaceOnUse">
+          <stop offset="0%" stop-color="#ffffff" stop-opacity="0.92"/>
+          <stop offset="100%" stop-color="#cbe3ff" stop-opacity="0.72"/>
+        </linearGradient>
+      </defs>
+    </svg>
+    <svg class="bt3-cloud bt3-cloud-right" viewBox="0 0 260 110" fill="none" xmlns="http://www.w3.org/2000/svg">
+      <path d="M270 88C246 88 234 70 214 68C202 67 194 78 178 76C154 73 144 46 114 46C92 46 84 62 62 58C42 54 34 32 14 28C34 14 62 6 92 12C114 2 146 -4 178 8C208 -2 242 4 270 18V88Z" fill="url(#cloudFillR)" stroke="#f6d56a" stroke-width="3.5" stroke-linejoin="round"/>
+      <path d="M248 66C230 56 212 54 198 62C186 44 158 36 136 44C116 26 82 24 58 36" stroke="#fff7cf" stroke-width="2.5" stroke-linecap="round" opacity="0.85"/>
+      <defs>
+        <linearGradient id="cloudFillR" x1="140" y1="0" x2="140" y2="90" gradientUnits="userSpaceOnUse">
+          <stop offset="0%" stop-color="#ffffff" stop-opacity="0.92"/>
+          <stop offset="100%" stop-color="#cbe3ff" stop-opacity="0.72"/>
+        </linearGradient>
+      </defs>
+    </svg>
+  </div>
 
   <header class="topbar">
     <a class="brand" href="#">
@@ -95,8 +116,9 @@
             <span class="card-kicker">Content</span>
             <h3>Modes, Full Roster &amp; Audio</h3>
             <p>
-              Duel, 5v5 Team Battle, World Tournament, Ultimate Battle (Mission 100), Opening Movie,
-              44 3D battle props, 161 fighters, 188 costumes, 35 stages, 16,495 ADX voices, and 84 BGM tracks.
+              Dragon History, Duel &amp; 5v5 Team, World Tournament, Ultimate Battle, Ultimate Training,
+              Character Reference (3D viewer), Options, Opening &amp; Ending Movies, 44 3D props,
+              161 fighters, 188 costumes, 35 stages, EN &amp; JP voices, and 84 BGM tracks.
             </p>
           </article>
 
@@ -152,7 +174,7 @@
             <div>
               <h3>Cook assets to your SD card</h3>
               <p>
-                Launch <code>SparkingComet-Cooker</code> (or <code>tools/cooker.py cook-all --full-roster</code>),
+                Launch <code>SparkingComet-Cooker</code> (or <code>tools/cooker.py cook-all</code>),
                 select your ISO and <code>sdmc:/3ds/SparkingComet</code>, and run the full cook to
                 generate all game assets and your personalized 3D-banner <code>.cia</code>.
               </p>
@@ -201,7 +223,8 @@
           <summary>How much SD card space do I need?</summary>
           <p>
             The full BT3 asset pack (35 stages, 161 fighters, 188 alternate costumes, 44 3D battle
-            props, opening movie, full voice and BGM packs) takes roughly <strong>2.1 GiB</strong>.
+            props, opening &amp; ending movies, EN + JP voice packs, and BGM) takes roughly
+            <strong>3.0 GiB</strong> (or about <strong>2.4 GiB</strong> with English voices only).
           </p>
         </details>
       </div>
