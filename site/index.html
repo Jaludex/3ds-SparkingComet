@@ -43,6 +43,7 @@
       <span class="badge">v0.3.0-dev</span>
     </a>
     <nav aria-label="Main navigation">
+      <a href="#screenshots">Screenshots</a>
       <a href="#features">Features</a>
       <a href="#start">Get Started</a>
       <a href="#faq">FAQ</a>
@@ -75,6 +76,93 @@
   </section>
 
   <main class="page">
+    <section class="content" id="screenshots">
+      <div class="section-label">SCREENSHOTS</div>
+      <div class="section-body">
+        <h2>Real 3DS footage</h2>
+        <p class="section-lead">
+          Swipe horizontally or click any thumbnail below to preview battles, special attacks,
+          authentic BT3 menus, and the bottom touchscreen Combat Pad.
+        </p>
+
+        <div class="carousel" role="region" aria-roledescription="carousel" aria-label="In-game screenshots">
+          <div class="carousel-stage">
+            <div class="carousel-controls">
+              <button type="button" class="carousel-btn" data-direction="previous" aria-label="Previous screenshot">‹</button>
+              <button type="button" class="carousel-btn" data-direction="next" aria-label="Next screenshot">›</button>
+            </div>
+
+            <div class="carousel-track" tabindex="0" role="group" aria-label="Slides">
+              <figure class="carousel-slide" role="group" aria-roledescription="slide" aria-label="1 of 6"
+                data-caption="Super Kamehameha over Planet Namek">
+                <div class="carousel-frame">
+                  <img src="assets/screenshots/01-super-kamehameha.png" alt="Super Kamehameha lighting up Planet Namek" width="400" height="240" loading="eager">
+                </div>
+              </figure>
+
+              <figure class="carousel-slide" role="group" aria-roledescription="slide" aria-label="2 of 6"
+                data-caption="Frieza's beam vs SSJ Goku (First Attack! 6 Hits!)">
+                <div class="carousel-frame">
+                  <img src="assets/screenshots/02-frieza-beam.png" alt="Frieza beam hitting Super Saiyan Goku with 6-hit combo HUD" width="400" height="240" loading="lazy">
+                </div>
+              </figure>
+
+              <figure class="carousel-slide" role="group" aria-roledescription="slide" aria-label="3 of 6"
+                data-caption="SSJ3 Goku — 3D Dragon Fist Ultimate">
+                <div class="carousel-frame">
+                  <img src="assets/screenshots/03-dragon-fist.png" alt="3D Golden Dragon roaring during SSJ3 Goku Dragon Fist ultimate" width="400" height="240" loading="lazy">
+                </div>
+              </figure>
+
+              <figure class="carousel-slide" role="group" aria-roledescription="slide" aria-label="4 of 6"
+                data-caption="Authentic BT3 Character Select">
+                <div class="carousel-frame">
+                  <img src="assets/screenshots/04-character-select.png" alt="Budokai Tenkaichi 3 Duel character select screen" width="400" height="240" loading="lazy">
+                </div>
+              </figure>
+
+              <figure class="carousel-slide" role="group" aria-roledescription="slide" aria-label="5 of 6"
+                data-caption="Authentic BT3 Main Menu">
+                <div class="carousel-frame">
+                  <img src="assets/screenshots/05-main-menu.png" alt="Budokai Tenkaichi 3 Main Menu with all game modes" width="400" height="240" loading="lazy">
+                </div>
+              </figure>
+
+              <figure class="carousel-slide" role="group" aria-roledescription="slide" aria-label="6 of 6"
+                data-caption="Bottom Touchscreen — Battle Combat Pad">
+                <div class="carousel-frame is-bottom-screen">
+                  <img src="assets/screenshots/06-combat-pad-bottom.png" alt="3DS bottom touchscreen Combat Pad with Transform, Switch, Descend, and Z-Search buttons" width="320" height="240" loading="lazy">
+                </div>
+              </figure>
+            </div>
+          </div>
+
+          <p class="visually-hidden" role="status" aria-live="polite"></p>
+
+          <nav class="carousel-thumbs" aria-label="Choose a screenshot">
+            <button type="button" class="carousel-thumb" data-index="0" aria-current="true" aria-label="Show slide 1: Super Kamehameha over Planet Namek">
+              <img src="assets/screenshots/01-super-kamehameha.png" alt="" width="400" height="240" loading="lazy">
+            </button>
+            <button type="button" class="carousel-thumb" data-index="1" aria-label="Show slide 2: Frieza's beam vs SSJ Goku">
+              <img src="assets/screenshots/02-frieza-beam.png" alt="" width="400" height="240" loading="lazy">
+            </button>
+            <button type="button" class="carousel-thumb" data-index="2" aria-label="Show slide 3: SSJ3 Goku 3D Dragon Fist Ultimate">
+              <img src="assets/screenshots/03-dragon-fist.png" alt="" width="400" height="240" loading="lazy">
+            </button>
+            <button type="button" class="carousel-thumb" data-index="3" aria-label="Show slide 4: Authentic BT3 Character Select">
+              <img src="assets/screenshots/04-character-select.png" alt="" width="400" height="240" loading="lazy">
+            </button>
+            <button type="button" class="carousel-thumb" data-index="4" aria-label="Show slide 5: Authentic BT3 Main Menu">
+              <img src="assets/screenshots/05-main-menu.png" alt="" width="400" height="240" loading="lazy">
+            </button>
+            <button type="button" class="carousel-thumb is-bottom-thumb" data-index="5" aria-label="Show slide 6: Bottom Touchscreen Combat Pad">
+              <img src="assets/screenshots/06-combat-pad-bottom.png" alt="" width="320" height="240" loading="lazy">
+            </button>
+          </nav>
+        </div>
+      </div>
+    </section>
+
     <section class="content" id="features">
       <div class="section-label">WHAT'S INSIDE</div>
       <div class="section-body">
@@ -241,5 +329,105 @@
     </div>
     <a class="footer-link" href="https://github.com/Jaludex/3ds-SparkingComet">github.com/Jaludex/3ds-SparkingComet ↗</a>
   </footer>
+  <script type="module">
+    const carousel = document.querySelector(".carousel");
+    if (carousel) {
+      const track = carousel.querySelector(".carousel-track");
+      const slides = Array.from(track.querySelectorAll(".carousel-slide"));
+      const thumbs = Array.from(carousel.querySelectorAll(".carousel-thumb"));
+      const prevBtn = carousel.querySelector('[data-direction="previous"]');
+      const nextBtn = carousel.querySelector('[data-direction="next"]');
+      const status = carousel.querySelector('[role="status"]');
+      const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
+
+      let settledIndex = 0;
+      let activeIndex = 0;
+      let pendingTarget = null;
+      let pendingStartLeft = null;
+      let rafId = 0;
+      let fallbackTimer = 0;
+
+      const getNearestIndex = () => {
+        const w = track.clientWidth || 1;
+        return Math.max(0, Math.min(slides.length - 1, Math.round(track.scrollLeft / w)));
+      };
+
+      const setActiveThumb = (idx) => {
+        if (idx === activeIndex && thumbs[idx]?.getAttribute("aria-current") === "true") return;
+        activeIndex = idx;
+        thumbs.forEach((btn, i) => {
+          if (i === idx) btn.setAttribute("aria-current", "true");
+          else btn.removeAttribute("aria-current");
+        });
+      };
+
+      const scrollToIndex = (idx) => {
+        const wrapped = (idx + slides.length) % slides.length;
+        const targetLeft = slides[wrapped].offsetLeft - track.offsetLeft;
+        pendingTarget = wrapped;
+        pendingStartLeft = track.scrollLeft;
+        setActiveThumb(wrapped);
+        track.scrollTo({
+          left: targetLeft,
+          behavior: reducedMotion.matches ? "auto" : "smooth",
+        });
+        if (reducedMotion.matches) {
+          handleSettle();
+        }
+      };
+
+      const handleSettle = () => {
+        const nowLeft = track.scrollLeft;
+        if (pendingTarget !== null && pendingStartLeft !== null && Math.abs(nowLeft - pendingStartLeft) < 1 && getNearestIndex() !== pendingTarget) {
+          return;
+        }
+        const idx = pendingTarget !== null ? pendingTarget : getNearestIndex();
+        pendingTarget = null;
+        pendingStartLeft = null;
+        setActiveThumb(idx);
+        if (idx !== settledIndex) {
+          settledIndex = idx;
+          const caption = slides[idx].dataset.caption || "";
+          status.textContent = `Slide ${idx + 1} of ${slides.length}${caption ? `: ${caption}` : ""}`;
+        }
+      };
+
+      prevBtn.addEventListener("click", () => {
+        const base = pendingTarget !== null ? pendingTarget : getNearestIndex();
+        scrollToIndex(base - 1);
+      });
+
+      nextBtn.addEventListener("click", () => {
+        const base = pendingTarget !== null ? pendingTarget : getNearestIndex();
+        scrollToIndex(base + 1);
+      });
+
+      thumbs.forEach((btn) => {
+        btn.addEventListener("click", () => {
+          const idx = Number(btn.dataset.index);
+          if (!Number.isNaN(idx)) scrollToIndex(idx);
+        });
+      });
+
+      track.addEventListener("scroll", () => {
+        if (pendingTarget === null && !rafId) {
+          rafId = requestAnimationFrame(() => {
+            rafId = 0;
+            setActiveThumb(getNearestIndex());
+          });
+        }
+        if (!("onscrollend" in window)) {
+          clearTimeout(fallbackTimer);
+          fallbackTimer = setTimeout(handleSettle, 120);
+        }
+      }, { passive: true });
+
+      if ("onscrollend" in window) {
+        track.addEventListener("scrollend", handleSettle);
+      }
+
+      setActiveThumb(getNearestIndex());
+    }
+  </script>
 </body>
 </html>
