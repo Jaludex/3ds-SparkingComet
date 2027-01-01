@@ -1,5 +1,6 @@
 #include "sc_menu_bridge.h"
 #include "sc_formats.h"
+#include "sc_input.h"
 
 #include <dirent.h>
 #include <stdio.h>
@@ -164,8 +165,17 @@ int32_t Sc_MenuModeEnabled(int32_t mode) {
     case 41: /* Duel_Mode41 (duel.c) */
     case 44: /* Ultimate Training Menu (training.c) */
     case 45: /* Ultimate Training CharSel (CharSel_Run(2)) */
+    case 48: /* Evolution Z Top Menu (evo_top.c) */
+    case 49: /* Evolution Z Customize (evo_z_*.c) */
+    case 50: /* Item Shop (shop.c) */
+    case 53: /* Data Center Menu (dc_menu.c) */
+    case 54: /* Data Center Password (dc_password.c) */
+    case 55: /* Data Center Custom Character List (dc_list.c) */
+    case 56: /* Data Center Replay Menu (replay_menu.c) */
     case 60: /* Character Reference (char_reference.c / char_reference_mode.c) */
     case 62: /* Options (option.c / option_mode.c) */
+    case 70: /* Shenron Wish Screen (late_a.c) */
+    case 71: /* Shenron Save Screen (late_a_c.c) */
         return 1;
     default:
         return 0;
@@ -288,9 +298,7 @@ void sc_menu_bridge_sync_unlocks(const char *base_sd_dir,
     g_cached_stage_bits = stage_bits;
     g_cached_bgm_bits = bgm_bits;
     g_cached_unlocks_valid = 1;
-    memcpy(gSaveData + SC_SAVE_OFS_CHARABITS, chara_bits, sizeof(chara_bits));
-    memcpy(gSaveData + SC_SAVE_OFS_STAGEBITS, &stage_bits, sizeof(stage_bits));
-    memcpy(gSaveData + SC_SAVE_OFS_BGMBITS, &bgm_bits, sizeof(bgm_bits));
+    sc_menu_bridge_apply_cached_unlocks();
 
     if (gProgress != NULL) {
         int32_t ub_flags = 0;
@@ -351,9 +359,77 @@ void sc_menu_bridge_apply_cached_unlocks(void) {
     if (gSaveData == NULL || !g_cached_unlocks_valid) {
         return;
     }
-    memcpy(gSaveData + SC_SAVE_OFS_CHARABITS, g_cached_chara_bits, sizeof(g_cached_chara_bits));
-    memcpy(gSaveData + SC_SAVE_OFS_STAGEBITS, &g_cached_stage_bits, sizeof(g_cached_stage_bits));
-    memcpy(gSaveData + SC_SAVE_OFS_BGMBITS, &g_cached_bgm_bits, sizeof(g_cached_bgm_bits));
+    /* Mask authentic SaveData unlock bits against cooked SD assets so progression works
+     * while fighters/stages absent from SD remain safely unselectable. */
+    uint64_t save_chara[3];
+    uint64_t save_stage = 0ull;
+    uint32_t save_bgm = 0u;
+    memcpy(save_chara, gSaveData + SC_SAVE_OFS_CHARABITS, sizeof(save_chara));
+    memcpy(&save_stage, gSaveData + SC_SAVE_OFS_STAGEBITS, sizeof(save_stage));
+    memcpy(&save_bgm, gSaveData + SC_SAVE_OFS_BGMBITS, sizeof(save_bgm));
+    for (size_t i = 0u; i < 3u; ++i) {
+        save_chara[i] &= g_cached_chara_bits[i];
+    }
+    save_stage &= g_cached_stage_bits;
+    save_bgm &= g_cached_bgm_bits;
+    memcpy(gSaveData + SC_SAVE_OFS_CHARABITS, save_chara, sizeof(save_chara));
+    memcpy(gSaveData + SC_SAVE_OFS_STAGEBITS, &save_stage, sizeof(save_stage));
+    memcpy(gSaveData + SC_SAVE_OFS_BGMBITS, &save_bgm, sizeof(save_bgm));
+}
+
+/* ---- Konami Code unlock-all shortcut (Up Up Down Down Left Right Left Right B A) ---- */
+
+static const uint32_t k_konami_seq[10] = {
+    SC_3DS_KEY_DUP, SC_3DS_KEY_DUP,
+    SC_3DS_KEY_DDOWN, SC_3DS_KEY_DDOWN,
+    SC_3DS_KEY_DLEFT, SC_3DS_KEY_DRIGHT,
+    SC_3DS_KEY_DLEFT, SC_3DS_KEY_DRIGHT,
+    SC_3DS_KEY_B, SC_3DS_KEY_A
+};
+static const uint32_t k_konami_mask =
+    SC_3DS_KEY_DUP | SC_3DS_KEY_DDOWN | SC_3DS_KEY_DLEFT | SC_3DS_KEY_DRIGHT |
+    SC_3DS_KEY_A | SC_3DS_KEY_B | SC_3DS_KEY_X | SC_3DS_KEY_Y |
+    SC_3DS_KEY_L | SC_3DS_KEY_R | SC_3DS_KEY_START | SC_3DS_KEY_SELECT;
+static size_t g_konami_pos = 0u;
+
+void sc_menu_bridge_konami_reset(void) {
+    g_konami_pos = 0u;
+}
+
+int sc_menu_bridge_konami_step(uint32_t keys_down) {
+    uint32_t relevant = keys_down & k_konami_mask;
+    if (relevant == 0u) {
+        return 0;
+    }
+    if (relevant == k_konami_seq[g_konami_pos]) {
+        g_konami_pos++;
+        if (g_konami_pos >= (sizeof(k_konami_seq) / sizeof(k_konami_seq[0]))) {
+            g_konami_pos = 0u;
+            return 1;
+        }
+        return 0;
+    }
+    /* Retry from the longest matching prefix so UP,UP,UP,DOWN,... still completes. */
+    if (relevant == SC_3DS_KEY_DUP) {
+        g_konami_pos = (g_konami_pos >= 2u && k_konami_seq[1] == SC_3DS_KEY_DUP) ? 2u : 1u;
+    } else {
+        g_konami_pos = 0u;
+    }
+    return 0;
+}
+
+extern void Save_UnlockAll(void *opt);
+
+int sc_menu_bridge_trigger_unlock_all(const char *base_sd_dir) {
+    if (gSaveData == NULL) {
+        return 0;
+    }
+    Save_UnlockAll(gSaveData);
+    sc_menu_bridge_apply_cached_unlocks();
+    if (base_sd_dir != NULL && base_sd_dir[0] != '\0') {
+        return sc_menu_bridge_force_save(base_sd_dir);
+    }
+    return 1;
 }
 
 void sc_menu_bridge_set_save_dir(const char *base_sd_dir) {
@@ -660,6 +736,18 @@ extern void *gOption;
 extern void Option_Term(void);
 extern void *gCharRef;
 extern void CharRef_Term(void);
+extern void *gEvoZ;
+extern void EvoZ_Term(void);
+extern void *gShop;
+extern void Shop_Term(void);
+extern void *gDcSave;
+extern void DcSave_Term(void);
+extern void *gPassWin;
+extern void PassWin_Term(void);
+extern void *gReplayMenu;
+extern void ReplayMenu_Term(void);
+extern void *gShenScene;
+extern void ShenScene_Term(void);
 extern void Adx_StopAll(void);
 extern void Pad_SetRepeat(int32_t delay, int32_t interval);
 extern void Snd_UnloadBank(uint32_t mask);
@@ -667,6 +755,7 @@ extern void Heap_Free(void *ptr);
 extern void *gMenuArc0, *gMenuArc1, *gMenuArc2, *gMenuArc3;
 extern void *gMenuArc4, *gMenuArc5, *gMenuArc6, *gMenuArc7;
 extern void *gMenuArc8, *gMenuArc9, *gMenuArc10, *gMenuArc11;
+extern void *gMenuArc12;
 
 void sc_menu_bridge_cleanup_progress_abort(void) {
     if (gTitle != NULL) {
@@ -684,15 +773,34 @@ void sc_menu_bridge_cleanup_progress_abort(void) {
     if (gCharRef != NULL) {
         CharRef_Term();
     }
+    if (gEvoZ != NULL) {
+        EvoZ_Term();
+    }
+    if (gShop != NULL) {
+        Shop_Term();
+    }
+    if (gDcSave != NULL) {
+        DcSave_Term();
+    }
+    if (gPassWin != NULL) {
+        PassWin_Term();
+    }
+    if (gReplayMenu != NULL) {
+        ReplayMenu_Term();
+    }
+    if (gShenScene != NULL) {
+        ShenScene_Term();
+    }
     Adx_StopAll();
     Pad_SetRepeat(0x14, 1);
     Snd_UnloadBank(2u);
-    void **arcs[12] = {
+    void **arcs[13] = {
         &gMenuArc0, &gMenuArc1, &gMenuArc2, &gMenuArc3,
         &gMenuArc4, &gMenuArc5, &gMenuArc6, &gMenuArc7,
         &gMenuArc8, &gMenuArc9, &gMenuArc10, &gMenuArc11,
+        &gMenuArc12,
     };
-    for (size_t i = 0u; i < 12u; ++i) {
+    for (size_t i = 0u; i < 13u; ++i) {
         if (*arcs[i] != NULL) {
             Heap_Free(*arcs[i]);
             *arcs[i] = NULL;
@@ -721,8 +829,6 @@ static void fallback_return_to_main(void) {
 
 __attribute__((weak)) void FirstRun_Main(void) {}
 __attribute__((weak)) void Movie_PlayOpening(void) { fallback_return_to_main(); }
-__attribute__((weak)) void EvoMode_Main(void) { fallback_return_to_main(); }
-__attribute__((weak)) int32_t Dc_Main(void) { fallback_return_to_main(); return 0; }
 
 /* Weak fallback stubs for McFlow_* (overridden by src/sc_mcflow.c on 3DS). */
 __attribute__((weak)) void McFlow_Init(int32_t unused) { (void)unused; }

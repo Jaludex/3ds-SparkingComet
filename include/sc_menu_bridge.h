@@ -46,8 +46,16 @@ void sc_menu_bridge_sync_unlocks(const char *base_sd_dir,
                                  uint32_t *out_fighters,
                                  uint32_t *out_stages);
 
-/* Re-apply cached SDMC unlock bits to gSaveData in O(1) RAM time (0 SD I/O, audio-safe). */
+/* Re-apply cached SDMC unlock mask (&=) to gSaveData in O(1) RAM time (0 SD I/O, audio-safe). */
 void sc_menu_bridge_apply_cached_unlocks(void);
+
+/* Feed keys_down (SC_3DS_KEY_*) to the Konami Code detector (Up Up Down Down Left Right Left Right B A).
+ * Returns 1 on completion and resets the detector. */
+void sc_menu_bridge_konami_reset(void);
+int  sc_menu_bridge_konami_step(uint32_t keys_down);
+
+/* Trigger Save_UnlockAll(), mask to cooked SD assets, and persist save.bin. */
+int  sc_menu_bridge_trigger_unlock_all(const char *base_sd_dir);
 
 /* Load / persist DuelMenu rule preferences (gSaveData + 0x0C34) and 3DS visuals mode to <base_sd_dir>/save/save.bin. */
 void sc_menu_bridge_set_save_dir(const char *base_sd_dir);

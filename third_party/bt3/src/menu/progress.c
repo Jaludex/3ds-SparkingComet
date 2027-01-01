@@ -44,7 +44,7 @@ extern s32 Ub_Main(void);
 extern s32 Tour_Main(void);
 extern s32 Duel_Main(void);
 extern s32 TrainMode_Main(void);
-extern void EvoMode_Main(void);
+extern s32 EvoMode_Main(void);
 extern s32 Dc_Main(void);
 extern void CharRefMode_Main(void);
 extern void OptMode_Main(void);

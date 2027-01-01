@@ -963,6 +963,9 @@ static uint32_t get_menu_bottom_buttons(ScMenuBottomScreen screen, const ScMenuB
     case SC_MENU_BOT_OPTIONS:  *out_btns = k_main;    return 2u;
     case SC_MENU_BOT_CHARREF:  *out_btns = k_main;    return 2u;
     case SC_MENU_BOT_CHRVIEW:  *out_btns = k_chrview; return 1u;
+    case SC_MENU_BOT_EVO:      *out_btns = k_main;    return 2u;
+    case SC_MENU_BOT_DC:       *out_btns = k_main;    return 2u;
+    case SC_MENU_BOT_SHENRON:  *out_btns = k_main;    return 2u;
     case SC_MENU_BOT_DUEL:     *out_btns = k_duel;    return 4u;
     case SC_MENU_BOT_CHARSEL: *out_btns = k_charsel; return 2u;
     case SC_MENU_BOT_TOUR:    *out_btns = k_charsel; return 2u;
@@ -1300,6 +1303,9 @@ void sc_input_draw_menu_bottom(ScMenuBottomScreen screen, uint32_t pressed_btn_m
             else if (screen == SC_MENU_BOT_OPTIONS)  title = "OPTIONS";
             else if (screen == SC_MENU_BOT_CHARREF)  title = "CHARACTER REFERENCE";
             else if (screen == SC_MENU_BOT_CHRVIEW)  title = "3D MODEL VIEWER";
+            else if (screen == SC_MENU_BOT_EVO)      title = "EVOLUTION Z";
+            else if (screen == SC_MENU_BOT_DC)       title = "DATA CENTER";
+            else if (screen == SC_MENU_BOT_SHENRON)  title = "SHENRON";
             else if (screen == SC_MENU_BOT_CHARSEL)  title = "FIGHTER & STAGE SELECT";
             else if (screen == SC_MENU_BOT_TOUR)    title = "WORLD TOURNAMENT";
             else if (screen == SC_MENU_BOT_UB)      title = "ULTIMATE BATTLE";
@@ -1315,8 +1321,11 @@ void sc_input_draw_menu_bottom(ScMenuBottomScreen screen, uint32_t pressed_btn_m
             if (screen == SC_MENU_BOT_MAIN) {
                 hint = "D-PAD / C-PAD: SELECT   A: ENTER   B: TITLE";
             } else if (screen == SC_MENU_BOT_HISTORY || screen == SC_MENU_BOT_TRAINING ||
-                       screen == SC_MENU_BOT_OPTIONS || screen == SC_MENU_BOT_CHARREF) {
+                       screen == SC_MENU_BOT_OPTIONS || screen == SC_MENU_BOT_CHARREF ||
+                       screen == SC_MENU_BOT_DC || screen == SC_MENU_BOT_SHENRON) {
                 hint = "D-PAD / C-PAD: SELECT   A: OK   B: BACK";
+            } else if (screen == SC_MENU_BOT_EVO) {
+                hint = "D-PAD: SELECT  L/R: PAGE  A: OK  B: BACK";
             } else if (screen == SC_MENU_BOT_CHRVIEW) {
                 hint = "C-PAD / D-PAD: ROTATE   B: BACK";
             } else if (screen == SC_MENU_BOT_LOADING) {

@@ -296,6 +296,12 @@ MENU_OBJS       := $(BUILD_HOST)/tests/test_menu.o $(BUILD_HOST)/src/sc_menu.o
 $(MENU_BIN): $(MENU_OBJS)
 	$(HOST_CC) $(HOST_CFLAGS) $^ -o $@
 
+MENU_BRIDGE_BIN  := $(BUILD_HOST)/test_menu_bridge
+MENU_BRIDGE_OBJS := $(BUILD_HOST)/tests/test_menu_bridge.o $(BUILD_HOST)/src/sc_menu_bridge.o $(BUILD_HOST)/src/sc_formats.o
+
+$(MENU_BRIDGE_BIN): $(MENU_BRIDGE_OBJS)
+	$(HOST_CC) $(HOST_CFLAGS) $^ -o $@
+
 check-menu-arm: $(BUILD_3DS)/src/sc_menu.o
 	@echo "check-menu-arm: OK (sc_menu.c compiled for ARMv6K with 0 warnings)"
 
@@ -308,13 +314,14 @@ $(AUDIO_BIN): $(AUDIO_OBJS)
 check-audio-arm: $(BUILD_3DS)/src/sc_audio.o $(BUILD_3DS)/src/sc_formats.o
 	@echo "check-audio-arm: OK (sc_audio.c + sc_formats.c compiled for ARMv6K with 0 warnings)"
 
-test: $(HOST_BIN) $(VU0_BIN) $(INPUT_BIN) $(HUD_BIN) $(UDS_BIN) $(MENU_BIN) $(AUDIO_BIN)
+test: $(HOST_BIN) $(VU0_BIN) $(INPUT_BIN) $(HUD_BIN) $(UDS_BIN) $(MENU_BIN) $(MENU_BRIDGE_BIN) $(AUDIO_BIN)
 	./$(HOST_BIN)
 	./$(VU0_BIN)
 	./$(INPUT_BIN)
 	./$(HUD_BIN)
 	./$(UDS_BIN)
 	./$(MENU_BIN)
+	./$(MENU_BRIDGE_BIN)
 	./$(AUDIO_BIN)
 	SC_VALIDATOR_BIN=$(HOST_BIN) python3 -m unittest discover -s tests -v
 
