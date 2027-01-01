@@ -116,7 +116,62 @@ static int run_unit_tests(void) {
     return 0;
 }
 
+static int run_evo_z_test(const char *sim_dir) {
+    /* Verified 1-based Z-Item IDs from pzs3us1/00003.bin (ChrTblFile section 2):
+     *   125: Health +1 (sold=1, stock=0, slots=2, ability bit 0x62 -> +10000 healthMax)
+     *    51: Starting Ki Max (sold=1, stock=2, slots=1, ability bit 0x19 -> ki = kiMax = 100000)
+     */
+    ScSimConfig base_cfg = {
+        .sim_dir = sim_dir,
+        .target_frames = 180,
+        .stage = 0,
+        .chara = { 1, 22 },
+        .seed = 0x12345678u,
+        .heap_bytes = 20u * 1024u * 1024u
+    };
+    ScSimConfig evo_cfg = base_cfg;
+    evo_cfg.items[0][0] = 125u;
+    evo_cfg.items[0][1] = 51u;
+
+    ScSimReport rep_base, rep_evo;
+    int rc_base = sc_sim_run(&base_cfg, &rep_base);
+    int rc_evo  = sc_sim_run(&evo_cfg, &rep_evo);
+
+    printf("evo_z base: status=%d frames=%d fight=%d hp0=%d->%d ki0=%d->%d hp1=%d ki1=%d peak=%u/%u fails=%d sha256=%s err=%s\n",
+           rc_base, (int)rep_base.frames_run, (int)rep_base.fight_frames,
+           (int)rep_base.init_hp[0], (int)rep_base.final_hp[0],
+           (int)rep_base.init_ki[0], (int)rep_base.final_ki[0],
+           (int)rep_base.init_hp[1], (int)rep_base.init_ki[1],
+           (unsigned)rep_base.heap_peak_bytes, (unsigned)rep_base.heap_total_bytes,
+           (int)rep_base.heap_failed_allocs, rep_base.sha256_hex, rep_base.error_msg);
+    printf("evo_z item: status=%d frames=%d fight=%d hp0=%d->%d ki0=%d->%d hp1=%d ki1=%d peak=%u/%u fails=%d sha256=%s err=%s\n",
+           rc_evo, (int)rep_evo.frames_run, (int)rep_evo.fight_frames,
+           (int)rep_evo.init_hp[0], (int)rep_evo.final_hp[0],
+           (int)rep_evo.init_ki[0], (int)rep_evo.final_ki[0],
+           (int)rep_evo.init_hp[1], (int)rep_evo.init_ki[1],
+           (unsigned)rep_evo.heap_peak_bytes, (unsigned)rep_evo.heap_total_bytes,
+           (int)rep_evo.heap_failed_allocs, rep_evo.sha256_hex, rep_evo.error_msg);
+
+    assert(rc_base == 0 && rc_evo == 0);
+    assert(rep_base.fight_frames > 0 && rep_evo.fight_frames > 0);
+    assert(rep_base.heap_failed_allocs == 0 && rep_evo.heap_failed_allocs == 0);
+    assert(rep_base.heap_peak_bytes < 20u * 1024u * 1024u);
+    assert(rep_evo.heap_peak_bytes < 20u * 1024u * 1024u);
+    assert(rep_evo.init_hp[0] == rep_base.init_hp[0] + 10000);
+    assert(rep_evo.init_ki[0] > rep_base.init_ki[0]);
+    assert(rep_evo.init_hp[1] == rep_base.init_hp[1]);
+    assert(strcmp(rep_evo.sha256_hex, rep_base.sha256_hex) != 0);
+
+    printf("test_bt3_core --test-evo-z: PASS (hp0 +%d, ki0 %d->%d)\n",
+           (int)(rep_evo.init_hp[0] - rep_base.init_hp[0]),
+           (int)rep_base.init_ki[0], (int)rep_evo.init_ki[0]);
+    return 0;
+}
+
 int main(int argc, char **argv) {
+    if (argc >= 3 && strcmp(argv[1], "--test-evo-z") == 0) {
+        return run_evo_z_test(argv[2]);
+    }
     if (argc >= 3 && strcmp(argv[1], "--sim") == 0) {
         int32_t frames = 1800;
         if (argc >= 5 && strcmp(argv[3], "--frames") == 0) {
