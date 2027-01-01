@@ -31,6 +31,23 @@
 
 Actualmente en desarrollo hacia **`v0.3.0`** en `develop` (**30 FPS bloqueados**, `400×240` 2D mono, `< 20 MiB` de heap de juego), con soporte para **1v1 y 5v5 Team Battle**, **World Tournament (*Tenkaichi Budokai*)**, **Ultimate Battle (*Mission 100*, *Sim Dragon*, *Survival*, *UBZ*)**, **Opening Movie (`SCVD`) + boot de 6 logos y Attract Demo**, menús auténticos BT3 en doble pantalla, destrucción de props y cambio de planeta en combate, cel-shading + animaciones faciales, **44 props 3D auxiliares de ataques (`BTL_FILE_OBJECT`)**, VFX OT, selector **Performance (O3DS) / High Visuals (N3DS)**, multijugador local inalámbrico `nwm:UDS`, guardado persistente `save/save.bin` (`McFlow`), roster completo (**161 luchadores, 188 trajes, 35 escenarios, 16,495 voces ADX y 84 BGM**) y un **cooker visual autocontenido (`cook_gui.py`)** que también genera tu **`.cia` personalizado con banner 3D**.
 
+## Capturas de pantalla
+
+<table>
+  <tr>
+    <td align="center"><img src="docs/screenshots/01-super-kamehameha.png" alt="Super Kamehameha en Planeta Namek" width="400"></td>
+    <td align="center"><img src="docs/screenshots/02-frieza-beam.png" alt="Rayo de Freezer impactando a SSJ Goku" width="400"></td>
+  </tr>
+  <tr>
+    <td align="center"><img src="docs/screenshots/03-dragon-fist.png" alt="Golpe del Dragón 3D de SSJ3 Goku" width="400"></td>
+    <td align="center"><img src="docs/screenshots/04-character-select.png" alt="Selección de personajes auténtica de BT3" width="400"></td>
+  </tr>
+</table>
+
+<p align="center">
+  <img src="docs/screenshots/05-combat-pad-bottom.png" alt="Pad táctil inferior durante combate" width="320">
+</p>
+
 ## Qué necesitas
 
 | | |
