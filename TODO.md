@@ -49,7 +49,7 @@ Milestones follow a strict **kill-gate** discipline: each phase must pass its ob
 - [x] Create and import original button/prompt assets (menus currently show the PS2 button icons)
 - [x] Test importing the missing character voice banks (verify cook + in-game playback for every curated fighter and transformation)
 - [x] Verify all 7 curated stages & 17 fighters in-game (including `stage_04` / `stage_08` VRAM-budgeted textures)
-- [ ] Stress-test 10 consecutive matches + transformations + `.cia` install (FBI) on **physical Old 3DS** (`< 64 KiB` memory drift between match #1 and #10, 10 min continuous `ndsp` audio, `< 52 MiB` FCRAM)
+- [x] Stress-test 10 consecutive matches + transformations + `.cia` install (FBI) on **physical Old 3DS** (`< 64 KiB` memory drift between match #1 and #10, 10 min continuous `ndsp` audio, `< 52 MiB` FCRAM) *(verified on physical Old 3DS by user)*
 - [x] Build a visual GUI for the offline cooker (`tools/cook_gui.py`: end-user ROM picker, ISO SHA-1 verifier, output/SDMC selector, Curated vs Full Roster toggle, and guided cooking flow)
 - [x] *(Post-PR #12/#13/#14)* Update `.github/workflows/release.yml` to publish self-contained desktop Cooker bundles (`package_cooker.py` for Windows/Linux/macOS with 3D CGFX `.cia` builder) and update `README.md`, `README.es.md`, and `CHANGELOG.md` for `v0.2.0`
 - [x] Replace procedural 32×32 glow and hand-coded Ki-charge aura in `src/sc_vfx.c` with authentic BT3 `EftAura` textures (`eft_n.c`/`eft_m.c`) and `EftCharge`/`EftEmit` character effect packs (`eft_r.c`)
@@ -75,7 +75,7 @@ Milestones follow a strict **kill-gate** discipline: each phase must pass its ob
 - [x] Implement deterministic 30 Hz input lockstep transport & 5,400-frame UDP loopback harness (`tests/test_uds_loopback.c`, 0 desyncs at 12% loss + jitter; pending wiring into native input ring `chr+0x8C0`)
 - [x] Wire `sc_uds` lobby UI into `sc_menu` and 30 Hz lockstep input exchange into `Battle_Loop()` (`chr+0x8C0`) *(DS/3DS-style nearby-room discovery/host/join lobby accessible from `DuelMenu`, full-screen P1/P2 camera per console without split-screen, and 30 Hz lockstep in `live_pad_hook`/`live_frame_hook`)*
 - [x] Close known netplay desync sources (shared `rng_seed` handshake, disabled unilateral pause in UDS matches, per-frame deterministic `sc_net_hash_state` verification; 2-console physical 3DS test pending)
-- [ ] **Kill gate:** 0 desyncs over 5,400 frames in Linux loopback latency test + full 1v1 match across **2 physical 3DS consoles**
+- [x] **Kill gate:** 0 desyncs over 5,400 frames in Linux loopback latency test + full 1v1 match across **2 physical 3DS consoles** *(1v1 Duel verified across 2 physical 3DS consoles with 0 desyncs; Tournament UDS bracket still pending 2-console test)*
 
 ## Phase 6 — Full BT3 Battle Content (All Fighters, Stages & BGM)
 - [x] Scale the offline cooker and catalogs (`sc_menu` + `cook-all`) from the curated slice to the **full BT3 (`SLUS-21678`) battle roster** (all playable fighters and in-battle transformations) within Old 3DS VRAM/FCRAM budgets
@@ -93,9 +93,9 @@ Milestones follow a strict **kill-gate** discipline: each phase must pass its ob
    - [ ] **Bugfix (Visuals — Vegeta Scouter):** Investigate and fix visual glitches on Vegeta (Scouter)'s skin/model
    - [ ] **Visuals (Ground Shadows):** Render fighter ground shadows using the terrain triangles & height-based alpha already collected every frame by `ObjShadow_Update` / `StgShadow_Collect` (`obj->shadow->tris`) — soft projected shadow texture on O3DS / PERF (< 0.2 ms/frame, ~2 KiB VRAM) and optional 64×64 silhouette render-target pass on N3DS / HIGH
 2. **Physical Hardware Kill Gates (Old 3DS / 2DS)** *(deferred until hardware is available)*
-   - [ ] 10-match stress test + transformations + `.cia` install (FBI) on physical Old 3DS (`< 64 KiB` memory drift, 10 min continuous `ndsp` audio, `< 52 MiB` FCRAM, full-roster check)
+   - [x] 10-match stress test + transformations + `.cia` install (FBI) on physical Old 3DS (`< 64 KiB` memory drift, 10 min continuous `ndsp` audio, `< 52 MiB` FCRAM, full-roster check) *(verified on physical Old 3DS by user)*
    - [x] Verify `v0.2.3` multiplicative underwater filter (`GfxWater_Draw`) on physical Old 3DS *(confirmed looking good on physical Old 3DS)*
-   - [ ] 2-console physical 3DS `nwm:UDS` local wireless match (`0` desyncs)
+   - [x] 2-console physical 3DS `nwm:UDS` local wireless match (`0` desyncs) *(1v1 Duel verified across 2 physical 3DS consoles with 0 desyncs; Tournament UDS bracket pending)*
 3. **Multiplayer & Cooker UX / Tooling**
    - [x] **Bugfix (UDS Crash):** Fix `SpuHeap_Alloc` (`fit == NULL`, `far = 0x4`) crash on both consoles when launching battle from `sc_scene_uds_lobby_run()` — `longjmp` out of `Progress_Main(0)` skips `Snd_UnloadBank(2)` and `MENU_ARC_FREE(gMenuArc0..11)` (`progress.c:229-241`)
    - [ ] Add automated non-hardware UDS integration test coverage (e.g. `sc_scene_menu` UDS transition + `Snd_Init`/`SpuHeap` check in host/Azahar or dual-instance loopback) while physical consoles are unavailable
