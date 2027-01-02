@@ -20,11 +20,26 @@ except ModuleNotFoundError as exc:
 
 
 class CookGuiTests(unittest.TestCase):
+    def test_resolve_output_dir_appends_sparkingcomet_once(self) -> None:
+        self.assertEqual(
+            cook_gui.resolve_output_dir(pathlib.Path("/home/user/Desktop")),
+            pathlib.Path("/home/user/Desktop/SparkingComet"),
+        )
+        self.assertEqual(
+            cook_gui.resolve_output_dir(pathlib.Path("/tmp/sdmc/3ds/SparkingComet")),
+            pathlib.Path("/tmp/sdmc/3ds/SparkingComet"),
+        )
+        self.assertEqual(
+            cook_gui.resolve_output_dir(pathlib.Path("/tmp/sdmc/3ds/sparkingcomet")),
+            pathlib.Path("/tmp/sdmc/3ds/sparkingcomet"),
+        )
+
     def test_build_cook_command_curated_and_full(self) -> None:
         iso = pathlib.Path("/tmp/bt3.iso")
         out = pathlib.Path("/tmp/sdmc")
         cmd_def = cook_gui.build_cook_command(iso, out, build_cia=True, force=False)
         self.assertIn("cook-all", cmd_def)
+        self.assertEqual(cmd_def[cmd_def.index("--out") + 1], str(pathlib.Path("/tmp/sdmc/SparkingComet")))
         self.assertIn("--stages", cmd_def)
         self.assertIn("--fighters", cmd_def)
         self.assertNotIn("--no-cia", cmd_def)

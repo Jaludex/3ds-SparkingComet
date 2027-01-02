@@ -21,7 +21,7 @@
 **3ds-SparkingComet** runs *Dragon Ball Z: Budokai Tenkaichi 3* (USA) natively on the **Old Nintendo 3DS / 2DS** family. Built on `BT3-Decompiled`, it ports the original combat engine, authentic BT3 dual-screen menus & game modes, and opening movie directly to the 3DS ARM11 CPU alongside a native PICA200/`citro3d` renderer. It is **not** an emulator.
 
 > [!NOTE]
-> **Hardware status:** Single-player combat, full-roster asset streaming, and game modes are verified on **physical Old 3DS** (`29.7 FPS` avg, 0 crashes) and **New 3DS XL** (full speed). Two-console `nwm:UDS` local wireless testing is currently in progress.
+> **Hardware status:** Single-player combat, full-roster asset streaming, all game modes, and **2-console `nwm:UDS` 1v1 Duel** are verified on **physical Old 3DS** (`29.7 FPS` avg, 0 crashes) and **New 3DS XL** (full speed). Two-console World Tournament UDS brackets are pending hardware verification.
 
 > [!NOTE]
 > **No game data is included.** You need your own legally obtained USA PlayStation 2 ISO (`SLUS-21678`). The offline PC cooker extracts and converts all 3D models, textures, simulation tables, video, and audio directly from your disc image.
@@ -29,7 +29,7 @@
 > [!IMPORTANT]
 > This project is **not** affiliated with or endorsed by Bandai Namco Entertainment, Spike Chunsoft, Bird Studio / Shueisha, or Toei Animation.
 
-Currently targeting **`v0.3.0`** on `develop` (locked **30 FPS**, `400×240` 2D mono, `< 20 MiB` game heap), supporting **1v1 & 5v5 Team Battle**, **World Tournament (*Tenkaichi Budokai*)**, **Ultimate Battle (*Mission 100*, *Sim Dragon*, *Survival*, *UBZ*)**, **Opening Movie (`SCVD`) + 6-logo boot & Attract Demo**, authentic BT3 dual-screen menus, destructible stage props/planet swaps, cel-shading + facial animations, **44 auxiliary 3D battle props (`BTL_FILE_OBJECT`)**, OT VFX, **Performance (O3DS) / High Visuals (N3DS)** toggle, `nwm:UDS` local wireless lockstep, persistent `save/save.bin` (`McFlow`), full roster cooking (**161 fighters, 188 costumes, 35 stages, 16,495 ADX voices, 84 BGM tracks**), and a **self-contained visual desktop cooker (`cook_gui.py`)** that also generates your personalized **3D-banner `.cia`**.
+**`v0.3.0`** (locked **30 FPS**, `400×240` 2D mono, `< 20 MiB` game heap) supports all BT3 modes — **Dragon History (Story)**, **1v1 & 5v5 Team Duel**, **World Tournament (*Tenkaichi Budokai*)**, **Ultimate Battle (*Mission 100*, *Sim Dragon*, *Survival*, *UBZ*)**, **Ultimate Training**, **Evolution Z & Item Shop**, **Data Center & Replays**, **Character Reference (3D Viewer)**, **Options**, and **Dragon Balls / Shenron 3D** (plus authentic unlocks & Konami Code) — along with **Opening & Ending Movies (`SCVD`)**, 6-logo boot & Attract Demo, authentic BT3 dual-screen menus, destructible stage props/planet swaps, cel-shading + facial animations + translucent accessories + terrain-conforming ground shadows, **44 auxiliary 3D battle props (`BTL_FILE_OBJECT`)**, OT VFX, **Performance (O3DS) / High Visuals (N3DS)** toggle, `nwm:UDS` local wireless lockstep with authentic `CharSel`/`StageSel`, persistent `save/save.bin` & replays (`McFlow`), full roster cooking (**161 fighters, 188 costumes, 35 stages, 16,495 ADX voices, 84 BGM tracks**), and a **self-contained visual desktop cooker (`cook_gui.py`)** that also generates your personalized **3D-banner `.cia`**.
 
 ## Screenshots
 

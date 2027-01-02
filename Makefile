@@ -4,7 +4,7 @@ TARGET      := 3ds-SparkingComet
 APP_TITLE   := SparkingComet
 APP_DESC    := Native Old 3DS port of DBZ: Budokai Tenkaichi 3
 APP_AUTHOR  := Jaludex
-APP_VERSION ?= 0.3.0-DEV
+APP_VERSION ?= 0.3.0
 
 BUILD_3DS   := build/3ds
 BUILD_HOST  := build/host

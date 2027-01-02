@@ -1,6 +1,6 @@
 # Roadmap & TODO — 3ds-SparkingComet
 
-> **Current milestone:** **`v0.2.2` released; targeting `v0.3.0` on `develop` (`2026-12-30`).** Single-player combat, full-roster streaming, World Tournament, Ultimate Battle / Mission 100, and 44 auxiliary `BTL_FILE_OBJECT` 3D props are merged; `v0.3.0` release waits on `MainMenu` (`PR #35`) and 2-console `nwm:UDS` verification (`PR #32`).
+> **Current milestone:** **Preparing `v0.3.0` (`release/v0.3.0`, `2027-01-01`).** All BT3 game modes, full-roster streaming, 44 auxiliary `BTL_FILE_OBJECT` 3D props, terrain ground shadows, translucent accessories, and 2-console `nwm:UDS` 1v1 Duel are verified on physical 3DS hardware; only Tournament UDS 2-console testing and optional polish items remain.
 
 Milestones follow a strict **kill-gate** discipline: each phase must pass its objective verification criteria (including real Old 3DS hardware checks once rendering begins) before starting the next.
 

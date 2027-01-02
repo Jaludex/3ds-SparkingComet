@@ -55,6 +55,13 @@ def default_azahar_sdmc() -> pathlib.Path:
     return candidates[0]
 
 
+def resolve_output_dir(out_dir: pathlib.Path) -> pathlib.Path:
+    """Ensure cooked files always land inside a `SparkingComet` subfolder (prevents loose files on Desktop)."""
+    if out_dir.name.lower() == "sparkingcomet":
+        return out_dir
+    return out_dir / "SparkingComet"
+
+
 def build_cook_command(
     iso_path: pathlib.Path,
     out_dir: pathlib.Path,
@@ -63,8 +70,9 @@ def build_cook_command(
     include_jp_voices: bool = True,
 ) -> list[str]:
     """Build the full `cook-all` argv list (dispatches `--run-cooker` when frozen by PyInstaller)."""
+    target_dir = resolve_output_dir(out_dir)
     if getattr(sys, "frozen", False):
-        cmd = [sys.executable, "--run-cooker", "cook-all", str(iso_path), "--out", str(out_dir)]
+        cmd = [sys.executable, "--run-cooker", "cook-all", str(iso_path), "--out", str(target_dir)]
     else:
         cmd = [
             sys.executable,
@@ -73,7 +81,7 @@ def build_cook_command(
             "cook-all",
             str(iso_path),
             "--out",
-            str(out_dir),
+            str(target_dir),
         ]
     cmd.extend(["--stages", ",".join(str(i) for i in range(FULL_STAGE_COUNT))])
     cmd.extend(["--fighters", ",".join(str(i) for i in range(FULL_FIGHTER_COUNT))])
@@ -297,9 +305,9 @@ class CookerApp:
             self.verify_label.configure(fg=MUTED)
 
     def _browse_out(self) -> None:
-        chosen = filedialog.askdirectory(title="Select Output Folder (sdmc:/3ds/SparkingComet)")
+        chosen = filedialog.askdirectory(title="Select Output Folder (a SparkingComet subfolder will be created)")
         if chosen:
-            self.out_var.set(chosen)
+            self.out_var.set(str(resolve_output_dir(pathlib.Path(chosen))))
 
     def _verify_iso(self) -> None:
         iso = pathlib.Path(self.iso_var.get().strip())
@@ -327,13 +335,15 @@ class CookerApp:
         if self._cooking:
             return
         iso = pathlib.Path(self.iso_var.get().strip())
-        out_dir = pathlib.Path(self.out_var.get().strip())
+        raw_out = self.out_var.get().strip()
         if not iso.is_file():
             messagebox.showerror("Missing ISO", "Please select a valid USA SLUS-21678 .iso file.")
             return
-        if not str(out_dir):
+        if not raw_out:
             messagebox.showerror("Missing Output", "Please specify an output directory.")
             return
+        out_dir = resolve_output_dir(pathlib.Path(raw_out))
+        self.out_var.set(str(out_dir))
 
         cmd = build_cook_command(
             iso,
