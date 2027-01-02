@@ -244,8 +244,17 @@ void DcMenu_Init(DcMenu *menu, s32 section) {
     DcSave_Init(DcMenu_Section(menu, 12, DCMENU_HOST "if_system_window_JP_PS2_.pak"));
 }
 
+#ifdef __3DS__
+DcMenu *gScActiveDcMenu = NULL;
+#endif
+
 /* Closes the windows, destroys the movie and frees the unpacked section. */
 void DcMenu_Term(DcMenu *menu) {
+#ifdef __3DS__
+    if (gScActiveDcMenu == menu) {
+        gScActiveDcMenu = NULL;
+    }
+#endif
     MsgWin_Term();
     IconWin_Term();
     Flash_Destroy(&menu->view.flash);
@@ -531,9 +540,16 @@ s32 DcMenu_CheckLeave(DcMenu *menu) {
 
 /* Runs the top menu (progress mode 53) with its own frame loop; returns the mode chosen, 0 = leave. */
 s32 DcMenu_Run(s32 section) {
+#ifdef __3DS__
+    static DcMenu menu;
+#else
     DcMenu menu;
+#endif
 
     memset(&menu, 0, sizeof(DcMenu));
+#ifdef __3DS__
+    gScActiveDcMenu = &menu;
+#endif
     DcMenu_Init(&menu, section);
     ColorFade_StartIn(0, 0, 0, 0x14);
     while (1) {

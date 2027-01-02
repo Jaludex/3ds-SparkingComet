@@ -88,6 +88,7 @@ extern uint8_t *gSaveData;
 extern void Save_SetDefaults(void *opt);
 extern void SndOpt_Apply(void);
 extern void *BattleReplay_GetBuffer(int32_t *size);
+extern int32_t BattleReplay_GetSize(void);
 extern int32_t BattleReplay_Load(void *buf, int32_t size);
 
 extern void Dialog_Draw(int32_t visible);
@@ -267,8 +268,7 @@ static void mcf_fill_replay_slot_from_buf(int32_t slot, const uint8_t *buf, uint
 }
 
 static void mcf_scan_replays(void) {
-    int32_t expect_sz = 0;
-    (void)BattleReplay_GetBuffer(&expect_sz);
+    int32_t expect_sz = BattleReplay_GetSize();
     if (expect_sz <= 0) {
         return;
     }
@@ -358,8 +358,7 @@ static int mcf_perform_replay_load(int32_t slot) {
     if (!mcf_replay_path(slot, path, sizeof(path))) {
         return 0;
     }
-    int32_t expect_sz = 0;
-    (void)BattleReplay_GetBuffer(&expect_sz);
+    int32_t expect_sz = BattleReplay_GetSize();
     if (expect_sz <= 0) {
         return 0;
     }

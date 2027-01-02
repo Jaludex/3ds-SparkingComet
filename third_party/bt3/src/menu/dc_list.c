@@ -1152,10 +1152,19 @@ void DcList_Draw(DcList *list) {
     DcList_DrawItemHelp(list);
 }
 
+#ifdef __3DS__
+DcList *gScActiveDcList = NULL;
+#endif
+
 /* Destroys the movies, frees the buffers and closes the shared windows. */
 void DcList_Term(DcList *list) {
     s32 i;
 
+#ifdef __3DS__
+    if (gScActiveDcList == list) {
+        gScActiveDcList = NULL;
+    }
+#endif
     for (i = 0; i < DCLIST_FLASH_NUM; i++) {
         Flash_Destroy(&list->view.flash[i]);
     }
@@ -1232,9 +1241,16 @@ s32 DcList_CheckLeave(DcList *list) {
 
 /* Runs the saved-character list (progress mode 55) with its own frame loop; the work is on the stack. */
 s32 DcList_Run(s32 section) {
+#ifdef __3DS__
+    static DcList list;
+#else
     DcList list;
+#endif
 
     memset(&list, 0, sizeof(DcList));
+#ifdef __3DS__
+    gScActiveDcList = &list;
+#endif
     DcList_Reset(&list);
     list.section = section;
     DcList_Init(&list);

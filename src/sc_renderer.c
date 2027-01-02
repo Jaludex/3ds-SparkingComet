@@ -487,6 +487,8 @@ static void finish_fighter_draw_state(void) {
     C3D_TexEnvInit(C3D_GetTexEnv(2));
     C3D_TexEnvInit(C3D_GetTexEnv(3));
     /* Do not call C3D_TexBind(1, NULL): citro3d 1.7.1 dereferences tex->param for unit > 0. */
+    C3D_AlphaTest(false, GPU_ALWAYS, 0);
+    C3D_DepthTest(true, GPU_GEQUAL, GPU_WRITE_ALL);
     C3D_CullFace(GPU_CULL_NONE);
 }
 
@@ -1038,6 +1040,8 @@ u32 sc_renderer_draw_ground_shadows(const int32_t *obj_ids, int obj_count, const
     BufInfo_Init(buf);
     BufInfo_Add(buf, vbo, sizeof(ScStageVertex), 3, 0x210);
     C3D_DrawArrays(GPU_TRIANGLES, 0, (int)vcount);
+    C3D_AlphaTest(false, GPU_ALWAYS, 0);
+    C3D_DepthTest(true, GPU_GEQUAL, GPU_WRITE_ALL);
     return vcount / 3u;
 }
 

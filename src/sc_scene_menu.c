@@ -411,15 +411,37 @@ static int menu_pad_hook(int32_t socket, uint8_t data[18]) {
     /* Natural Nintendo 3DS menu controls -> PS2 BT3 menu buttons:
      * D-Pad / Circle Pad = cursor, A = Cross (confirm), B = Triangle (back/cancel),
      * X = Square, Y = Circle, L/R = L1/R1 (page/row), START/SELECT = START/SELECT. */
+    static uint32_t g_konami_suppress_keys = 0u;
+    g_konami_suppress_keys &= k;
+    if ((cur_mode == 1 && !g_sc_title_copyright_phase) || cur_mode == 4) {
+        uint32_t prev_pos = sc_menu_bridge_konami_progress();
+        int triggered = sc_menu_bridge_konami_step(in3ds.keys_down);
+        if (prev_pos == 8u && sc_menu_bridge_konami_progress() == 9u) {
+            /* Swallow B (TRIANGLE) after U,U,D,D,L,R,L,R so MainMenu does not cancel back to Title. */
+            g_konami_suppress_keys |= SC_3DS_KEY_B;
+        }
+        if (triggered) {
+            /* Swallow the final A (CROSS) so Title/MainMenu does not immediately activate the highlighted item. */
+            g_konami_suppress_keys |= SC_3DS_KEY_A;
+            (void)sc_menu_bridge_trigger_unlock_all(SC_BASE_SD_DIR);
+            if (cur_mode == 4) {
+                Sc_MainMenuUnlockShenron();
+            }
+            Snd_PlaySe(1u, 1);
+        }
+    } else {
+        sc_menu_bridge_konami_reset();
+    }
+
     if (k & SC_3DS_KEY_DUP)    held |= SC_PS2_UP;
     if (k & SC_3DS_KEY_DDOWN)  held |= SC_PS2_DOWN;
     if (k & SC_3DS_KEY_DLEFT)  held |= SC_PS2_LEFT;
     if (k & SC_3DS_KEY_DRIGHT) held |= SC_PS2_RIGHT;
-    if (k & SC_3DS_KEY_A)      held |= SC_PS2_CROSS;
+    if ((k & SC_3DS_KEY_A) && !(g_konami_suppress_keys & SC_3DS_KEY_A)) held |= SC_PS2_CROSS;
     if (g_sc_app.menu_loading_active && (k & (SC_3DS_KEY_B | SC_3DS_KEY_X | SC_3DS_KEY_Y))) {
         held |= SC_PS2_CROSS;
     }
-    if (k & SC_3DS_KEY_B)      held |= SC_PS2_TRIANGLE;
+    if ((k & SC_3DS_KEY_B) && !(g_konami_suppress_keys & SC_3DS_KEY_B)) held |= SC_PS2_TRIANGLE;
     if (k & SC_3DS_KEY_X)      held |= SC_PS2_SQUARE;
     if (k & SC_3DS_KEY_Y)      held |= SC_PS2_CIRCLE;
     if (k & SC_3DS_KEY_L)      held |= SC_PS2_L1;
@@ -447,16 +469,6 @@ static int menu_pad_hook(int32_t socket, uint8_t data[18]) {
         else if (in3ds.cpad_x > 45)  held |= SC_PS2_RIGHT;
         if (in3ds.cpad_y > 45)       held |= SC_PS2_UP;
         else if (in3ds.cpad_y < -45) held |= SC_PS2_DOWN;
-    }
-
-    if ((cur_mode == 1 && !g_sc_title_copyright_phase) || cur_mode == 4) {
-        if (sc_menu_bridge_konami_step(in3ds.keys_down)) {
-            (void)sc_menu_bridge_trigger_unlock_all(SC_BASE_SD_DIR);
-            if (cur_mode == 4) {
-                Sc_MainMenuUnlockShenron();
-            }
-            Snd_PlaySe(1u, 1);
-        }
     }
 
     if (cur_mode == 38 && ((held & SC_PS2_SELECT) != 0u || (in3ds.keys_down & SC_3DS_KEY_SELECT) != 0u)) {

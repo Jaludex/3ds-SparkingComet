@@ -143,6 +143,9 @@ void BattleSetup_Finish(void);
 void BattleSetup_FinishEx(s32 wide);
 
 BtlReplay *BattleReplay_GetBuffer(s32 *size);
+#ifdef PORT
+s32 BattleReplay_GetSize(void);
+#endif
 s32 BattleReplay_Load(BtlReplay *buf, s32 size);
 s32 BattleReplay_IsActive(void);
 s32 BattleReplay_IsLoaded(void);
