@@ -52,6 +52,7 @@ void sc_menu_bridge_apply_cached_unlocks(void);
 /* Feed keys_down (SC_3DS_KEY_*) to the Konami Code detector (Up Up Down Down Left Right Left Right B A).
  * Returns 1 on completion and resets the detector. */
 void sc_menu_bridge_konami_reset(void);
+uint32_t sc_menu_bridge_konami_progress(void);
 int  sc_menu_bridge_konami_step(uint32_t keys_down);
 
 /* Trigger Save_UnlockAll(), mask to cooked SD assets, and persist save.bin. */

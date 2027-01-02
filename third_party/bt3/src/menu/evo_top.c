@@ -171,8 +171,17 @@ void EvoTop_Init(EvoTop *menu, s32 section) {
     StreamSe_PlayDefault(0, 0x10BE0);
 }
 
+#ifdef __3DS__
+EvoTop *gScActiveEvoTop = NULL;
+#endif
+
 /* Frees the screen. */
 void EvoTop_Term(EvoTop *m) {
+#ifdef __3DS__
+    if (gScActiveEvoTop == m) {
+        gScActiveEvoTop = NULL;
+    }
+#endif
     IconWin_Term();
     MsgWin_Term();
     Flash_Destroy(&m->flash[0]);
@@ -428,9 +437,16 @@ s32 EvoTop_Leave(EvoTop *m) {
 
 /* The screen's frame loop. Returns 0 (back), 1 or 2 (the plate chosen). */
 s32 EvoTop_Run(s32 section) {
+#ifdef __3DS__
+    static EvoTop m;
+#else
     EvoTop m;
+#endif
 
     memset(&m, 0, sizeof(EvoTop));
+#ifdef __3DS__
+    gScActiveEvoTop = &m;
+#endif
     EvoTop_Init(&m, section);
     ColorFade_StartIn(0, 0, 0, 20);
     while (1) {

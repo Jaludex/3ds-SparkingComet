@@ -22,8 +22,11 @@ void *gTrain = NULL;
 void *gOption = NULL;
 void *gCharRef = NULL;
 void *gEvoZ = NULL;
+void *gScActiveEvoTop = NULL;
 void *gShop = NULL;
 void *gDcSave = NULL;
+void *gScActiveDcMenu = NULL;
+void *gScActiveDcList = NULL;
 void *gPassWin = NULL;
 void *gReplayMenu = NULL;
 void *gShenScene = NULL;
@@ -38,8 +41,11 @@ void Train_Term(void) {}
 void Option_Term(void) {}
 void CharRef_Term(void) {}
 void EvoZ_Term(void) {}
+void EvoTop_Term(void *m) { (void)m; gScActiveEvoTop = NULL; }
 void Shop_Term(void) {}
 void DcSave_Term(void) {}
+void DcMenu_Term(void *m) { (void)m; gScActiveDcMenu = NULL; }
+void DcList_Term(void *l) { (void)l; gScActiveDcList = NULL; }
 void PassWin_Term(void) {}
 void ReplayMenu_Term(void) {}
 void ShenScene_Term(void) {}
@@ -81,24 +87,36 @@ static void test_modes_enabled(void) {
 
 static void test_konami_code_sequence(void) {
     sc_menu_bridge_konami_reset();
+    assert(sc_menu_bridge_konami_progress() == 0u);
     assert(sc_menu_bridge_konami_step(SC_3DS_KEY_DUP) == 0);
+    assert(sc_menu_bridge_konami_progress() == 1u);
     assert(sc_menu_bridge_konami_step(SC_3DS_KEY_DUP) == 0);
+    assert(sc_menu_bridge_konami_progress() == 2u);
     /* Extra UP keeps prefix valid (UP, UP) */
     assert(sc_menu_bridge_konami_step(SC_3DS_KEY_DUP) == 0);
+    assert(sc_menu_bridge_konami_progress() == 2u);
     assert(sc_menu_bridge_konami_step(SC_3DS_KEY_DDOWN) == 0);
     assert(sc_menu_bridge_konami_step(SC_3DS_KEY_DDOWN) == 0);
     assert(sc_menu_bridge_konami_step(SC_3DS_KEY_DLEFT) == 0);
     assert(sc_menu_bridge_konami_step(SC_3DS_KEY_DRIGHT) == 0);
     assert(sc_menu_bridge_konami_step(SC_3DS_KEY_DLEFT) == 0);
     assert(sc_menu_bridge_konami_step(SC_3DS_KEY_DRIGHT) == 0);
+    /* At progress 8, B must be suppressed from reaching MainMenu cancel */
+    assert(sc_menu_bridge_konami_progress() == 8u);
     assert(sc_menu_bridge_konami_step(SC_3DS_KEY_B) == 0);
+    /* At progress 9, A must be suppressed from reaching MainMenu confirm */
+    assert(sc_menu_bridge_konami_progress() == 9u);
     assert(sc_menu_bridge_konami_step(SC_3DS_KEY_A) == 1);
+    assert(sc_menu_bridge_konami_progress() == 0u);
     /* Resets after triggering */
     assert(sc_menu_bridge_konami_step(SC_3DS_KEY_A) == 0);
+    assert(sc_menu_bridge_konami_progress() == 0u);
     /* Wrong key aborts */
     assert(sc_menu_bridge_konami_step(SC_3DS_KEY_DUP) == 0);
     assert(sc_menu_bridge_konami_step(SC_3DS_KEY_X) == 0);
+    assert(sc_menu_bridge_konami_progress() == 0u);
     assert(sc_menu_bridge_konami_step(SC_3DS_KEY_DUP) == 0);
+    assert(sc_menu_bridge_konami_progress() == 1u);
 }
 
 static void test_unlock_masking_and_unlock_all(void) {

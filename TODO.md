@@ -99,6 +99,7 @@ Milestones follow a strict **kill-gate** discipline: each phase must pass its ob
 3. **Multiplayer & Cooker UX / Tooling**
    - [x] **Bugfix (UDS Crash):** Fix `SpuHeap_Alloc` (`fit == NULL`, `far = 0x4`) crash on both consoles when launching battle from `sc_scene_uds_lobby_run()` — `longjmp` out of `Progress_Main(0)` skips `Snd_UnloadBank(2)` and `MENU_ARC_FREE(gMenuArc0..11)` (`progress.c:229-241`)
    - [ ] Add automated non-hardware UDS integration test coverage (e.g. `sc_scene_menu` UDS transition + `Snd_Init`/`SpuHeap` check in host/Azahar or dual-instance loopback) while physical consoles are unavailable
+   - [ ] **Bugfix (UDS Tournament Handshake Race):** In `sc_scene_uds_tour_lobby_run()` (`src/sc_scene_menu.c`), wait for at least one `ScNetClientReady` packet from the Client before broadcasting `ScNetHandshake` and returning, instead of sending 6 blind packets over 90 ms as soon as `sc_uds_host_peer_count() >= 2` (which can leave the Client stuck on `"WAITING FOR HOST BRACKET..."`)
    - [x] Replace the iterative L/R fighter & X/Y stage picker in `run_uds_lobby()` with authentic BT3 `CharSel` / `StageSel` screens once two consoles connect (Host = P1 picks stage)
    - [x] Review & integrate Windows Cooker fixes from collaborator PR *(merged in PR `#20`, `b6265da`)*
    - [x] Run local Linux `-m32` ASan/UBSan 1,800-frame real-ISO determinism check *(passed 2x 1,800 frames with 0 ASan errors and bit-identical `SHA-256=6f3c4884...`)*

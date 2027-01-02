@@ -396,6 +396,10 @@ void sc_menu_bridge_konami_reset(void) {
     g_konami_pos = 0u;
 }
 
+uint32_t sc_menu_bridge_konami_progress(void) {
+    return (uint32_t)g_konami_pos;
+}
+
 int sc_menu_bridge_konami_step(uint32_t keys_down) {
     uint32_t relevant = keys_down & k_konami_mask;
     if (relevant == 0u) {
@@ -738,10 +742,16 @@ extern void *gCharRef;
 extern void CharRef_Term(void);
 extern void *gEvoZ;
 extern void EvoZ_Term(void);
+extern void *gScActiveEvoTop;
+extern void EvoTop_Term(void *m);
 extern void *gShop;
 extern void Shop_Term(void);
 extern void *gDcSave;
 extern void DcSave_Term(void);
+extern void *gScActiveDcMenu;
+extern void DcMenu_Term(void *menu);
+extern void *gScActiveDcList;
+extern void DcList_Term(void *list);
 extern void *gPassWin;
 extern void PassWin_Term(void);
 extern void *gReplayMenu;
@@ -773,11 +783,20 @@ void sc_menu_bridge_cleanup_progress_abort(void) {
     if (gCharRef != NULL) {
         CharRef_Term();
     }
+    if (gScActiveEvoTop != NULL) {
+        EvoTop_Term(gScActiveEvoTop);
+    }
     if (gEvoZ != NULL) {
         EvoZ_Term();
     }
     if (gShop != NULL) {
         Shop_Term();
+    }
+    if (gScActiveDcMenu != NULL) {
+        DcMenu_Term(gScActiveDcMenu);
+    }
+    if (gScActiveDcList != NULL) {
+        DcList_Term(gScActiveDcList);
     }
     if (gDcSave != NULL) {
         DcSave_Term();

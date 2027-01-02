@@ -1788,6 +1788,13 @@ BtlReplay *BattleReplay_GetBuffer(s32 *size) {
     return rep;
 }
 
+#ifdef PORT
+/* Returns the expected replay payload size without clearing gBattleReplay.loaded. */
+s32 BattleReplay_GetSize(void) {
+    return sizeof(BtlReplay);
+}
+#endif
+
 /* Installs a loaded replay block: its setup becomes the battle setup. Returns 1 when the block is valid. */
 s32 BattleReplay_Load(BtlReplay *buf, s32 size) {
     if (buf != NULL) {
