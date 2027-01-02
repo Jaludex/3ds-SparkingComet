@@ -1,10 +1,9 @@
-; PICA200 2-bone linear blend skinning shader with per-pixel 1D cel-shading ramp (texcoord1)
-; and optional inverted-hull anime ink outline extrusion (outlineScale.x).
+; PICA200 2-bone linear blend skinning shader with per-pixel 1D cel-shading ramp (texcoord1).
 ; Rule: write every declared output component on every path to avoid hardware GPU hangs.
 
 .fvec mvp[4]
-.fvec mtxA[4]
-.fvec mtxB[4]
+.fvec mtxA[3]
+.fvec mtxB[3]
 .fvec ofsA
 .fvec ofsB
 .fvec lightDir
@@ -69,7 +68,7 @@
 	rsq r5.x,   r5.x
 	mul r4.xyz, r4, r5.xxxx
 
-	; Optional inverted-hull outline extrusion along skinned world normal (0 on cel pass)
+	; Optional inverted-hull anime outline extrusion along skinned world normal (0 on O3DS / cel pass)
 	mul r0.xyz, outlineScale.xxxx, r4
 	add r6.xyz, r6, r0
 

@@ -1474,10 +1474,10 @@ def convert_gltf(gltf: gltflib.GLTF) -> CGFX:
 
 
 def write(cgfx: CGFX) -> bytes:
-    strings = StringTable()
-    imag = StringTable()
+    strings = StringTable(align=128)
+    imag = StringTable(align=128)
     offset = cgfx.prepare(0, strings, imag)
-    offset = strings.prepare(offset)
+    offset = strings.prepare(offset, header_pad=8 if not imag.empty() else 0)
     cgfx.data.section_size = offset - cgfx.data.offset
     if not imag.empty():
         cgfx.header.nr_blocks = 2

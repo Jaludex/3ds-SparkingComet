@@ -55,15 +55,24 @@ def default_azahar_sdmc() -> pathlib.Path:
     return candidates[0]
 
 
+def resolve_output_dir(out_dir: pathlib.Path) -> pathlib.Path:
+    """Ensure cooked files always land inside a `SparkingComet` subfolder (prevents loose files on Desktop)."""
+    if out_dir.name.lower() == "sparkingcomet":
+        return out_dir
+    return out_dir / "SparkingComet"
+
+
 def build_cook_command(
     iso_path: pathlib.Path,
     out_dir: pathlib.Path,
-    full_roster: bool = False,
+    build_cia: bool = True,
     force: bool = False,
+    include_jp_voices: bool = True,
 ) -> list[str]:
-    """Build the `cook-all` argv list (dispatches `--run-cooker` when frozen by PyInstaller)."""
+    """Build the full `cook-all` argv list (dispatches `--run-cooker` when frozen by PyInstaller)."""
+    target_dir = resolve_output_dir(out_dir)
     if getattr(sys, "frozen", False):
-        cmd = [sys.executable, "--run-cooker", "cook-all", str(iso_path), "--out", str(out_dir)]
+        cmd = [sys.executable, "--run-cooker", "cook-all", str(iso_path), "--out", str(target_dir)]
     else:
         cmd = [
             sys.executable,
@@ -72,46 +81,68 @@ def build_cook_command(
             "cook-all",
             str(iso_path),
             "--out",
-            str(out_dir),
+            str(target_dir),
         ]
-    if full_roster:
-        # Pass explicit ID ranges so this works whether or not --full-roster is present.
-        cmd.extend(["--stages", ",".join(str(i) for i in range(FULL_STAGE_COUNT))])
-        cmd.extend(["--fighters", ",".join(str(i) for i in range(FULL_FIGHTER_COUNT))])
+    cmd.extend(["--stages", ",".join(str(i) for i in range(FULL_STAGE_COUNT))])
+    cmd.extend(["--fighters", ",".join(str(i) for i in range(FULL_FIGHTER_COUNT))])
+    if not build_cia:
+        cmd.append("--no-cia")
+    if not include_jp_voices:
+        cmd.append("--no-jp-voices")
     if force:
         cmd.append("--force")
     return cmd
 
 
-def estimate_progress(line: str, full_roster: bool) -> tuple[float | None, str | None]:
+def estimate_progress(line: str) -> tuple[float | None, str | None]:
     """Map a cooker stdout line to (percent 0..100, short status label) when recognizable."""
-    n_stages = FULL_STAGE_COUNT if full_roster else len(cook_3ds.CURATED_STAGES)
-    n_fighters = FULL_FIGHTER_COUNT if full_roster else len(cook_3ds.CURATED_FIGHTERS)
-
     m_stg = re.match(r"^(stage_(\d+)):", line)
     if m_stg:
-        idx = min(int(m_stg.group(2)), n_stages)
-        pct = 2.0 + 18.0 * (idx + 1) / max(1, n_stages)
+        idx = min(int(m_stg.group(2)), FULL_STAGE_COUNT)
+        pct = 2.0 + 16.0 * (idx + 1) / FULL_STAGE_COUNT
         return pct, f"Cooking {m_stg.group(1)}..."
 
+    if line.startswith("stage_chrview:"):
+        return 18.0, "Cooked 3D viewer backdrop"
     m_fgt = re.match(r"^(fighter_(\d+)):", line)
     if m_fgt:
-        idx = min(int(m_fgt.group(2)), n_fighters)
-        pct = 20.0 + 40.0 * (idx + 1) / max(1, n_fighters)
+        idx = min(int(m_fgt.group(2)), FULL_FIGHTER_COUNT)
+        pct = 18.0 + 36.0 * (idx + 1) / FULL_FIGHTER_COUNT
         return pct, f"Cooking {m_fgt.group(1)}..."
 
     if line.startswith("Cooked ") and "HUD" in line:
-        return 62.0, "HUD sheets cooked"
+        return 56.0, "HUD sheets cooked"
     if line.startswith("Cooked ") and "VFX" in line:
-        return 65.0, "VFX assets cooked"
+        return 59.0, "VFX assets cooked"
+    if (line.startswith("Cooked ") and "battle object" in line) or line.lstrip().startswith("btlobj_"):
+        return 63.0, "Cooked 44 3D battle props"
     if line.startswith("Extracted ") and "sim files" in line:
-        return 75.0, "Extracted sim/ files"
+        return 70.0, "Extracted sim/ files"
     if "sfx_voice_" in line or "sfx_stage_" in line or "sfx_common" in line:
-        return 84.0, f"Audio: {line.strip().split(':')[0]}"
+        return 78.0, f"Audio: {line.strip().split(':')[0]}"
     if "voices_en.scvpk:" in line:
-        return 92.0, "Packed voices_en.scvpk"
+        return 82.0, "Packed voices_en.scvpk"
+    if "voices_story_btl_en.scvpk:" in line:
+        return 84.0, "Packed voices_story_btl_en.scvpk"
+    if "voices_jp.scvpk:" in line:
+        return 86.0, "Packed voices_jp.scvpk"
+    if "voices_story_btl_jp.scvpk:" in line:
+        return 87.0, "Packed voices_story_btl_jp.scvpk"
     if "bgm.scvpk:" in line:
-        return 99.0, "Packed bgm.scvpk"
+        return 88.0, "Packed bgm.scvpk"
+    if line.startswith("Encoding ") and "ETC1 frames" in line:
+        label = "Encoding ending.scvid..." if "ending.scvid" in line else "Encoding intro.scvid..."
+        return 89.0, label
+    m_vid = re.match(r"^\s*ETC1 frames:\s*(\d+)/(\d+)", line)
+    if m_vid:
+        done_f, total_f = int(m_vid.group(1)), max(1, int(m_vid.group(2)))
+        return 89.0 + 7.0 * min(done_f, total_f) / total_f, f"Video frames: {done_f}/{total_f}"
+    if "intro.scvid" in line:
+        return 96.0, "Cooked intro.scvid"
+    if "ending.scvid" in line:
+        return 98.0, "Cooked ending.scvid"
+    if "CIA built" in line:
+        return 99.0, "Built 3D-banner .cia"
     return None, None
 
 
@@ -126,7 +157,8 @@ class CookerApp:
 
         self.iso_var = tk.StringVar()
         self.out_var = tk.StringVar(value=str(default_azahar_sdmc()))
-        self.roster_var = tk.StringVar(value="curated")
+        self.build_cia_var = tk.BooleanVar(value=True)
+        self.jp_voices_var = tk.BooleanVar(value=True)
         self.force_var = tk.BooleanVar(value=False)
         self.verify_var = tk.StringVar(value="Not verified yet — select your legal USA SLUS-21678 ISO.")
         self.status_var = tk.StringVar(value="Ready.")
@@ -206,27 +238,30 @@ class CookerApp:
         ttk.Button(row2, text="Browse...", command=self._browse_out).pack(side="left", padx=(0, 6))
         ttk.Button(row2, text="Azahar SDMC", command=lambda: self.out_var.set(str(default_azahar_sdmc()))).pack(side="left")
 
-        # Step 3: Roster options
+        # Step 3: Options
         card3 = ttk.Frame(outer, style="Card.TFrame", padding=12)
         card3.pack(fill="x", pady=(0, 10))
-        ttk.Label(card3, text="3. Roster & Options", style="Section.TLabel").pack(anchor="w", pady=(0, 6))
-        ttk.Radiobutton(
+        ttk.Label(card3, text="3. Options (Full BT3 Cook)", style="Section.TLabel").pack(anchor="w", pady=(0, 6))
+        ttk.Label(
             card3,
-            text="Curated Roster — 7 stages, 17 fighters + transforms (~220 MiB, fast)",
-            variable=self.roster_var,
-            value="curated",
+            text="Full cook: 35 stages + ChrView, 161 fighters + costumes, 44 3D props, intro/ending videos, EN+JP voices & BGM (~2.4 GiB).",
+            style="Muted.TLabel",
+        ).pack(anchor="w", pady=(0, 6))
+        ttk.Checkbutton(
+            card3,
+            text="Build personalized 3D-banner .cia",
+            variable=self.build_cia_var,
         ).pack(anchor="w", pady=2)
-        ttk.Radiobutton(
+        ttk.Checkbutton(
             card3,
-            text="Full BT3 Roster — 35 stages, 161 fighters + 188 costumes (~2.0 GiB)",
-            variable=self.roster_var,
-            value="full",
+            text="Include Japanese voices (Options → Voice: Japanese)",
+            variable=self.jp_voices_var,
         ).pack(anchor="w", pady=2)
         ttk.Checkbutton(
             card3,
             text="Force re-read from ISO (--force)",
             variable=self.force_var,
-        ).pack(anchor="w", pady=(6, 0))
+        ).pack(anchor="w", pady=(4, 0))
 
         # Step 4: Actions + Progress + Log
         card4 = ttk.Frame(outer, style="Card.TFrame", padding=12)
@@ -270,9 +305,9 @@ class CookerApp:
             self.verify_label.configure(fg=MUTED)
 
     def _browse_out(self) -> None:
-        chosen = filedialog.askdirectory(title="Select Output Folder (sdmc:/3ds/SparkingComet)")
+        chosen = filedialog.askdirectory(title="Select Output Folder (a SparkingComet subfolder will be created)")
         if chosen:
-            self.out_var.set(chosen)
+            self.out_var.set(str(resolve_output_dir(pathlib.Path(chosen))))
 
     def _verify_iso(self) -> None:
         iso = pathlib.Path(self.iso_var.get().strip())
@@ -300,16 +335,23 @@ class CookerApp:
         if self._cooking:
             return
         iso = pathlib.Path(self.iso_var.get().strip())
-        out_dir = pathlib.Path(self.out_var.get().strip())
+        raw_out = self.out_var.get().strip()
         if not iso.is_file():
             messagebox.showerror("Missing ISO", "Please select a valid USA SLUS-21678 .iso file.")
             return
-        if not str(out_dir):
+        if not raw_out:
             messagebox.showerror("Missing Output", "Please specify an output directory.")
             return
+        out_dir = resolve_output_dir(pathlib.Path(raw_out))
+        self.out_var.set(str(out_dir))
 
-        full_roster = self.roster_var.get() == "full"
-        cmd = build_cook_command(iso, out_dir, full_roster=full_roster, force=self.force_var.get())
+        cmd = build_cook_command(
+            iso,
+            out_dir,
+            build_cia=self.build_cia_var.get(),
+            force=self.force_var.get(),
+            include_jp_voices=self.jp_voices_var.get(),
+        )
         self.progress["value"] = 0.0
         self.status_var.set("Verifying ISO...")
         self._append_log(f"$ {' '.join(cmd)}\n")
@@ -342,7 +384,7 @@ class CookerApp:
             assert proc.stdout is not None
             for line in proc.stdout:
                 self._msg_queue.put(("log", line))
-                pct, st = estimate_progress(line, full_roster)
+                pct, st = estimate_progress(line)
                 if pct is not None:
                     self._msg_queue.put(("status", (pct, st)))
             rc = proc.wait()

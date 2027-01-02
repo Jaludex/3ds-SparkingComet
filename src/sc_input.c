@@ -182,11 +182,13 @@ void sc_input_map_3ds_to_ps2(const ScInput3dsState *in,
     if (k & SC_3DS_KEY_A)      held |= SC_PS2_CIRCLE;
     if (k & SC_3DS_KEY_B)      held |= SC_PS2_CROSS;
 
-    // D-Pad (Old 3DS hybrid shortcuts; Circle Pad handles movement):
-    // Up -> L1 (Lock-On / Dragon Dash), Down -> R2 (Descend).
-    // Left/Right -> Right Stick Up/Down (Prev/Next teammate in 5v5 Team Battle).
-    if (k & SC_3DS_KEY_DUP)    held |= SC_PS2_L1;
-    if (k & SC_3DS_KEY_DDOWN)  held |= SC_PS2_R2;
+    // D-Pad (1:1 PS2 directional pad: movement, directional combos & Blast/Ultimate inputs,
+    // working alongside the Circle Pad via BT3 BtlInput_MergeStick).
+    // Descend (R2) and Z-Search (L1) remain accessible on the bottom Combat Pad and New 3DS ZL/ZR.
+    if (k & SC_3DS_KEY_DUP)    held |= SC_PS2_UP;
+    if (k & SC_3DS_KEY_DDOWN)  held |= SC_PS2_DOWN;
+    if (k & SC_3DS_KEY_DLEFT)  held |= SC_PS2_LEFT;
+    if (k & SC_3DS_KEY_DRIGHT) held |= SC_PS2_RIGHT;
     if (k & SC_3DS_KEY_START)  held |= SC_PS2_START;
     if (k & SC_3DS_KEY_SELECT) held |= SC_PS2_SELECT;
 
@@ -213,13 +215,6 @@ void sc_input_map_3ds_to_ps2(const ScInput3dsState *in,
     normalize_stick(in->cstick_x, in->cstick_y,
                     cfg->cstick_deadzone, cfg->cstick_max,
                     &out->right_x, &out->right_y);
-    if (out->right_y == 0.0f) {
-        if (k & SC_3DS_KEY_DLEFT) {
-            out->right_y = -1.0f; /* PS2 R-Stick Up -> Prev 5v5 teammate */
-        } else if (k & SC_3DS_KEY_DRIGHT) {
-            out->right_y = 1.0f;  /* PS2 R-Stick Down -> Next 5v5 teammate */
-        }
-    }
 
     out->lx = stick_float_to_u8(out->left_x);
     out->ly = stick_float_to_u8(out->left_y);
@@ -234,6 +229,53 @@ void sc_input_map_3ds_to_ps2(const ScInput3dsState *in,
                                SC_PS2_RSTICK_DOWN, SC_PS2_RSTICK_UP);
 
     out->held = held;
+}
+
+void sc_input_clash_mash_reset(ScClashMashState *st) {
+    if (st != NULL) {
+        memset(st, 0, sizeof(*st));
+    }
+}
+
+void sc_input_apply_clash_mash(ScClashMashState *st,
+                               int clash_active,
+                               int btn_down,
+                               ScInputPs2 *ps2) {
+    if (st == NULL || ps2 == NULL) {
+        return;
+    }
+    int down = (btn_down != 0) ? 1 : 0;
+    if (!clash_active) {
+        st->pending_steps = 0u;
+        st->prev_btn_down = (uint8_t)down;
+        return;
+    }
+    /* Each fresh rapid press of A queues 2 distinct directional edges (~half a PS2 stick rotation),
+     * matching rapid DualShock 2 stick spinning (~14-16 BTLC_DIR_P/sec at 7-8 taps/sec) while
+     * still requiring continuous rapid presses (holding A never auto-mashes). */
+    if (down && !st->prev_btn_down) {
+        st->pending_steps = 2u;
+    }
+    st->prev_btn_down = (uint8_t)down;
+
+    /* Suppress Circle (Guard) during active clash so mashing A has no unintended post-clash side effects. */
+    ps2->held &= ~SC_PS2_CIRCLE;
+
+    if (st->pending_steps > 0u) {
+        static const uint32_t k_dirs[4] = {
+            SC_PS2_UP, SC_PS2_RIGHT, SC_PS2_DOWN, SC_PS2_LEFT
+        };
+        st->pending_steps--;
+        st->dir_phase = (uint8_t)((st->dir_phase + 1u) & 3u);
+        ps2->held &= ~(SC_PS2_UP | SC_PS2_RIGHT | SC_PS2_DOWN | SC_PS2_LEFT |
+                       SC_PS2_LSTICK_UP | SC_PS2_LSTICK_RIGHT |
+                       SC_PS2_LSTICK_DOWN | SC_PS2_LSTICK_LEFT);
+        ps2->left_x = 0.0f;
+        ps2->left_y = 0.0f;
+        ps2->lx = SC_PS2_STICK_CENTER;
+        ps2->ly = SC_PS2_STICK_CENTER;
+        ps2->held |= k_dirs[st->dir_phase];
+    }
 }
 
 // ---- DualShock 2 18-byte report encoder (compatible with sc_bt3_set_pad_hook) ----
@@ -364,7 +406,7 @@ static void glyph_5x7(char c, uint8_t cols[5]) {
         { '+', {0x08,0x08,0x3E,0x08,0x08} }, { '-', {0x08,0x08,0x08,0x08,0x08} },
         { ':', {0x00,0x36,0x36,0x00,0x00} }, { '&', {0x36,0x49,0x55,0x22,0x50} },
         { '!', {0x00,0x00,0x5F,0x00,0x00} }, { '/', {0x20,0x10,0x08,0x04,0x02} },
-        { '.', {0x00,0x60,0x60,0x00,0x00} },
+        { '.', {0x00,0x60,0x60,0x00,0x00} }, { '%', {0x23,0x13,0x08,0x64,0x62} },
     };
     if (c >= 'a' && c <= 'z') {
         c = (char)(c - 'a' + 'A');
@@ -617,7 +659,16 @@ static void draw_header_bar(uint8_t *fb, GSPGPU_FramebufferFormat fmt, int max_p
     fill_rect_bottom(fb, fmt, 315u, 0u, 5u, 17u, 0x2884ECu);
     draw_text_bottom(fb, fmt, 11u, 6u, "SPARKING COMET", 0x050810u, 1u);
     draw_text_bottom(fb, fmt, 10u, 5u, "SPARKING COMET", 0xF6F9FFu, 1u);
-    if (max_power) {
+    if (max_power == 4) {
+        draw_text_bottom(fb, fmt, 211u, 6u, "TAP STORY EVENT!", 0x1A0600u, 1u);
+        draw_text_bottom(fb, fmt, 210u, 5u, "TAP STORY EVENT!", 0xFFE840u, 1u);
+    } else if (max_power == 3) {
+        draw_text_bottom(fb, fmt, 241u, 6u, "STORY EVENT", 0x1A0C00u, 1u);
+        draw_text_bottom(fb, fmt, 240u, 5u, "STORY EVENT", 0xFFB848u, 1u);
+    } else if (max_power == 2) {
+        draw_text_bottom(fb, fmt, 251u, 6u, "CLASH: A!", 0x1A0600u, 1u);
+        draw_text_bottom(fb, fmt, 250u, 5u, "CLASH: A!", 0xFFE840u, 1u);
+    } else if (max_power) {
         draw_text_bottom(fb, fmt, 241u, 6u, "MAX POWER!", 0x1A0C00u, 1u);
         draw_text_bottom(fb, fmt, 240u, 5u, "MAX POWER!", 0xFFE250u, 1u);
     } else {
@@ -625,20 +676,68 @@ static void draw_header_bar(uint8_t *fb, GSPGPU_FramebufferFormat fmt, int max_p
     }
 }
 
+static void draw_story_tap_icon(uint8_t *fb, GSPGPU_FramebufferFormat fmt,
+                                uint16_t cx, uint16_t cy,
+                                uint32_t main_rgb, uint32_t hi_rgb) {
+    /* Dragon Ball story event "TAP / R3" concentric ripple + 4-point spark star */
+    static const char *const k_tap[21] = {
+        "........HHHHH........",
+        ".....HHH.....HHH.....",
+        "...HH...........HH...",
+        "..H.......W.......H..",
+        ".H........W........H.",
+        ".H.......WWW.......H.",
+        "H.......WWWWW.......H",
+        "H......WMMMMMW......H",
+        "H....WWMMMWMMMWW....H",
+        "H..WWWMMWWWWMMMWWW..H",
+        "H..WWWWWWWWWWWWWWW..H",
+        "H..WWWMMWWWWMMMWWW..H",
+        "H....WWMMMWMMMWW....H",
+        "H......WMMMMMW......H",
+        "H.......WWWWW.......H",
+        ".H.......WWW.......H.",
+        ".H........W........H.",
+        "..H.......W.......H..",
+        "...HH...........HH...",
+        ".....HHH.....HHH.....",
+        "........HHHHH........",
+    };
+    uint16_t x0 = (uint16_t)(cx - 10u);
+    uint16_t y0 = (uint16_t)(cy - 10u);
+    uint32_t core_rgb = (main_rgb == 0x050810u) ? 0x050810u : 0xFFFFFFu;
+    for (uint16_t r = 0u; r < 21u; ++r) {
+        const char *row = k_tap[r];
+        for (uint16_t c = 0u; c < 21u; ++c) {
+            char ch = row[c];
+            if (ch == '.') {
+                continue;
+            }
+            uint32_t col = (ch == 'W') ? core_rgb : ((ch == 'H') ? hi_rgb : main_rgb);
+            put_pixel_bottom(fb, fmt, (uint16_t)(x0 + c), (uint16_t)(y0 + r),
+                             (uint8_t)((col >> 16u) & 0xFFu),
+                             (uint8_t)((col >> 8u) & 0xFFu),
+                             (uint8_t)(col & 0xFFu));
+        }
+    }
+}
+
 static void draw_touch_card(uint8_t *fb, GSPGPU_FramebufferFormat fmt,
                             uint32_t i, const ScTouchZone *z,
-                            int active, int ready) {
+                            int active, int ready, int max_power) {
     static const char *const k_sublabels[SC_TOUCH_ZONE_COUNT] = {
-        "FORM / FUSE", "5V5 TAG", "DIVE / D-DN", "LOCK / D-UP"
+        "FORM / FUSE", "5V5 TAG", "DIVE / ZR", "LOCK / ZL"
     };
     int is_top = (i < 2u);
+    int is_story_cue = (i == SC_TOUCH_TRANSFORM && (max_power == 3 || max_power == 4));
+    int is_story_ready = (i == SC_TOUCH_TRANSFORM && max_power == 4);
     uint16_t press = active ? 1u : 0u;
 
     /* Clear dirty rect (card + 2px shadow margin) with fast solid backdrop match before redraw. */
     uint32_t bg_clear = is_top ? 0x0D1424u : 0x090E1Au;
     fill_rect_bottom(fb, fmt, z->x, z->y, (uint16_t)(z->w + 3u), (uint16_t)(z->h + 3u), bg_clear);
 
-    uint32_t base = z->color_rgb;
+    uint32_t base = is_story_ready ? 0xFF4418u : (is_story_cue ? 0xE89018u : z->color_rgb);
     uint32_t top_col, bot_col, rim_hi, rim_lo, accent;
     if (active) {
         top_col = mix_rgb(base, 0xFFF4B0u, 3u, 5u);
@@ -646,6 +745,13 @@ static void draw_touch_card(uint8_t *fb, GSPGPU_FramebufferFormat fmt,
         rim_hi  = 0xFFFFFFu;
         rim_lo  = 0xFFF0A0u;
         accent  = 0xFFFFFFu;
+    } else if (is_story_ready) {
+        /* High-contrast glowing orange/gold card when Dragon History asks to tap R3 now! */
+        top_col = 0xD83810u;
+        bot_col = 0x681404u;
+        rim_hi  = 0xFFF078u;
+        rim_lo  = 0xFF8820u;
+        accent  = 0xFFE848u;
     } else if (ready) {
         top_col = mix_rgb(0x1C263Cu, base, 2u, 5u);
         bot_col = mix_rgb(0x0B101Cu, base, 1u, 7u);
@@ -669,27 +775,37 @@ static void draw_touch_card(uint8_t *fb, GSPGPU_FramebufferFormat fmt,
     /* Left icon medallion + right-aligned label & sub-badge (horizontal BT3 card layout) */
     uint16_t icon_cx = (uint16_t)(z->x + 28u + press);
     uint16_t icon_cy = (uint16_t)(z->y + z->h / 2u + (is_top ? 2u : 0u) + press);
-    uint32_t icon_main = active ? 0x141824u : (ready ? base : mix_rgb(base, 0x3A4458u, 3u, 5u));
+    uint32_t icon_main = active ? 0x141824u : (is_story_ready ? 0xFFE848u : (ready ? base : mix_rgb(base, 0x3A4458u, 3u, 5u)));
     uint32_t icon_hi = active ? 0xFFFFFFu : mix_rgb(icon_main, 0xFFFFFFu, 3u, 5u);
-    if (!active) {
-        draw_zone_icon(fb, fmt, i, (uint16_t)(icon_cx + 1u), (uint16_t)(icon_cy + 1u), 0x050810u, 0x080C16u);
+    if (is_story_cue) {
+        if (!active) {
+            draw_story_tap_icon(fb, fmt, (uint16_t)(icon_cx + 1u), (uint16_t)(icon_cy + 1u), 0x050810u, 0x080C16u);
+        }
+        draw_story_tap_icon(fb, fmt, icon_cx, icon_cy, icon_main, icon_hi);
+    } else {
+        if (!active) {
+            draw_zone_icon(fb, fmt, i, (uint16_t)(icon_cx + 1u), (uint16_t)(icon_cy + 1u), 0x050810u, 0x080C16u);
+        }
+        draw_zone_icon(fb, fmt, i, icon_cx, icon_cy, icon_main, icon_hi);
     }
-    draw_zone_icon(fb, fmt, i, icon_cx, icon_cy, icon_main, icon_hi);
+
+    const char *card_label = is_story_cue ? "STORY EVENT" : z->label;
+    const char *card_sub = is_story_ready ? "TAP NOW (R3)!" : (is_story_cue ? "WAIT (R3)..." : k_sublabels[i]);
 
     uint16_t text_x = (uint16_t)(z->x + 50u + press);
     uint16_t text_w = (uint16_t)(z->w - 56u);
     uint16_t label_y = (uint16_t)(z->y + (is_top ? 28u : 24u) + press);
-    uint32_t text_rgb = active ? 0x0B0F18u : (ready ? 0xFFFFFFu : 0x8E9AB0u);
-    draw_centered_text(fb, fmt, text_x, text_w, label_y, z->label, text_rgb, 0x050810u, !active);
+    uint32_t text_rgb = active ? 0x0B0F18u : (is_story_ready ? 0xFFF480u : (ready ? 0xFFFFFFu : 0x8E9AB0u));
+    draw_centered_text(fb, fmt, text_x, text_w, label_y, card_label, text_rgb, 0x050810u, !active);
 
     uint16_t pill_x = (uint16_t)(text_x + 4u);
     uint16_t pill_w = (uint16_t)(text_w - 8u);
     uint16_t pill_y = (uint16_t)(label_y + 18u);
-    uint32_t pill_bg = active ? 0x10141Eu : 0x080C14u;
-    uint32_t pill_fg = active ? 0xFFE878u : mix_rgb(accent, 0xDCE8FFu, 1u, 2u);
+    uint32_t pill_bg = active ? 0x10141Eu : (is_story_ready ? 0x260802u : 0x080C14u);
+    uint32_t pill_fg = active ? 0xFFE878u : (is_story_ready ? 0xFFFFFFu : mix_rgb(accent, 0xDCE8FFu, 1u, 2u));
     fill_rect_bottom(fb, fmt, (uint16_t)(pill_x + 1u), pill_y, (uint16_t)(pill_w - 2u), 13u, pill_bg);
     fill_rect_bottom(fb, fmt, pill_x, (uint16_t)(pill_y + 1u), pill_w, 11u, pill_bg);
-    draw_centered_text(fb, fmt, pill_x, pill_w, (uint16_t)(pill_y + 3u), k_sublabels[i], pill_fg, 0u, 0);
+    draw_centered_text(fb, fmt, pill_x, pill_w, (uint16_t)(pill_y + 3u), card_sub, pill_fg, 0u, 0);
 }
 
 static uint32_t g_prev_active_mask = 0xFFFFFFFFu;
@@ -763,13 +879,16 @@ void sc_input_draw_touch_grid_bottom_ex(const ScInputConfig *cfg,
     uint32_t changed = full_redraw
         ? 0xFFFFFFFFu
         : ((active_zones_mask ^ g_prev_active_mask) | (ready_zones_mask ^ g_prev_ready_mask));
+    if (max_power != g_prev_max_power && (max_power >= 3 || g_prev_max_power >= 3)) {
+        changed |= (1u << SC_TOUCH_TRANSFORM);
+    }
     for (uint32_t i = 0u; i < count; ++i) {
         if ((changed & (1u << i)) == 0u) {
             continue;
         }
         int active = (active_zones_mask & (1u << i)) != 0u;
         int ready = (ready_zones_mask & (1u << i)) != 0u;
-        draw_touch_card(fb, fmt, i, &cfg->zones[i], active, ready);
+        draw_touch_card(fb, fmt, i, &cfg->zones[i], active, ready, max_power);
     }
 
     g_prev_active_mask = active_zones_mask;
@@ -791,16 +910,29 @@ typedef struct ScMenuBotBtn {
     int primary; /* 1 = bright BT3 orange/gold selected plate, 0 = bright BT3 sky-blue/white plate */
 } ScMenuBotBtn;
 
+static int g_menu_visuals_high = 0;
+
+void sc_input_set_visuals_mode_label(int high_visuals) {
+    g_menu_visuals_high = high_visuals ? 1 : 0;
+}
+
 static uint32_t get_menu_bottom_buttons(ScMenuBottomScreen screen, const ScMenuBotBtn **out_btns) {
     static const ScMenuBotBtn k_title[1] = {
         { 40u, 96u, 240u, 58u, SC_PS2_START, "PRESS START / TOUCH", "START", 1 },
     };
-    static const ScMenuBotBtn k_duel[3] = {
-        {  20u,  60u, 134u, 56u, SC_PS2_CROSS,    "CONFIRM",        "A",      1 },
-        { 166u,  60u, 134u, 56u, SC_PS2_TRIANGLE, "BACK",           "B",      0 },
-        {  30u, 130u, 260u, 52u, SC_PS2_SELECT,   "LOCAL WIRELESS", "SELECT", 1 },
+    static ScMenuBotBtn k_duel[4] = {
+        {  20u,  38u, 134u, 48u, SC_PS2_CROSS,    "CONFIRM",        "A",      1 },
+        { 166u,  38u, 134u, 48u, SC_PS2_TRIANGLE, "BACK",           "B",      0 },
+        {  30u,  98u, 260u, 46u, SC_PS2_SELECT,   "LOCAL WIRELESS", "SELECT", 1 },
+        {  30u, 156u, 260u, 44u, 0u,              "FX: PERF (O3DS)","TAP",    0 },
     };
+    k_duel[3].label = g_menu_visuals_high ? "FX: HIGH (N3DS)" : "FX: PERF (O3DS)";
+    k_duel[3].primary = g_menu_visuals_high ? 1 : 0;
     static const ScMenuBotBtn k_charsel[2] = {
+        {  20u, 88u, 134u, 62u, SC_PS2_CROSS,    "CONFIRM", "A", 1 },
+        { 166u, 88u, 134u, 62u, SC_PS2_TRIANGLE, "BACK",    "B", 0 },
+    };
+    static const ScMenuBotBtn k_ub[2] = {
         {  20u, 88u, 134u, 62u, SC_PS2_CROSS,    "CONFIRM", "A", 1 },
         { 166u, 88u, 134u, 62u, SC_PS2_TRIANGLE, "BACK",    "B", 0 },
     };
@@ -812,13 +944,35 @@ static uint32_t get_menu_bottom_buttons(ScMenuBottomScreen screen, const ScMenuB
         { 166u,  66u, 134u, 56u, SC_PS2_TRIANGLE, "BACK",    "B", 0 },
         {  60u, 134u, 200u, 50u, SC_PS2_START,    "RESUME BATTLE", "START", 1 },
     };
+    static const ScMenuBotBtn k_main[2] = {
+        {  20u, 88u, 134u, 62u, SC_PS2_CROSS,    "CONFIRM", "A", 1 },
+        { 166u, 88u, 134u, 62u, SC_PS2_TRIANGLE, "BACK",    "B", 0 },
+    };
+    static const ScMenuBotBtn k_demo[1] = {
+        { 36u, 86u, 248u, 64u, SC_PS2_START, "RETURN TO TITLE", "ANY BUTTON", 1 },
+    };
+    static const ScMenuBotBtn k_chrview[1] = {
+        { 56u, 86u, 208u, 64u, SC_PS2_TRIANGLE, "BACK TO LIST", "B", 0 },
+    };
 
     switch (screen) {
     case SC_MENU_BOT_TITLE:   *out_btns = k_title;   return 1u;
-    case SC_MENU_BOT_DUEL:    *out_btns = k_duel;    return 3u;
+    case SC_MENU_BOT_MAIN:     *out_btns = k_main;    return 2u;
+    case SC_MENU_BOT_HISTORY:  *out_btns = k_main;    return 2u;
+    case SC_MENU_BOT_TRAINING: *out_btns = k_main;    return 2u;
+    case SC_MENU_BOT_OPTIONS:  *out_btns = k_main;    return 2u;
+    case SC_MENU_BOT_CHARREF:  *out_btns = k_main;    return 2u;
+    case SC_MENU_BOT_CHRVIEW:  *out_btns = k_chrview; return 1u;
+    case SC_MENU_BOT_EVO:      *out_btns = k_main;    return 2u;
+    case SC_MENU_BOT_DC:       *out_btns = k_main;    return 2u;
+    case SC_MENU_BOT_SHENRON:  *out_btns = k_main;    return 2u;
+    case SC_MENU_BOT_DUEL:     *out_btns = k_duel;    return 4u;
     case SC_MENU_BOT_CHARSEL: *out_btns = k_charsel; return 2u;
+    case SC_MENU_BOT_TOUR:    *out_btns = k_charsel; return 2u;
+    case SC_MENU_BOT_UB:      *out_btns = k_ub;      return 2u;
     case SC_MENU_BOT_LOADING: *out_btns = k_loading; return 1u;
     case SC_MENU_BOT_PAUSE:   *out_btns = k_pause;   return 3u;
+    case SC_MENU_BOT_DEMO:    *out_btns = k_demo;    return 1u;
     default:                  *out_btns = NULL;      return 0u;
     }
 }
@@ -832,8 +986,8 @@ uint32_t sc_input_menu_touch_ps2_mask(ScMenuBottomScreen screen,
     if (!touch_active || screen == SC_MENU_BOT_NONE) {
         return 0u;
     }
-    /* On Title, Port Splash, and Loading screens, tapping anywhere activates the main prompt/skip. */
-    if (screen == SC_MENU_BOT_TITLE || screen == SC_MENU_BOT_PORT_INFO) {
+    /* On Title, Port Splash, and Demo, tapping anywhere activates the main prompt/skip. */
+    if (screen == SC_MENU_BOT_TITLE || screen == SC_MENU_BOT_PORT_INFO || screen == SC_MENU_BOT_DEMO) {
         if (out_btn_mask != NULL) *out_btn_mask = 1u;
         return SC_PS2_START;
     }
@@ -851,6 +1005,11 @@ uint32_t sc_input_menu_touch_ps2_mask(ScMenuBottomScreen screen,
             }
             return btns[i].ps2_mask;
         }
+    }
+    /* On Title Screen, tapping outside explicit temporary mode buttons still activates START. */
+    if (screen == SC_MENU_BOT_TITLE) {
+        if (out_btn_mask != NULL) *out_btn_mask = 1u;
+        return SC_PS2_START;
     }
     return 0u;
 }
@@ -936,6 +1095,7 @@ static uint32_t           g_prev_menu_btns = 0xFFFFFFFFu;
 static uint8_t           *g_menu_bot_cache = NULL;
 static size_t             g_menu_bot_cache_sz = 0u;
 static uint32_t           g_prev_fade_key = 0u;
+static int                g_boot_load_bg_ready = 0;
 
 static void present_menu_bottom_with_fade(uint8_t fr, uint8_t fg, uint8_t fb_col, uint8_t fa) {
     if (g_prev_menu_screen == SC_MENU_BOT_NONE || g_menu_bot_cache == NULL) {
@@ -981,6 +1141,14 @@ static void present_menu_bottom_with_fade(uint8_t fr, uint8_t fg, uint8_t fb_col
 
 void sc_input_apply_menu_bottom_fade(uint8_t r, uint8_t g, uint8_t b, uint8_t a) {
     if (g_prev_menu_screen == SC_MENU_BOT_NONE || g_menu_bot_cache == NULL) {
+        return;
+    }
+    /* Never fade the Sparking Comet port splash across boot logos, copyright, or opening intro. */
+    if (g_prev_menu_screen == SC_MENU_BOT_PORT_INFO) {
+        if (g_prev_fade_key != 0u) {
+            g_prev_fade_key = 0u;
+            present_menu_bottom_with_fade(0u, 0u, 0u, 0u);
+        }
         return;
     }
     uint32_t key = ((uint32_t)r << 24u) | ((uint32_t)g << 16u) | ((uint32_t)b << 8u) | (uint32_t)a;
@@ -1084,7 +1252,10 @@ void sc_input_draw_menu_bottom(ScMenuBottomScreen screen, uint32_t pressed_btn_m
             /* Subtle divider */
             fill_rect_bottom(fb, fmt, 56u, 126u, 208u, 1u, 0x2A4878u);
 
-            draw_centered_text(fb, fmt, 0u, 320u, 134u, "VERSION  V0.2.0-DEV", 0xFFFFFFu, 0x050C20u, 1);
+#ifndef SC_APP_VERSION
+#define SC_APP_VERSION "0.3.0"
+#endif
+            draw_centered_text(fb, fmt, 0u, 320u, 134u, "VERSION  V" SC_APP_VERSION, 0xFFFFFFu, 0x050C20u, 1);
             draw_centered_text(fb, fmt, 0u, 320u, 150u, "AUTHORS: JALUDEX & KIWIEZZZ", 0xFFD470u, 0x050C20u, 1);
             draw_centered_text(fb, fmt, 0u, 320u, 168u, "BASED ON BT3-DECOMPILED", 0x9CB4D8u, 0x050C20u, 1);
             draw_centered_text(fb, fmt, 0u, 320u, 180u, "& TENKAICHI3DECOMP", 0x9CB4D8u, 0x050C20u, 1);
@@ -1126,19 +1297,43 @@ void sc_input_draw_menu_bottom(ScMenuBottomScreen screen, uint32_t pressed_btn_m
             fill_rect_bottom(fb, fmt, 0u, 0u, SC_BOTTOM_SCREEN_W, 1u, 0xFFF0A0u);
 
             const char *title = "DUEL MENU";
-            if (screen == SC_MENU_BOT_CHARSEL)      title = "FIGHTER & STAGE SELECT";
+            if (screen == SC_MENU_BOT_MAIN)          title = "MAIN MENU";
+            else if (screen == SC_MENU_BOT_HISTORY)  title = "DRAGON HISTORY";
+            else if (screen == SC_MENU_BOT_TRAINING) title = "ULTIMATE TRAINING";
+            else if (screen == SC_MENU_BOT_OPTIONS)  title = "OPTIONS";
+            else if (screen == SC_MENU_BOT_CHARREF)  title = "CHARACTER REFERENCE";
+            else if (screen == SC_MENU_BOT_CHRVIEW)  title = "3D MODEL VIEWER";
+            else if (screen == SC_MENU_BOT_EVO)      title = "EVOLUTION Z";
+            else if (screen == SC_MENU_BOT_DC)       title = "DATA CENTER";
+            else if (screen == SC_MENU_BOT_SHENRON)  title = "SHENRON";
+            else if (screen == SC_MENU_BOT_CHARSEL)  title = "FIGHTER & STAGE SELECT";
+            else if (screen == SC_MENU_BOT_TOUR)    title = "WORLD TOURNAMENT";
+            else if (screen == SC_MENU_BOT_UB)      title = "ULTIMATE BATTLE";
             else if (screen == SC_MENU_BOT_LOADING) title = "NOW LOADING...";
             else if (screen == SC_MENU_BOT_PAUSE)   title = "BATTLE MENU";
+            else if (screen == SC_MENU_BOT_DEMO)    title = "ATTRACT DEMO";
             draw_centered_text(fb, fmt, 0u, 320u, 9u, title, 0xFFFFFFu, 0x4A1C00u, 1);
 
             /* Clean bottom guidance ribbon */
             fill_rect_bottom(fb, fmt, 0u, 214u, SC_BOTTOM_SCREEN_W, 26u, 0x0A1E4Cu);
             fill_rect_bottom(fb, fmt, 0u, 214u, SC_BOTTOM_SCREEN_W, 2u, 0x62B8FCu);
             const char *hint = "D-PAD / C-PAD: MOVE   A: OK   B: BACK";
-            if (screen == SC_MENU_BOT_LOADING) {
+            if (screen == SC_MENU_BOT_MAIN) {
+                hint = "D-PAD / C-PAD: SELECT   A: ENTER   B: TITLE";
+            } else if (screen == SC_MENU_BOT_HISTORY || screen == SC_MENU_BOT_TRAINING ||
+                       screen == SC_MENU_BOT_OPTIONS || screen == SC_MENU_BOT_CHARREF ||
+                       screen == SC_MENU_BOT_DC || screen == SC_MENU_BOT_SHENRON) {
+                hint = "D-PAD / C-PAD: SELECT   A: OK   B: BACK";
+            } else if (screen == SC_MENU_BOT_EVO) {
+                hint = "D-PAD: SELECT  L/R: PAGE  A: OK  B: BACK";
+            } else if (screen == SC_MENU_BOT_CHRVIEW) {
+                hint = "C-PAD / D-PAD: ROTATE   B: BACK";
+            } else if (screen == SC_MENU_BOT_LOADING) {
                 hint = "Y:ATK  X:KI  B:DSH  A:GRD  L:CHG  R:UP";
             } else if (screen == SC_MENU_BOT_PAUSE) {
                 hint = "D-PAD: MOVE   A: OK   B: BACK   START: RESUME";
+            } else if (screen == SC_MENU_BOT_DEMO) {
+                hint = "PRESS START OR ANY BUTTON TO RETURN TO TITLE";
             }
             draw_centered_text(fb, fmt, 0u, 320u, 224u, hint, 0xDCEEFFu, 0x050C20u, 1);
         }
@@ -1162,12 +1357,93 @@ void sc_input_draw_menu_bottom(ScMenuBottomScreen screen, uint32_t pressed_btn_m
 
     g_prev_menu_screen = screen;
     g_prev_menu_btns = pressed_btn_mask;
-    if (g_menu_bot_cache != NULL) {
-        present_menu_bottom_with_fade((uint8_t)((g_prev_fade_key >> 24u) & 0xFFu),
-                                      (uint8_t)((g_prev_fade_key >> 16u) & 0xFFu),
-                                      (uint8_t)((g_prev_fade_key >> 8u) & 0xFFu),
-                                      (uint8_t)(g_prev_fade_key & 0xFFu));
+    g_boot_load_bg_ready = 0;
+    if (screen == SC_MENU_BOT_PORT_INFO) {
+        g_prev_fade_key = 0u;
     }
+    if (g_menu_bot_cache != NULL) {
+        if (screen == SC_MENU_BOT_PORT_INFO) {
+            present_menu_bottom_with_fade(0u, 0u, 0u, 0u);
+        } else {
+            present_menu_bottom_with_fade((uint8_t)((g_prev_fade_key >> 24u) & 0xFFu),
+                                          (uint8_t)((g_prev_fade_key >> 16u) & 0xFFu),
+                                          (uint8_t)((g_prev_fade_key >> 8u) & 0xFFu),
+                                          (uint8_t)(g_prev_fade_key & 0xFFu));
+        }
+    } else {
+        gfxFlushBuffers();
+    }
+}
+
+void sc_input_draw_boot_loading(uint32_t percent, const char *stage_label) {
+    if (percent > 100u) {
+        percent = 100u;
+    }
+    uint8_t *fb = gfxGetFramebuffer(GFX_BOTTOM, GFX_LEFT, NULL, NULL);
+    if (fb == NULL) {
+        return;
+    }
+    GSPGPU_FramebufferFormat fmt = gfxGetScreenFormat(GFX_BOTTOM);
+    g_prev_menu_screen = SC_MENU_BOT_NONE;
+    g_prev_menu_btns = 0xFFFFFFFFu;
+    g_prev_fade_key = 0u;
+
+    if (!g_boot_load_bg_ready) {
+        /* Same dark-navy & gold palette as SC_MENU_BOT_PORT_INFO for a seamless boot transition. */
+        for (uint16_t y = 0u; y < SC_BOTTOM_SCREEN_H; ++y) {
+            uint32_t bg = mix_rgb(0x0B1630u, 0x050914u, y, SC_BOTTOM_SCREEN_H - 1u);
+            fill_rect_bottom(fb, fmt, 0u, y, SC_BOTTOM_SCREEN_W, 1u, bg);
+        }
+        fill_rect_bottom(fb, fmt, 0u, 0u, 320u, 3u, 0x32B4FFu);
+        fill_rect_bottom(fb, fmt, 0u, 237u, 320u, 3u, 0xF2A018u);
+
+        draw_sparking_comet_logo(fb, fmt, 160u, 50u);
+        draw_centered_text_scaled(fb, fmt, 0u, 320u, 86u, "SPARKING COMET", 0xFFE058u, 0x1A0C00u, 2u);
+        draw_centered_text(fb, fmt, 0u, 320u, 108u, "DRAGON BALL Z - TENKAICHI 3", 0x8CD4FFu, 0x050C20u, 1);
+        fill_rect_bottom(fb, fmt, 56u, 124u, 208u, 1u, 0x2A4878u);
+        draw_centered_text(fb, fmt, 0u, 320u, 214u, "LOADING ASSETS - PLEASE WAIT", 0x627A9Eu, 0x040812u, 1);
+        g_boot_load_bg_ready = 1;
+    } else {
+        /* Fast dirty-rect repaint of only the progress bar & status text band (y = 134..198). */
+        for (uint16_t y = 134u; y < 198u; ++y) {
+            uint32_t bg = mix_rgb(0x0B1630u, 0x050914u, y, SC_BOTTOM_SCREEN_H - 1u);
+            fill_rect_bottom(fb, fmt, 20u, y, 280u, 1u, bg);
+        }
+    }
+
+    /* Stylized BT3 gold/orange progress bar */
+    const uint16_t bar_x = 36u;
+    const uint16_t bar_y = 144u;
+    const uint16_t bar_w = 248u;
+    const uint16_t bar_h = 18u;
+    fill_rect_bottom(fb, fmt, bar_x, bar_y, bar_w, bar_h, 0x040A18u);
+    fill_rect_bottom(fb, fmt, (uint16_t)(bar_x + 1u), (uint16_t)(bar_y + 1u),
+                     (uint16_t)(bar_w - 2u), (uint16_t)(bar_h - 2u), 0x3E7CC8u);
+    fill_rect_bottom(fb, fmt, (uint16_t)(bar_x + 2u), (uint16_t)(bar_y + 2u),
+                     (uint16_t)(bar_w - 4u), (uint16_t)(bar_h - 4u), 0x0A1836u);
+
+    uint16_t inner_w = (uint16_t)(bar_w - 6u);
+    uint16_t inner_h = (uint16_t)(bar_h - 6u);
+    uint16_t fill_w = (uint16_t)((inner_w * percent) / 100u);
+    if (fill_w > 0u) {
+        for (uint16_t row = 0u; row < inner_h; ++row) {
+            uint32_t col = mix_rgb(0xFFE460u, 0xE65E08u, row, inner_h > 1u ? (uint32_t)(inner_h - 1u) : 1u);
+            if (row < 3u) {
+                col = mix_rgb(col, 0xFFFFFFu, (uint32_t)(3u - row), 6u);
+            }
+            fill_rect_bottom(fb, fmt, (uint16_t)(bar_x + 3u), (uint16_t)(bar_y + 3u + row), fill_w, 1u, col);
+        }
+    }
+
+    char pct_buf[16];
+    snprintf(pct_buf, sizeof(pct_buf), "%lu%%", (unsigned long)percent);
+    draw_centered_text(fb, fmt, bar_x, bar_w, (uint16_t)(bar_y + 5u), pct_buf, 0xFFFFFFu, 0x081020u, 1);
+
+    if (stage_label != NULL && stage_label[0] != '\0') {
+        draw_centered_text(fb, fmt, 16u, 288u, 174u, stage_label, 0xD8EEFFu, 0x050C20u, 1);
+    }
+
+    gfxFlushBuffers();
 }
 
 void sc_input_draw_uds_lobby(const ScUdsLobbyView *view) {
@@ -1198,43 +1474,41 @@ void sc_input_draw_uds_lobby(const ScUdsLobbyView *view) {
     fill_rect_bottom(fb, fmt, 0u, 24u, SC_BOTTOM_SCREEN_W, 2u, 0x0A1C44u);
     draw_centered_text(fb, fmt, 0u, 320u, 8u, "LOCAL WIRELESS (NWM:UDS 2P)", 0xFFFFFFu, 0x4A1C00u, 1);
 
-    /* Info bar: Fighter + Stage */
-    fill_rect_bottom(fb, fmt, 12u, 32u, 296u, 34u, 0x0C2458u);
+    /* Sub-banner explaining authentic BT3 CharSel flow */
+    fill_rect_bottom(fb, fmt, 12u, 32u, 296u, 32u, 0x0C2458u);
     fill_rect_bottom(fb, fmt, 12u, 32u, 296u, 1u, 0x7AC8FFu);
-    fill_rect_bottom(fb, fmt, 12u, 65u, 296u, 1u, 0x7AC8FFu);
-    char line_buf[64];
-    snprintf(line_buf, sizeof(line_buf), "FIGHTER (L/R): %s", view->fighter_name ? view->fighter_name : "Goku");
-    draw_text_bottom(fb, fmt, 20u, 38u, line_buf, 0xFFE870u, 1u);
-    snprintf(line_buf, sizeof(line_buf), "STAGE   (X/Y): %s", view->stage_name ? view->stage_name : "Wasteland");
-    draw_text_bottom(fb, fmt, 20u, 52u, line_buf, 0xC8E8FFu, 1u);
+    fill_rect_bottom(fb, fmt, 12u, 63u, 296u, 1u, 0x7AC8FFu);
+    draw_centered_text(fb, fmt, 12u, 296u, 38u,
+                       view->mode == 3 ? "SYNCING AUTHENTIC CHARSEL PICKS" : "CONNECT 3DS THEN PICK IN CHARSEL",
+                       0xFFE870u, 0x051028u, 1);
+    draw_centered_text(fb, fmt, 12u, 296u, 51u,
+                       "HOST: P1 + STAGE   CLIENT: P2",
+                       0xC8E8FFu, 0x051028u, 1);
 
+    char line_buf[64];
     if (view->mode == 0) {
         /* Role selection: Host vs Find Nearby */
-        ScMenuBotBtn b_host = { 24u,  80u, 272u, 42u, 0u, "HOST ROOM (P1)",     "A / TOUCH", view->cursor == 0 ? 1 : 0 };
-        ScMenuBotBtn b_join = { 24u, 130u, 272u, 42u, 0u, "FIND NEARBY 3DS",    "A / TOUCH", view->cursor == 1 ? 1 : 0 };
+        ScMenuBotBtn b_host = { 24u,  78u, 272u, 44u, 0u, "HOST ROOM (P1)",  "A / TOUCH", view->cursor == 0 ? 1 : 0 };
+        ScMenuBotBtn b_join = { 24u, 130u, 272u, 44u, 0u, "FIND NEARBY 3DS", "A / TOUCH", view->cursor == 1 ? 1 : 0 };
         draw_bt3_menu_pill(fb, fmt, &b_host, 0);
         draw_bt3_menu_pill(fb, fmt, &b_join, 0);
     } else if (view->mode == 1) {
-        /* Hosting room */
-        fill_rect_bottom(fb, fmt, 20u, 78u, 280u, 88u, 0x0B204Eu);
-        fill_rect_bottom(fb, fmt, 20u, 78u, 280u, 2u, view->can_start ? 0xFFE058u : 0x58B4FFu);
-        draw_centered_text(fb, fmt, 20u, 280u, 94u,
-                           view->can_start ? "NEARBY 3DS CONNECTED!" : "WAITING FOR NEARBY 3DS...",
-                           view->can_start ? 0x80FF98u : 0xFFE870u, 0x051028u, 1);
-        draw_centered_text(fb, fmt, 20u, 280u, 114u,
-                           view->can_start ? "PRESS A TO START 2P MATCH" : "OPEN SPARKING COMET ON 2ND 3DS",
-                           0xFFFFFFu, 0x051028u, 1);
-        draw_centered_text(fb, fmt, 20u, 280u, 136u, "FULL-SCREEN VIEW PER CONSOLE", 0x9AD4FFu, 0x051028u, 1);
+        /* Hosting room, waiting for peer to connect before entering authentic CharSel */
+        fill_rect_bottom(fb, fmt, 20u, 76u, 280u, 94u, 0x0B204Eu);
+        fill_rect_bottom(fb, fmt, 20u, 76u, 280u, 2u, 0x58B4FFu);
+        draw_centered_text(fb, fmt, 20u, 280u, 94u, "WAITING FOR NEARBY 3DS...", 0xFFE870u, 0x051028u, 1);
+        draw_centered_text(fb, fmt, 20u, 280u, 114u, "OPEN LOCAL WIRELESS ON 2ND 3DS", 0xFFFFFFu, 0x051028u, 1);
+        draw_centered_text(fb, fmt, 20u, 280u, 136u, "CHARSEL OPENS ON CONNECTION", 0x9AD4FFu, 0x051028u, 1);
     } else if (view->mode == 2) {
         /* Scanning / Room list */
-        fill_rect_bottom(fb, fmt, 20u, 76u, 280u, 96u, 0x0B204Eu);
-        fill_rect_bottom(fb, fmt, 20u, 76u, 280u, 2u, 0x58B4FFu);
+        fill_rect_bottom(fb, fmt, 20u, 74u, 280u, 98u, 0x0B204Eu);
+        fill_rect_bottom(fb, fmt, 20u, 74u, 280u, 2u, 0x58B4FFu);
         if (view->room_count <= 0) {
             draw_centered_text(fb, fmt, 20u, 280u, 106u, "NO NEARBY ROOMS FOUND", 0xFFE070u, 0x051028u, 1);
             draw_centered_text(fb, fmt, 20u, 280u, 126u, "PRESS Y TO RESCAN  /  B: BACK", 0xC8E4FFu, 0x051028u, 1);
         } else {
             for (int i = 0; i < view->room_count && i < 4; ++i) {
-                uint16_t ry = (uint16_t)(84u + (uint16_t)i * 21u);
+                uint16_t ry = (uint16_t)(82u + (uint16_t)i * 21u);
                 int sel = (i == view->cursor);
                 fill_rect_bottom(fb, fmt, 28u, ry, 264u, 18u, sel ? 0xE89C18u : 0x163A7Eu);
                 snprintf(line_buf, sizeof(line_buf), "%d. %s  [1/2]", i + 1,
@@ -1244,11 +1518,16 @@ void sc_input_draw_uds_lobby(const ScUdsLobbyView *view) {
             }
         }
     } else {
-        /* Client connected, waiting for host start */
-        fill_rect_bottom(fb, fmt, 20u, 78u, 280u, 88u, 0x0B204Eu);
-        fill_rect_bottom(fb, fmt, 20u, 78u, 280u, 2u, 0x80FF98u);
-        draw_centered_text(fb, fmt, 20u, 280u, 98u, "CONNECTED TO HOST!", 0x80FF98u, 0x051028u, 1);
-        draw_centered_text(fb, fmt, 20u, 280u, 120u, "WAITING FOR HOST TO START...", 0xFFFFFFu, 0x051028u, 1);
+        /* Post-CharSel sync screen: waiting for rival pick / handshake */
+        fill_rect_bottom(fb, fmt, 20u, 76u, 280u, 94u, 0x0B204Eu);
+        fill_rect_bottom(fb, fmt, 20u, 76u, 280u, 2u, view->peer_ready ? 0x80FF98u : 0xFFE058u);
+        draw_centered_text(fb, fmt, 20u, 280u, 94u,
+                           view->peer_ready ? "BOTH PLAYERS READY!" : "YOUR FIGHTER IS LOCKED IN!",
+                           0x80FF98u, 0x051028u, 1);
+        draw_centered_text(fb, fmt, 20u, 280u, 116u,
+                           view->is_host ? "WAITING FOR RIVAL FIGHTER PICK..." : "WAITING FOR HOST STAGE & START...",
+                           0xFFFFFFu, 0x051028u, 1);
+        draw_centered_text(fb, fmt, 20u, 280u, 138u, "FULL-SCREEN VIEW PER CONSOLE", 0x9AD4FFu, 0x051028u, 1);
     }
 
     /* Status line + bottom footer bar */
@@ -1257,7 +1536,7 @@ void sc_input_draw_uds_lobby(const ScUdsLobbyView *view) {
     }
     fill_rect_bottom(fb, fmt, 0u, 214u, 320u, 26u, 0x0A1C46u);
     fill_rect_bottom(fb, fmt, 0u, 214u, 320u, 2u, 0xFFD040u);
-    draw_centered_text(fb, fmt, 0u, 320u, 223u, "A: CONFIRM   B: BACK   L/R: CHAR", 0xD8ECFFu, 0x040C20u, 1);
+    draw_centered_text(fb, fmt, 0u, 320u, 223u, "A: CONFIRM   B: BACK   Y: RESCAN", 0xD8ECFFu, 0x040C20u, 1);
     gfxFlushBuffers();
 }
 

@@ -103,6 +103,20 @@ static float f_from(uint32_t u) {
 
 #ifndef REF_VU0_B_STANDALONE
 /* Shared build: the first half's primitives decide the number model. */
+#if defined(__3DS__) && defined(SC_VU0_FAST_IEEE)
+/* Inline ARMv6K VFPv2 IEEE math directly in vu0_b.c to avoid cross-TU calls on every op. */
+static inline float f_add(float a, float b) { return a + b; }
+static inline float f_sub(float a, float b) { return a - b; }
+static inline float f_mul(float a, float b) { return a * b; }
+static inline float f_div(float a, float b) {
+    if (b == 0.0f) {
+        return f_from(((f_bits(a) ^ f_bits(b)) & 0x80000000u) | 0x7F7FFFFFu);
+    }
+    return a / b;
+}
+static inline float f_sqrt(float a) { return sqrtf(fabsf(a)); }
+static inline int f_lt(float a, float b) { return a < b; }
+#else
 #ifdef REF_VU0_EXTERN_ARITH /* the port: the arithmetic of port/src/softfloat_ps2.c, in place */
 #include "softfloat_ps2_inl.h"
 static float f_add(float a, float b) { return f_from(Sf_AddBits(f_bits(a), f_bits(b))); }
@@ -116,6 +130,7 @@ static float f_mul(float a, float b) { return RefVu0_Mul(a, b); }
 static float f_div(float a, float b) { return RefVu0_Div(a, b); }
 static float f_sqrt(float a) { return f_from(RefVu0_SqrtBits(f_bits(a))); }
 static int f_lt(float a, float b) { return RefVu0_LtBits(f_bits(a), f_bits(b)); }
+#endif
 #else
 static int f_lt(float a, float b) { return a < b; }
 /* +/-max, the value the VU0 and the EE FPU produce where IEEE would produce infinity or NaN. */

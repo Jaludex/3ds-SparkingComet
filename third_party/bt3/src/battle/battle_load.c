@@ -369,6 +369,12 @@ s32 BtlLoad_StepObject(BtlJob *job) {
         case 0:
             gBtlLoadObj = BtlObj_Create(2, BtlRes_GetSlot(gBtlLoadHandle), 1);
             BtlObjAnim_PlayModel(BtlObj_Get(gBtlLoadObj), 0, 2);
+#ifdef __3DS__
+            {
+                extern void Sc_OnPartnerAttach(s32 side, s32 chara, s32 costume, s32 obj_id);
+                Sc_OnPartnerAttach(job->side, job->chara, job->animChara, gBtlLoadObj);
+            }
+#endif
             break;
         case BTL_JOB_KIND_OBJECT:
             gBtlLoadObj = BtlObj_Create(job->costume, BtlRes_GetSlot(gBtlLoadHandle), 1);
@@ -628,6 +634,15 @@ s32 BtlLoad_StepInitial(BtlJob *job) {
         BtlScript_ScanEvents(ev->script);
         BtlScript_Nop();
         BattleSetup_Finish();
+#ifdef __3DS__
+        {
+            extern void Sc_OnStoryScriptLoaded(s32, s32, s32, s32, s32);
+            BattleSetup *st = Battle_GetSetup();
+            Sc_OnStoryScriptLoaded(st->rule.stage,
+                                   st->sides[0].startForm.chara, st->sides[0].startForm.costume,
+                                   st->sides[1].startForm.chara, st->sides[1].startForm.costume);
+        }
+#endif
         job->state = 0;
         break;
     default:
@@ -1691,6 +1706,13 @@ void BattleSetup_FinishEx(s32 wide) {
             BtlMember_ClampBonus(&pool->members[j], 1);
         }
         SETUP()->sides[1].members[0] = pool->members[0];
+#ifdef __3DS__
+        {
+            extern void Sc_OnBattleSetupMember(s32, s32, s32, s32, s32);
+            Sc_OnBattleSetupMember(1, 0, pool->members[0].chara, pool->members[0].costume,
+                                   pool->members[0].cpuLevel);
+        }
+#endif
     }
     for (i = 0; i < 2; i++) {
         setup = SETUP();

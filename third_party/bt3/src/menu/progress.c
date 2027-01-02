@@ -44,7 +44,7 @@ extern s32 Ub_Main(void);
 extern s32 Tour_Main(void);
 extern s32 Duel_Main(void);
 extern s32 TrainMode_Main(void);
-extern void EvoMode_Main(void);
+extern s32 EvoMode_Main(void);
 extern s32 Dc_Main(void);
 extern void CharRefMode_Main(void);
 extern void OptMode_Main(void);
@@ -96,9 +96,9 @@ s32 Progress_Main(s32 unused) {
         }
     }
 #ifdef __3DS__
-    /* Fall back cleanly to DuelMenu (mode 38) when battle exit targets a mode not yet ported. */
+    /* Fall back cleanly to MainMenu (mode 4) when battle exit targets a mode not yet ported. */
     if (!Sc_MenuModeEnabled(gProgress->mode)) {
-        gProgress->mode = 38;
+        gProgress->mode = 4;
     }
 #endif
     if (gProgress->mode == 1 || gProgress->mode == 4) {
@@ -125,12 +125,7 @@ s32 Progress_Main(s32 unused) {
                 done = 1;
                 break;
             default:
-#ifdef __3DS__
-                gProgress->mode = 38;
-                MENU_ARC_FREE(gMenuArc1);
-#else
                 gProgress->mode = 4;
-#endif
                 break;
             case 2:
                 gProgress->mode = ret;

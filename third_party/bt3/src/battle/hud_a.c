@@ -486,12 +486,12 @@ void Hud_PreUpdate(void) {
                 button += kindOfs[kind] * 4;
                 HudPrompt_SetButton(side, button, n / 4);
 #ifdef PORT
-            /* PC build, "Clashes: Square counts as a direction": the prompt of a clash is then the game's own
-               "press this button again and again" (as when ki has run out) with Square, not the turning stick.
+            /* PC/3DS build: show a rapid-press face-button prompt instead of spinning the analog stick
+               (1 = Square for PC, 2 = Circle / 3DS A-button to protect the 3DS Circle Pad).
                In an online match only on this player's own side. */
             } else if (Port_ClashSquare() && (!Port_NetActive() || Port_NetMe() == side) &&
                        (BtlCtrl_TestFlagE6Pad1(side) || BtlCtrl_TestFlagE6Pad(side, &pad))) {
-                HudPrompt_SetButton(side, 1, 0); /* icon 1 = Square, style 0 = pressed and released */
+                HudPrompt_SetButton(side, Port_ClashSquare() == 2 ? 2 : 1, 0);
 #endif
             } else if (BtlCtrl_TestFlagE6Pad1(side)) {
                 HudPrompt_SetButton(side, 12, 1);

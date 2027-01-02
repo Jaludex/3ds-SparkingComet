@@ -5,6 +5,11 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
+#ifdef __3DS__
+#include <3ds.h>
+#else
+#include <time.h>
+#endif
 
 /* ---- Dummy MMIO registers (replaces raw PS2 0x1000xxxx / 0x1200xxxx accesses) ---- */
 
@@ -32,6 +37,7 @@ static uint32_t g_heap_req_bytes = 19u * 1024u * 1024u;
 static void *g_heap_buf = NULL;
 static void *g_iop_allocs[64];
 static uint32_t g_vblanks = 0u;
+static uint32_t g_adx_frame_seq = 0u;
 static int32_t (*g_vsync_handler)(int32_t) = NULL;
 
 void sc_bt3_set_heap_size(uint32_t bytes) {
@@ -96,6 +102,8 @@ extern uint64_t gPortRandNext;
 extern uint32_t gPortVu0R;
 extern uint32_t gRandState[624];
 
+/* Seed 0 selects live hardware clock entropy (matching PS2 timer-based Rand_Init);
+ * any non-zero seed pins deterministic execution for host tests and UDS 2P lockstep. */
 static uint32_t g_boot_seed = 0x12345678u;
 
 void sc_bt3_set_seed(uint32_t seed) {
@@ -103,7 +111,18 @@ void sc_bt3_set_seed(uint32_t seed) {
 }
 
 long func_002BB390(void) {
-    return (long)g_boot_seed;
+    if (g_boot_seed != 0u) {
+        return (long)g_boot_seed;
+    }
+#ifdef __3DS__
+    uint64_t ticks = (uint64_t)svcGetSystemTick();
+    uint64_t now_ms = (uint64_t)osGetTime();
+    uint32_t mixed = (uint32_t)(ticks ^ (ticks >> 32) ^ now_ms ^ (now_ms << 13));
+    return (long)(mixed != 0u ? mixed : 0x12345678u);
+#else
+    uint32_t t = (uint32_t)time(NULL);
+    return (long)(t != 0u ? t : 0x12345678u);
+#endif
 }
 
 static uint64_t fnv1a_bytes(uint64_t h, const void *data, size_t len) {
@@ -140,6 +159,7 @@ void sc_bt3_set_menu_frame_hook(ScMenuFrameHookFn fn) {
 }
 
 int32_t Sc_MenuEndFrameHook(int32_t vsyncs) {
+    g_adx_frame_seq++;
     if (g_menu_frame_hook != NULL) {
         return g_menu_frame_hook(vsyncs);
     }
@@ -162,6 +182,7 @@ int Sc_IsDrawSkipped(void) {
 
 int32_t Sc_BattleFrameHook(void) {
     g_frames_run++;
+    g_adx_frame_seq++;
     if (g_frame_hook != NULL) {
         return g_frame_hook();
     }
@@ -543,6 +564,11 @@ int32_t ADXF_GetStat(void *hn) {
     if (h == NULL) {
         return SC_ADXF_STAT_END;
     }
+#ifdef __3DS__
+    if (h->stat == SC_ADXF_STAT_READING) {
+        svcSleepThread(0); /* Cooperative yield so worker thread advances even under tight poll loops. */
+    }
+#endif
     return h->stat;
 }
 
@@ -578,9 +604,10 @@ int32_t ADXF_Stop(void *hn) {
 /* ---- CRI ADXM / ADXT audio stream state machine (for menu voices & Adx_StopAll) ---- */
 
 typedef struct ScAdxtChan {
-    int32_t stat;   /* 0 = STOP, 3 = PLAYING, 5 = PLAYEND */
-    int32_t ticks;
-    int32_t vol;
+    int32_t  stat;   /* 0 = STOP, 3 = PLAYING, 5 = PLAYEND */
+    int32_t  ticks;
+    int32_t  vol;
+    uint32_t last_frame;
 } ScAdxtChan;
 
 static ScAdxtChan g_adxt_chans[8];
@@ -639,9 +666,12 @@ int32_t ADXT_GetStat(void *adxt) {
             return c->stat;
         }
         if (c->ticks > 0) {
-            c->ticks--;
+            if (g_adx_frame_seq != c->last_frame) {
+                c->last_frame = g_adx_frame_seq;
+                c->ticks--;
+            }
         } else {
-            c->stat = 5; /* ADXT_STAT_PLAYEND so DuelMenu_UpdateStart advances naturally */
+            c->stat = 5; /* ADXT_STAT_PLAYEND so scripted dialogues advance naturally */
         }
     }
     return c->stat;
@@ -692,7 +722,10 @@ void ADXT_StartAfs(void *adxt, int32_t patid, int32_t fid) {
             return;
         }
         c->stat = 3;
-        c->ticks = 18;
+        c->last_frame = g_adx_frame_seq;
+        /* When a voice ADX is absent on SDMC, hold ~3 s per line (always skippable with A)
+         * instead of racing through scripted story/guide dialogues in 0.15 s. */
+        c->ticks = (slot == 4u || slot == 5u) ? 180 : 30;
     }
 }
 void ADXT_StartFname(void *adxt, char *fname) {
@@ -700,7 +733,8 @@ void ADXT_StartFname(void *adxt, char *fname) {
     ScAdxtChan *c = (ScAdxtChan *)adxt;
     if (c != NULL) {
         c->stat = 3;
-        c->ticks = 18;
+        c->last_frame = g_adx_frame_seq;
+        c->ticks = 30;
     }
 }
 void ADXT_Init(void) {
@@ -716,7 +750,11 @@ void *ADXT_Create(int32_t maxnch, void *work, int32_t worksize) {
 }
 void ADXT_SetReloadSct(void *adxt, int32_t nsct) { (void)adxt; (void)nsct; }
 void ADXT_SetSvrFreq(void *adxt, int32_t freq) { (void)adxt; (void)freq; }
-void ADXT_SetOutputMono(int32_t flag) { (void)flag; }
+void ADXT_SetOutputMono(int32_t flag) {
+    if (g_adx_hook != NULL) {
+        (void)g_adx_hook(SC_ADX_OP_MONO, 0u, 0u, flag, 0);
+    }
+}
 void ADXERR_EntryErrFunc(void *func, void *obj) { (void)func; (void)obj; }
 void ADXPS2_ExecVint(void) {}
 void ADXPS2_LoadFcacheDvd(void) {}
@@ -800,6 +838,7 @@ void sceGsPutDrawEnv(void) {}
 int32_t sceGsSyncV(int32_t mode) {
     (void)mode;
     g_vblanks++;
+    g_adx_frame_seq++;
     if (g_vsync_handler != NULL) {
         g_vsync_handler(0);
     }
@@ -818,20 +857,23 @@ void sc_bt3_set_pad_hook(ScPadReadFn fn) {
 }
 
 int32_t scePad2Init(int32_t mode) { (void)mode; return 0; }
-int32_t scePad2CreateSocket(void *param, void *work) { (void)param; (void)work; return 0; }
+int32_t scePad2CreateSocket(void *param, void *work) {
+    (void)work;
+    int32_t port = (param != NULL) ? ((const int32_t *)param)[1] : 0;
+    return (port == 1) ? 1 : 0;
+}
 
 int32_t scePad2GetButtonProfile(int32_t socket, void *profile) {
-    if (g_pad_hook != NULL && socket == 0 && profile != NULL) {
+    if (g_pad_hook != NULL && (socket == 0 || socket == 1) && profile != NULL) {
         static const uint8_t kDualShock2Profile[4] = { 0xFFu, 0xFFu, 0x0Fu, 0x00u };
         memcpy(profile, kDualShock2Profile, 4u);
         return 4;
     }
-    (void)socket;
     (void)profile;
     return 0;
 }
 int32_t scePad2GetState(int32_t socket) {
-    if (g_pad_hook != NULL && socket == 0) {
+    if (g_pad_hook != NULL && (socket == 0 || socket == 1)) {
         return 1; /* PAD_STATE_STABLE */
     }
     return 0;
@@ -914,7 +956,13 @@ void *gScOtSoftLimit = NULL;
 void sc_bt3_set_wide_factor(float factor) { g_port_wide_factor = (factor > 0.5f) ? factor : 1.0f; }
 float Port_WideFactor(void) { return g_port_wide_factor; }
 int Port_ClashLog(void) { return 0; }
-int Port_ClashSquare(void) { return 0; }
+int Port_ClashSquare(void) {
+#ifdef __3DS__
+    return 2; /* 3DS: Circle-position (A button) rapid-mash clash prompt to protect the Circle Pad. */
+#else
+    return 0;
+#endif
+}
 int Port_FxOff(int bit) { (void)bit; return 0; }
 unsigned int Port_GameBigAlloc(int size) { (void)size; return 0u; }
 void Port_GsMarker(int32_t effect) { (void)effect; }
@@ -997,8 +1045,12 @@ int32_t Sc_HudQuadHook(const void *res, int32_t tex_idx, int32_t tex_w, int32_t 
 
 /* ---- Weak default stubs for 3DS menu/loading hooks (overridden by sc_menu_* / main_3ds) ---- */
 
-__attribute__((weak)) void Sc_OnPartnerAttach(int32_t obj_id, int32_t chara_id, int32_t costume) {
-    (void)obj_id; (void)chara_id; (void)costume;
+__attribute__((weak)) void Sc_OnPartnerAttach(int32_t side, int32_t chara, int32_t costume, int32_t obj_id) {
+    (void)side; (void)chara; (void)costume; (void)obj_id;
+}
+
+__attribute__((weak)) void Sc_OnTransformPrefetch(int32_t side, int32_t chara, int32_t costume) {
+    (void)side; (void)chara; (void)costume;
 }
 
 __attribute__((weak)) void Sc_MenuTexUploadPixelsHook(const void *tex_entry, int32_t tbp) {
@@ -1065,6 +1117,10 @@ __attribute__((weak)) void Sc_OnBattleSetupMember(int32_t side_no, int32_t idx, 
 }
 __attribute__((weak)) void Sc_LoadingBegin(void) {}
 __attribute__((weak)) void Sc_LoadingEnd(void) {}
+__attribute__((weak)) void Sc_OnStoryScriptLoaded(int32_t stage, int32_t c0, int32_t cost0,
+                                                  int32_t c1, int32_t cost1) {
+    (void)stage; (void)c0; (void)cost0; (void)c1; (void)cost1;
+}
 
 /* ---- Unreferenced PS2 SDK / CRI middleware table-entry placeholders ---- */
 

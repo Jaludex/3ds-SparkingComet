@@ -545,6 +545,42 @@ SCVP_MAGIC = b"SCVP"
 SCVP_VERSION = 1
 
 
+def _write_scvpk(items: list[tuple[int, bytes]], out_path: pathlib.Path, deduplicate: bool = True) -> tuple[int, int]:
+    """Pack sorted (fid, raw_adx) items into an indexed SCVP file with optional SHA-1 deduplication."""
+    if not items:
+        return 0, 0
+    import hashlib
+
+    header_size = 16 + len(items) * 12
+    data_ofs = _align_up(header_size, 16)
+    index_buf = bytearray()
+    data_buf = bytearray()
+    seen: dict[bytes, tuple[int, int]] = {}
+    cur = data_ofs
+    for fid, raw in items:
+        if deduplicate:
+            digest = hashlib.sha1(raw).digest()
+            hit = seen.get(digest)
+            if hit is not None:
+                index_buf.extend(struct.pack("<III", fid, hit[0], hit[1]))
+                continue
+            seen[digest] = (cur, len(raw))
+        index_buf.extend(struct.pack("<III", fid, cur, len(raw)))
+        data_buf.extend(raw)
+        pad = _align_up(len(raw), 4) - len(raw)
+        if pad:
+            data_buf.extend(b"\x00" * pad)
+        cur += len(raw) + pad
+
+    out = bytearray(data_ofs)
+    struct.pack_into("<4sIII", out, 0, SCVP_MAGIC, SCVP_VERSION, len(items), 0)
+    out[16 : 16 + len(index_buf)] = index_buf
+    out.extend(data_buf)
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    out_path.write_bytes(bytes(out))
+    return len(items), len(out)
+
+
 def cook_adx_voice_pack(
     reader,
     out_path: pathlib.Path,
@@ -562,10 +598,14 @@ def cook_adx_voice_pack(
     fids: set[int] = set()
     if include_menu_and_stream_se:
         # USA default language (SaveData.flags bit 0 = 1 -> English = base + VOICE_LANG2_OFFSET 0x55C).
-        fids.update(range(0x85C7 + 0x55C, 0x8620 + 0x55C))  # DuelMenu voices (EN: 0x8B23..0x8B7C)
-        fids.update(range(0x86F9 + 0x55C, 0x8750 + 0x55C))  # Title Screen voices (EN: 0x8C55..0x8CAC)
+        # Covers Ultimate Training guides (0x8278..0x83B3), Character Reference Chi-Chi (0x82B7..0x8397),
+        # Dragon History guides/narrator (0x83B4..0x85B6), Shenron (0x85B7), DuelMenu (0x85C7),
+        # World Tournament / Entry / Bracket (0x85D3), Title Screen (0x86F9), Ultimate Battle guides,
+        # plus StreamSe battle/cinematic SE (0x8C00..0x8D4D).
+        fids.update(range(0x8278 + 0x55C, 0x8C00))          # EN menu/guide/title voices (0x87D4..0x8BFF)
         fids.update(range(0x8C00, 0x8D4E))                  # StreamSe (battle explosions / cinematic SE)
         fids.update(range(0x10B6C, 0x10BA4))                # Announcer EN ("FIGHT!", "K.O.!", "YOU WIN!")
+        fids.update(range(0x10BC4, 0x10BE8))                # Story/menu StreamSe (jingles, ambient wind)
     for cid in fighter_ids:
         base = voice_base + cid * 100
         fids.update(range(base, base + 100))
@@ -579,26 +619,35 @@ def cook_adx_voice_pack(
         if len(raw) >= 20 and raw[0:2] == b"\x80\x00":
             items.append((fid, raw))
 
-    header_size = 16 + len(items) * 12
-    data_ofs = _align_up(header_size, 16)
-    index_buf = bytearray()
-    data_buf = bytearray()
-    cur = data_ofs
-    for fid, raw in items:
-        index_buf.extend(struct.pack("<III", fid, cur, len(raw)))
-        data_buf.extend(raw)
-        pad = _align_up(len(raw), 4) - len(raw)
-        if pad:
-            data_buf.extend(b"\x00" * pad)
-        cur += len(raw) + pad
+    return _write_scvpk(items, out_path, deduplicate=True)
 
-    out = bytearray(data_ofs)
-    struct.pack_into("<4sIII", out, 0, SCVP_MAGIC, SCVP_VERSION, len(items), 0)
-    out[16 : 16 + len(index_buf)] = index_buf
-    out.extend(data_buf)
-    out_path.parent.mkdir(parents=True, exist_ok=True)
-    out_path.write_bytes(bytes(out))
-    return len(items), len(out)
+
+def cook_adx_voice_pack_jp(
+    reader,
+    out_path: pathlib.Path,
+    fighter_ids: list[int] | tuple[int, ...],
+    include_menu_and_announcer: bool = True,
+    voice_base: int = 0x8D4E,
+) -> tuple[int, int]:
+    """Pack raw CRI ADX streams for Japanese voice mode (SaveData.flags bit 0 = 0) into voices_jp.scvpk."""
+    fids: set[int] = set()
+    if include_menu_and_announcer:
+        fids.update(range(0x8278, 0x8278 + 0x55C))          # JP menu/guide/title/Chi-Chi voices (0x8278..0x87D3)
+        fids.update(range(0x10B34, 0x10B6C))                # Announcer JP (hud_e.c:144)
+    for cid in fighter_ids:
+        base = voice_base + cid * 100
+        fids.update(range(base, base + 100))
+
+    items: list[tuple[int, bytes]] = []
+    for fid in sorted(fids):
+        try:
+            raw, _ = reader.read_file_id(fid)
+        except Exception:
+            continue
+        if len(raw) >= 20 and raw[0:2] == b"\x80\x00":
+            items.append((fid, raw))
+
+    return _write_scvpk(items, out_path, deduplicate=True)
 
 
 def cook_adx_bgm_pack(
@@ -628,6 +677,57 @@ def cook_adx_bgm_pack(
         if pad:
             data_buf.extend(b"\x00" * pad)
         cur += len(raw) + pad
+
+    out = bytearray(data_ofs)
+    struct.pack_into("<4sIII", out, 0, SCVP_MAGIC, SCVP_VERSION, len(items), 0)
+    out[16 : 16 + len(index_buf)] = index_buf
+    out.extend(data_buf)
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    out_path.write_bytes(bytes(out))
+    return len(items), len(out)
+
+
+def cook_story_battle_voice_pack(
+    reader,
+    out_path: pathlib.Path,
+    voice_base: int = 0x47E0,
+    story_count: int = 48,
+    lines_per_story: int = 300,
+) -> tuple[int, int]:
+    """Pack deduplicated Dragon History in-battle dialogue ADX streams into voices_story_btl_en.scvpk."""
+    import hashlib
+
+    items: list[tuple[int, bytes]] = []
+    for fid in range(voice_base, voice_base + story_count * lines_per_story):
+        try:
+            raw, _ = reader.read_file_id(fid)
+        except Exception:
+            continue
+        if len(raw) >= 20 and raw[0:2] == b"\x80\x00":
+            items.append((fid, raw))
+    if not items:
+        return 0, 0
+
+    header_size = 16 + len(items) * 12
+    data_ofs = _align_up(header_size, 16)
+    index_buf = bytearray()
+    data_buf = bytearray()
+    seen: dict[bytes, tuple[int, int]] = {}
+    cur = data_ofs
+    for fid, raw in items:
+        digest = hashlib.sha1(raw).digest()
+        if digest in seen:
+            ofs, sz = seen[digest]
+        else:
+            ofs = cur
+            sz = len(raw)
+            seen[digest] = (ofs, sz)
+            data_buf.extend(raw)
+            pad = _align_up(sz, 4) - sz
+            if pad:
+                data_buf.extend(b"\x00" * pad)
+            cur += sz + pad
+        index_buf.extend(struct.pack("<III", fid, ofs, sz))
 
     out = bytearray(data_ofs)
     struct.pack_into("<4sIII", out, 0, SCVP_MAGIC, SCVP_VERSION, len(items), 0)

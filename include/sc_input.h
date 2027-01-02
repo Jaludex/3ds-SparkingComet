@@ -135,6 +135,25 @@ void sc_input_map_3ds_to_ps2(const ScInput3dsState *in,
  */
 void sc_input_to_ps2_report(const ScInputPs2 *in, uint8_t out_data[18]);
 
+/*
+ * 3DS Circle Pad-safe Clash (Beam Struggle / Blow Clash) helper:
+ * Translates rapid physical A-button taps into rotating PS2 directional edges
+ * (UP -> RIGHT -> DOWN -> LEFT) that satisfy BT3's BTLC_DIR_P clash counter
+ * without abusing the 3DS Circle Pad.
+ */
+typedef struct ScClashMashState {
+    uint8_t prev_btn_down;
+    uint8_t pending_steps;
+    uint8_t dir_phase;
+    uint8_t _pad;
+} ScClashMashState;
+
+void sc_input_clash_mash_reset(ScClashMashState *st);
+void sc_input_apply_clash_mash(ScClashMashState *st,
+                               int clash_active,
+                               int btn_down,
+                               ScInputPs2 *ps2);
+
 #ifdef __3DS__
 /* Poll libctru HID (keys, Circle Pad, C-Stick, touch screen) into ScInput3dsState. */
 void sc_input_poll_3ds(ScInput3dsState *out);
@@ -159,7 +178,19 @@ typedef enum ScMenuBottomScreen {
     SC_MENU_BOT_DUEL      = 3,
     SC_MENU_BOT_CHARSEL   = 4,
     SC_MENU_BOT_LOADING   = 5,
-    SC_MENU_BOT_PAUSE     = 6
+    SC_MENU_BOT_PAUSE     = 6,
+    SC_MENU_BOT_DEMO      = 7,
+    SC_MENU_BOT_TOUR      = 8,
+    SC_MENU_BOT_UB        = 9,
+    SC_MENU_BOT_MAIN      = 10,
+    SC_MENU_BOT_HISTORY   = 11,
+    SC_MENU_BOT_TRAINING  = 12,
+    SC_MENU_BOT_OPTIONS   = 13,
+    SC_MENU_BOT_CHARREF   = 14,
+    SC_MENU_BOT_CHRVIEW   = 15,
+    SC_MENU_BOT_EVO       = 16,
+    SC_MENU_BOT_DC        = 17,
+    SC_MENU_BOT_SHENRON   = 18
 } ScMenuBottomScreen;
 
 /* Hit-test touch (tx, ty) on a menu bottom screen; returns PS2 button mask (0 if none) and optional button bitmask. */
@@ -169,20 +200,23 @@ uint32_t sc_input_menu_touch_ps2_mask(ScMenuBottomScreen screen,
 
 /* Draw the BT3 menu-styled bottom screen (0 extra VRAM; only redraws when screen or pressed button changes). */
 void sc_input_draw_menu_bottom(ScMenuBottomScreen screen, uint32_t pressed_btn_mask, int force_redraw);
+void sc_input_set_visuals_mode_label(int high_visuals);
+
+/* Draw the boot loading screen with real progress bar (0..100%) on the bottom screen (0 extra VRAM). */
+void sc_input_draw_boot_loading(uint32_t percent, const char *stage_label);
 
 /* Synchronize bottom menu screen fade (r,g,b,a in 0..255) with top-screen BT3 ColorFade_Draw. */
 void sc_input_apply_menu_bottom_fade(uint8_t r, uint8_t g, uint8_t b, uint8_t a);
 
 /* DS/3DS-style Local Wireless (nwm:UDS) lobby renderer on the bottom screen (0 extra VRAM). */
 typedef struct ScUdsLobbyView {
-    int mode;              /* 0=role select, 1=hosting/waiting, 2=scanning/join list, 3=connected ready */
+    int mode;              /* 0=role select, 1=hosting/waiting, 2=scanning/join list, 3=syncing post-CharSel */
     int cursor;            /* selected option/room index */
     int room_count;
     const char *room_names[4];
-    const char *fighter_name;
-    const char *stage_name;
     const char *status_line;
-    int can_start;         /* 1 when host can press A to launch match */
+    int is_host;           /* 1 for host, 0 for client (used in mode 3 sync screen) */
+    int peer_ready;        /* 1 when rival finished CharSel */
 } ScUdsLobbyView;
 
 void sc_input_draw_uds_lobby(const ScUdsLobbyView *view);

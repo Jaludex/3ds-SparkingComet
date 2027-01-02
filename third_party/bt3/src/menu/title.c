@@ -24,11 +24,6 @@ int g_sc_title_copyright_phase = 0;
 
 /* Counts an idle frame; at the limit leaves with result 1 (attract demo set up) or 2 (opening movie). */
 void Title_Idle(s32 *result) {
-#ifdef __3DS__
-    (void)result;
-    gTitle->idle = 0;
-    return;
-#endif
     if (++gTitle->idle > TITLE_IDLE_FRAMES) {
         gTitle->idle = 0;
         TITLE_LEAVE();
@@ -242,18 +237,9 @@ void Title_Input(s32 *result) {
     case 1:
 #ifdef __3DS__
         if (gPad[0].gamePressed & (0x1000 | 0x200)) {
-            gTitle->idle = 0;
-            Title_ClipGoto(0, 1, "fl_ok");
-            Voice_PlayWithSubtitle(NULL, TITLE_VOICE_BASE, gTitle->voice + 6);
-            Snd_PlaySe(2, 0x38);
-            *result = 0;
-            TITLE_LEAVE();
-        } else {
-            Title_Idle(result);
-        }
-        break;
 #else
         if (gPad[0].gamePressed & 0x1000) {
+#endif
             gTitle->idle = 0;
             Flash_GotoLabel(&gTitle->flash[0], "fl_menu_in", 1);
             Title_ClipGoto(0, 1, "fl_ok");
@@ -265,7 +251,6 @@ void Title_Input(s32 *result) {
             Title_Idle(result);
         }
         break;
-#endif
     case 2:
         if (gPad[0].gameRepeat & 8) {
             gTitle->idle = 0;
@@ -289,7 +274,11 @@ void Title_Input(s32 *result) {
                 Title_ClipGoto(0, 2, "fl_on_start");
                 Snd_PlaySe(1, 0);
             }
+#ifdef __3DS__
+        } else if (gPad[0].gamePressed & (0x200 | 0x1000)) {
+#else
         } else if (gPad[0].gamePressed & 0x200) {
+#endif
             gTitle->idle = 0;
             Title_ClipGoto(0, 2, "fl_ok");
             switch (gTitle->cursor) {
@@ -370,11 +359,7 @@ s32 Title_Run(s32 section) {
             Title_Update();
         }
         Title_Draw();
-#ifdef __3DS__
-        gTitle->mcState = 0;
-#else
         gTitle->mcState = McFlow_Update();
-#endif
         ColorFade_Draw();
         Gfx_EndFrame(1);
         Dma_Flush();

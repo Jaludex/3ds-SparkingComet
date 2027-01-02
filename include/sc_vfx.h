@@ -27,7 +27,11 @@ typedef struct ScVfxStats {
 
 int sc_vfx_init(void);
 void sc_vfx_free(void);
+void sc_vfx_set_high_visuals(int enabled);
 
+int sc_vfx_burst_active(void);
+void sc_vfx_burst_release_idle(void);
+uint32_t sc_vfx_draw_burst(const C3D_Mtx *mvp_world, const C3D_Mtx *view_world, int u_mvp_loc);
 uint32_t sc_vfx_draw(const C3D_Mtx *mvp_world, const C3D_Mtx *view_world, int u_mvp_loc);
 uint32_t sc_vfx_draw_ot(const C3D_Mtx *ortho, int u_mvp_loc);
 void sc_vfx_get_stats(ScVfxStats *out);

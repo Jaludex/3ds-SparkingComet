@@ -5,23 +5,45 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#1565c0">
   <title>Sparking Comet — Native Old 3DS Port of Budokai Tenkaichi 3</title>
-  <meta name="description" content="A native Old Nintendo 3DS / 2DS port of the Dragon Ball Z: Budokai Tenkaichi 3 combat engine in C11 and PICA200, running at locked 30 FPS.">
+  <meta name="description" content="A native Old Nintendo 3DS / 2DS port of Dragon Ball Z: Budokai Tenkaichi 3 in C11 and PICA200, running at locked 30 FPS.">
   <link rel="icon" type="image/png" href="assets/favicon-32.png">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700&family=Russo+One&display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Fredoka:wght@600;700&family=M+PLUS+Rounded+1c:wght@500;700;800&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="style.css">
 </head>
 <body>
-  <div class="hero-backdrop" aria-hidden="true"></div>
+  <div class="hero-backdrop" aria-hidden="true">
+    <svg class="bt3-cloud bt3-cloud-left" viewBox="0 0 260 110" fill="none" xmlns="http://www.w3.org/2000/svg">
+      <path d="M-10 88C14 88 26 70 46 68C58 67 66 78 82 76C106 73 116 46 146 46C168 46 176 62 198 58C218 54 226 32 246 28C226 14 198 6 168 12C146 2 114 -4 82 8C52 -2 18 4 -10 18V88Z" fill="url(#cloudFillL)" stroke="#f6d56a" stroke-width="3.5" stroke-linejoin="round"/>
+      <path d="M12 66C30 56 48 54 62 62C74 44 102 36 124 44C144 26 178 24 202 36" stroke="#fff7cf" stroke-width="2.5" stroke-linecap="round" opacity="0.85"/>
+      <defs>
+        <linearGradient id="cloudFillL" x1="120" y1="0" x2="120" y2="90" gradientUnits="userSpaceOnUse">
+          <stop offset="0%" stop-color="#ffffff" stop-opacity="0.92"/>
+          <stop offset="100%" stop-color="#cbe3ff" stop-opacity="0.72"/>
+        </linearGradient>
+      </defs>
+    </svg>
+    <svg class="bt3-cloud bt3-cloud-right" viewBox="0 0 260 110" fill="none" xmlns="http://www.w3.org/2000/svg">
+      <path d="M270 88C246 88 234 70 214 68C202 67 194 78 178 76C154 73 144 46 114 46C92 46 84 62 62 58C42 54 34 32 14 28C34 14 62 6 92 12C114 2 146 -4 178 8C208 -2 242 4 270 18V88Z" fill="url(#cloudFillR)" stroke="#f6d56a" stroke-width="3.5" stroke-linejoin="round"/>
+      <path d="M248 66C230 56 212 54 198 62C186 44 158 36 136 44C116 26 82 24 58 36" stroke="#fff7cf" stroke-width="2.5" stroke-linecap="round" opacity="0.85"/>
+      <defs>
+        <linearGradient id="cloudFillR" x1="140" y1="0" x2="140" y2="90" gradientUnits="userSpaceOnUse">
+          <stop offset="0%" stop-color="#ffffff" stop-opacity="0.92"/>
+          <stop offset="100%" stop-color="#cbe3ff" stop-opacity="0.72"/>
+        </linearGradient>
+      </defs>
+    </svg>
+  </div>
 
   <header class="topbar">
     <a class="brand" href="#">
       <img class="brand-orb" src="assets/logo-orb.png" alt="Sparking Comet 3-Star Blue Orb" width="38" height="38">
       <span class="brand-name">Sparking Comet</span>
-      <span class="badge">v0.2.0-dev</span>
+      <span class="badge">v0.3.0</span>
     </a>
     <nav aria-label="Main navigation">
+      <a href="#screenshots">Screenshots</a>
       <a href="#features">Features</a>
       <a href="#start">Get Started</a>
       <a href="#faq">FAQ</a>
@@ -38,9 +60,9 @@
     <p class="tagline">Budokai Tenkaichi 3, reborn natively for Nintendo 3DS.</p>
 
     <p class="intro">
-      A native C11 + <code>citro3d</code> port of the PlayStation 2 combat engine, engineered from the
-      ground up for Old 3DS memory budgets with cel-shaded 3D battles at locked 30 FPS, dual-screen
-      controls, and an offline PC asset cooker.
+      A native C11 + <code>citro3d</code> port of PlayStation 2 <em>Budokai Tenkaichi 3</em>,
+      engineered for Old 3DS memory budgets with cel-shaded 3D battles at locked 30 FPS, authentic
+      menus &amp; game modes, dual-screen controls, and an offline PC asset cooker.
     </p>
 
     <div class="actions">
@@ -54,6 +76,93 @@
   </section>
 
   <main class="page">
+    <section class="content" id="screenshots">
+      <div class="section-label">SCREENSHOTS</div>
+      <div class="section-body">
+        <h2>Real 3DS footage</h2>
+        <p class="section-lead">
+          Swipe horizontally or click any thumbnail below to preview battles, special attacks,
+          authentic BT3 menus, and the bottom touchscreen Combat Pad.
+        </p>
+
+        <div class="carousel" role="region" aria-roledescription="carousel" aria-label="In-game screenshots">
+          <div class="carousel-stage">
+            <div class="carousel-controls">
+              <button type="button" class="carousel-btn" data-direction="previous" aria-label="Previous screenshot">‹</button>
+              <button type="button" class="carousel-btn" data-direction="next" aria-label="Next screenshot">›</button>
+            </div>
+
+            <div class="carousel-track" tabindex="0" role="group" aria-label="Slides">
+              <figure class="carousel-slide" role="group" aria-roledescription="slide" aria-label="1 of 6"
+                data-caption="Super Kamehameha over Planet Namek">
+                <div class="carousel-frame">
+                  <img src="assets/screenshots/01-super-kamehameha.png" alt="Super Kamehameha lighting up Planet Namek" width="400" height="240" loading="eager">
+                </div>
+              </figure>
+
+              <figure class="carousel-slide" role="group" aria-roledescription="slide" aria-label="2 of 6"
+                data-caption="Frieza's beam vs SSJ Goku (First Attack! 6 Hits!)">
+                <div class="carousel-frame">
+                  <img src="assets/screenshots/02-frieza-beam.png" alt="Frieza beam hitting Super Saiyan Goku with 6-hit combo HUD" width="400" height="240" loading="lazy">
+                </div>
+              </figure>
+
+              <figure class="carousel-slide" role="group" aria-roledescription="slide" aria-label="3 of 6"
+                data-caption="SSJ3 Goku — 3D Dragon Fist Ultimate">
+                <div class="carousel-frame">
+                  <img src="assets/screenshots/03-dragon-fist.png" alt="3D Golden Dragon roaring during SSJ3 Goku Dragon Fist ultimate" width="400" height="240" loading="lazy">
+                </div>
+              </figure>
+
+              <figure class="carousel-slide" role="group" aria-roledescription="slide" aria-label="4 of 6"
+                data-caption="Authentic BT3 Character Select">
+                <div class="carousel-frame">
+                  <img src="assets/screenshots/04-character-select.png" alt="Budokai Tenkaichi 3 Duel character select screen" width="400" height="240" loading="lazy">
+                </div>
+              </figure>
+
+              <figure class="carousel-slide" role="group" aria-roledescription="slide" aria-label="5 of 6"
+                data-caption="Authentic BT3 Main Menu">
+                <div class="carousel-frame">
+                  <img src="assets/screenshots/05-main-menu.png" alt="Budokai Tenkaichi 3 Main Menu with all game modes" width="400" height="240" loading="lazy">
+                </div>
+              </figure>
+
+              <figure class="carousel-slide" role="group" aria-roledescription="slide" aria-label="6 of 6"
+                data-caption="Bottom Touchscreen — Battle Combat Pad">
+                <div class="carousel-frame is-bottom-screen">
+                  <img src="assets/screenshots/06-combat-pad-bottom.png" alt="3DS bottom touchscreen Combat Pad with Transform, Switch, Descend, and Z-Search buttons" width="320" height="240" loading="lazy">
+                </div>
+              </figure>
+            </div>
+          </div>
+
+          <p class="visually-hidden" role="status" aria-live="polite"></p>
+
+          <nav class="carousel-thumbs" aria-label="Choose a screenshot">
+            <button type="button" class="carousel-thumb" data-index="0" aria-current="true" aria-label="Show slide 1: Super Kamehameha over Planet Namek">
+              <img src="assets/screenshots/01-super-kamehameha.png" alt="" width="400" height="240" loading="lazy">
+            </button>
+            <button type="button" class="carousel-thumb" data-index="1" aria-label="Show slide 2: Frieza's beam vs SSJ Goku">
+              <img src="assets/screenshots/02-frieza-beam.png" alt="" width="400" height="240" loading="lazy">
+            </button>
+            <button type="button" class="carousel-thumb" data-index="2" aria-label="Show slide 3: SSJ3 Goku 3D Dragon Fist Ultimate">
+              <img src="assets/screenshots/03-dragon-fist.png" alt="" width="400" height="240" loading="lazy">
+            </button>
+            <button type="button" class="carousel-thumb" data-index="3" aria-label="Show slide 4: Authentic BT3 Character Select">
+              <img src="assets/screenshots/04-character-select.png" alt="" width="400" height="240" loading="lazy">
+            </button>
+            <button type="button" class="carousel-thumb" data-index="4" aria-label="Show slide 5: Authentic BT3 Main Menu">
+              <img src="assets/screenshots/05-main-menu.png" alt="" width="400" height="240" loading="lazy">
+            </button>
+            <button type="button" class="carousel-thumb is-bottom-thumb" data-index="5" aria-label="Show slide 6: Bottom Touchscreen Combat Pad">
+              <img src="assets/screenshots/06-combat-pad-bottom.png" alt="" width="320" height="240" loading="lazy">
+            </button>
+          </nav>
+        </div>
+      </div>
+    </section>
+
     <section class="content" id="features">
       <div class="section-label">WHAT'S INSIDE</div>
       <div class="section-body">
@@ -86,17 +195,19 @@
             <span class="card-kicker">Controls</span>
             <h3>Dual-Screen Combat Pad</h3>
             <p>
-              Full moveset mapped to Old 3DS buttons with a tactile bottom-screen pad for
-              Transformations, 5v5 Switch, Descend, and Z-Search, plus custom 3DS button prompts.
+              Full moveset mapped to Old 3DS buttons (1:1 D-Pad combos, rapid <code>A</code> clash
+              mashing) with a tactile bottom pad for Transform, 5v5 Switch, Descend, and Z-Search.
             </p>
           </article>
 
           <article class="feature-card">
             <span class="card-kicker">Content</span>
-            <h3>Full Roster &amp; Audio Stream</h3>
+            <h3>Modes, Full Roster &amp; Audio</h3>
             <p>
-              Supports all 161 fighters, 188 alternate costumes, 35 stages, English ADX voices,
-              announcer lines, and stereo looping BT3 BGM via <code>ndsp</code>.
+              Dragon History, Duel &amp; 5v5 Team, World Tournament, Ultimate Battle, Ultimate Training,
+              Evolution Z, Data Center &amp; Replays, Character Reference (3D viewer), Shenron 3D,
+              Options, Opening &amp; Ending Movies, 44 3D props, 161 fighters, 188 costumes, 35 stages,
+              EN &amp; JP voices, and 84 BGM tracks.
             </p>
           </article>
 
@@ -104,17 +215,18 @@
             <span class="card-kicker">Setup</span>
             <h3>Visual Offline Cooker</h3>
             <p>
-              Guided desktop GUI (<code>cook_gui.py</code>) verifies your legal USA disc image and
-              packs models, textures, sim data, and audio straight to your SD card.
+              Guided desktop GUI (<code>SparkingComet-Cooker</code>) verifies your legal USA disc
+              image, cooks models, textures, sim data &amp; audio, and builds your 3D-banner <code>.cia</code>.
             </p>
           </article>
 
           <article class="feature-card">
-            <span class="card-kicker">Multiplayer · WIP</span>
+            <span class="card-kicker">Multiplayer · 2-Console Verified</span>
             <h3>Local Wireless Lockstep</h3>
             <p>
-              Deterministic 30 Hz <code>nwm:UDS</code> transport verified over 5,400-frame loopback
-              stress tests with zero desyncs — wiring into the menu lobby next.
+              Deterministic 30 Hz <code>nwm:UDS</code> transport with DS/3DS-style lobby and authentic
+              <code>CharSel</code> / <code>StageSel</code> — 1v1 Duel verified across two physical 3DS
+              consoles with 0 desyncs (Tournament brackets in testing).
             </p>
           </article>
         </div>
@@ -152,9 +264,9 @@
             <div>
               <h3>Cook assets to your SD card</h3>
               <p>
-                Run <code>python3 tools/cook_gui.py</code> (or <code>tools/cooker.py cook-all</code>),
-                select your ISO and <code>sdmc:/3ds/SparkingComet</code>, choose Curated or Full
-                Roster, and launch the game.
+                Launch <code>SparkingComet-Cooker</code> (or <code>tools/cooker.py cook-all</code>),
+                select your ISO and <code>sdmc:/3ds/SparkingComet</code>, and run the full cook to
+                generate all game assets and your personalized 3D-banner <code>.cia</code>.
               </p>
             </div>
           </li>
@@ -200,9 +312,9 @@
         <details>
           <summary>How much SD card space do I need?</summary>
           <p>
-            The curated starter roster (7 stages, 17 fighters) uses around <strong>220 MiB</strong>,
-            while the full BT3 roster (35 stages, 161 fighters, 188 alternate costumes, full voice
-            and BGM packs) takes roughly <strong>2.0 GiB</strong>.
+            The full BT3 asset pack (35 stages, 161 fighters, 188 alternate costumes, 44 3D battle
+            props, opening &amp; ending movies, EN + JP voice packs, and BGM) takes roughly
+            <strong>3.0 GiB</strong> (or about <strong>2.4 GiB</strong> with English voices only).
           </p>
         </details>
       </div>
@@ -219,5 +331,105 @@
     </div>
     <a class="footer-link" href="https://github.com/Jaludex/3ds-SparkingComet">github.com/Jaludex/3ds-SparkingComet ↗</a>
   </footer>
+  <script type="module">
+    const carousel = document.querySelector(".carousel");
+    if (carousel) {
+      const track = carousel.querySelector(".carousel-track");
+      const slides = Array.from(track.querySelectorAll(".carousel-slide"));
+      const thumbs = Array.from(carousel.querySelectorAll(".carousel-thumb"));
+      const prevBtn = carousel.querySelector('[data-direction="previous"]');
+      const nextBtn = carousel.querySelector('[data-direction="next"]');
+      const status = carousel.querySelector('[role="status"]');
+      const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
+
+      let settledIndex = 0;
+      let activeIndex = 0;
+      let pendingTarget = null;
+      let pendingStartLeft = null;
+      let rafId = 0;
+      let fallbackTimer = 0;
+
+      const getNearestIndex = () => {
+        const w = track.clientWidth || 1;
+        return Math.max(0, Math.min(slides.length - 1, Math.round(track.scrollLeft / w)));
+      };
+
+      const setActiveThumb = (idx) => {
+        if (idx === activeIndex && thumbs[idx]?.getAttribute("aria-current") === "true") return;
+        activeIndex = idx;
+        thumbs.forEach((btn, i) => {
+          if (i === idx) btn.setAttribute("aria-current", "true");
+          else btn.removeAttribute("aria-current");
+        });
+      };
+
+      const scrollToIndex = (idx) => {
+        const wrapped = (idx + slides.length) % slides.length;
+        const targetLeft = slides[wrapped].offsetLeft - track.offsetLeft;
+        pendingTarget = wrapped;
+        pendingStartLeft = track.scrollLeft;
+        setActiveThumb(wrapped);
+        track.scrollTo({
+          left: targetLeft,
+          behavior: reducedMotion.matches ? "auto" : "smooth",
+        });
+        if (reducedMotion.matches) {
+          handleSettle();
+        }
+      };
+
+      const handleSettle = () => {
+        const nowLeft = track.scrollLeft;
+        if (pendingTarget !== null && pendingStartLeft !== null && Math.abs(nowLeft - pendingStartLeft) < 1 && getNearestIndex() !== pendingTarget) {
+          return;
+        }
+        const idx = pendingTarget !== null ? pendingTarget : getNearestIndex();
+        pendingTarget = null;
+        pendingStartLeft = null;
+        setActiveThumb(idx);
+        if (idx !== settledIndex) {
+          settledIndex = idx;
+          const caption = slides[idx].dataset.caption || "";
+          status.textContent = `Slide ${idx + 1} of ${slides.length}${caption ? `: ${caption}` : ""}`;
+        }
+      };
+
+      prevBtn.addEventListener("click", () => {
+        const base = pendingTarget !== null ? pendingTarget : getNearestIndex();
+        scrollToIndex(base - 1);
+      });
+
+      nextBtn.addEventListener("click", () => {
+        const base = pendingTarget !== null ? pendingTarget : getNearestIndex();
+        scrollToIndex(base + 1);
+      });
+
+      thumbs.forEach((btn) => {
+        btn.addEventListener("click", () => {
+          const idx = Number(btn.dataset.index);
+          if (!Number.isNaN(idx)) scrollToIndex(idx);
+        });
+      });
+
+      track.addEventListener("scroll", () => {
+        if (pendingTarget === null && !rafId) {
+          rafId = requestAnimationFrame(() => {
+            rafId = 0;
+            setActiveThumb(getNearestIndex());
+          });
+        }
+        if (!("onscrollend" in window)) {
+          clearTimeout(fallbackTimer);
+          fallbackTimer = setTimeout(handleSettle, 120);
+        }
+      }, { passive: true });
+
+      if ("onscrollend" in window) {
+        track.addEventListener("scrollend", handleSettle);
+      }
+
+      setActiveThumb(getNearestIndex());
+    }
+  </script>
 </body>
 </html>

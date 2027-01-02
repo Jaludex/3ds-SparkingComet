@@ -566,6 +566,29 @@ def cook_roster(
                 f"non-geo est={(len(s_pak) - len(stg_bytes)) // 1024} KiB)"
             )
 
+        # Also cook Character Reference 3D viewer backdrop stage (file_id 0x197 -> stage_chrview.scstg/.sctex).
+        for aux_fid, aux_name in (
+            (0x0197, "stage_chrview"),
+            (0x0194, "stage_shen_0"),
+            (0x0195, "stage_shen_1"),
+            (0x0196, "stage_shen_2"),
+        ):
+            try:
+                cv_pak, _ = reader.read_file_id(aux_fid)
+                cv_spans = cooker.parse_pak(cv_pak)
+                cv_bytes = cv_pak[cv_spans[0][0] : cv_spans[0][0] + cv_spans[0][1]]
+                cv_model = vif_mesh.parse_stage_model(cv_bytes)
+                cv_blob = cook_scst(cv_model)
+                cv_tex_list = prune_unused_textures(cv_model.textures, cv_model.chunks) if prune_unused else cv_model.textures
+                cv_tex_blob, cv_tmeta = cook_sctx(
+                    cv_tex_list, max_w=256, max_h=256, vram_budget_bytes=stage_budget
+                )
+                (out_dir / f"{aux_name}.scstg").write_bytes(cv_blob)
+                (out_dir / f"{aux_name}.sctex").write_bytes(cv_tex_blob)
+                print(f"{aux_name}: geo={len(cv_blob) // 1024} KiB, tex={sum(sz for _, _, _, sz in cv_tmeta) // 1024} KiB ({len(cv_tmeta)} tex)")
+            except Exception as exc:
+                print(f"Warning: skipped {aux_name} (0x{aux_fid:X}): {exc}")
+
         def _extract_face_extras(pak_data: bytes, spans: list[tuple[int, int]]) -> tuple[dict[int, bytes], list[gs_tex.DecodedTexture]]:
             # BObjFile_GetEntry is 1-based (btl_obj_anim.c:2307-2317); parse_pak() returns 0-based spans:
             #   mouthA[0..7] -> entries 4..11 (spans 3..10)
@@ -784,6 +807,64 @@ def cook_vfx_assets(
     total_bytes = sum(s for _, _, _, s in meta)
     print(f"aura_vfx.sctex: {len(meta)} tex, {total_bytes // 1024} KiB RGBA4444")
     return {"total_bytes": total_bytes, "tex_count": len(meta)}
+
+
+def cook_btl_objects(
+    iso_path: pathlib.Path | None,
+    out_dir: pathlib.Path,
+    extracted_dir: pathlib.Path | None = None,
+    force: bool = False,
+    obj_ids: list[int] | tuple[int, ...] | range = range(0x100, 0x12C),
+    vram_budget_bytes: int = 256 * 1024,
+) -> dict[str, int]:
+    """Cook auxiliary BTL_FILE_OBJECT 3D props (0x0D1C..0x0D47) to btlobj_XXX.scmdl/.sctex."""
+    out_dir.mkdir(parents=True, exist_ok=True)
+    cooked_count = 0
+    total_geo_bytes = 0
+    total_tex_bytes = 0
+    worst_tex_bytes = 0
+    with cooker.DiscReader(iso_path, extracted_dir=extracted_dir, force=force) as reader:
+        for obj_id in obj_ids:
+            fid = 0xC1C + int(obj_id)
+            try:
+                pak_data, _ = reader.read_file_id(fid)
+                if len(pak_data) < 64:
+                    continue
+                spans = cooker.parse_pak(pak_data)
+                if len(spans) <= 11 or spans[2][1] == 0 or spans[11][1] == 0:
+                    continue
+                pmdl = pak_data[spans[2][0] : spans[2][0] + spans[2][1]]
+                tex_bytes = pak_data[spans[11][0] : spans[11][0] + spans[11][1]]
+                model = vif_mesh.parse_fighter_pmdl(pmdl, tex_bytes)
+                if not model.chunks:
+                    continue
+            except Exception:
+                continue
+            geo_blob = cook_scmd(model)
+            tex_list = prune_unused_textures(model.textures, model.chunks)
+            tex_blob, tmeta = cook_sctx(
+                tex_list, max_w=128, max_h=128, vram_budget_bytes=vram_budget_bytes
+            )
+            stem = f"btlobj_{int(obj_id):03x}"
+            (out_dir / f"{stem}.scmdl").write_bytes(geo_blob)
+            (out_dir / f"{stem}.sctex").write_bytes(tex_blob)
+            t_bytes = sum(sz for _, _, _, sz in tmeta)
+            cooked_count += 1
+            total_geo_bytes += len(geo_blob)
+            total_tex_bytes += t_bytes
+            if t_bytes > worst_tex_bytes:
+                worst_tex_bytes = t_bytes
+    print(
+        f"Cooked {cooked_count} auxiliary BtlObj props: "
+        f"geo={total_geo_bytes // 1024} KiB, tex={total_tex_bytes // 1024} KiB, "
+        f"worst_vram={worst_tex_bytes // 1024} KiB"
+    )
+    return {
+        "cooked_count": cooked_count,
+        "total_geo_bytes": total_geo_bytes,
+        "total_tex_bytes": total_tex_bytes,
+        "worst_tex_bytes": worst_tex_bytes,
+    }
 
 
 def cook_vertical_slice(

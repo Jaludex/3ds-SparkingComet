@@ -141,5 +141,6 @@ void sc_adx_pause(uint32_t slot, int paused);
 void sc_adx_set_vol(uint32_t slot, int32_t vol_cb);
 void sc_adx_set_pan(uint32_t slot, int32_t pan);
 int  sc_adx_is_playing(uint32_t slot);
+void sc_adx_set_mono(int mono);
 
 #endif /* SC_AUDIO_H */

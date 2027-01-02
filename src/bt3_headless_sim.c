@@ -254,6 +254,8 @@ static int32_t sim_frame_hook(void) {
     memcpy(r->final_clock, rec.clock, sizeof(rec.clock));
     r->final_hp[0] = rec.hp[0];
     r->final_hp[1] = rec.hp[1];
+    r->final_ki[0] = rec.ki[0];
+    r->final_ki[1] = rec.ki[1];
     memcpy(r->final_pos[0], rec.pos[0], sizeof(rec.pos[0]));
     memcpy(r->final_pos[1], rec.pos[1], sizeof(rec.pos[1]));
 
@@ -264,6 +266,8 @@ static int32_t sim_frame_hook(void) {
             r->init_hp[1] = rec.hp[1];
             r->min_hp[0] = rec.hp[0];
             r->min_hp[1] = rec.hp[1];
+            r->init_ki[0] = rec.ki[0];
+            r->init_ki[1] = rec.ki[1];
             g_sim.hp_inited = 1;
         } else {
             if (rec.hp[0] < r->min_hp[0]) r->min_hp[0] = rec.hp[0];
@@ -325,14 +329,25 @@ static int load_and_hydrate_scdb(const char *sim_dir, char *err_out, size_t err_
     return 0;
 }
 
+static int has_any_item(const uint16_t items[8]) {
+    for (int i = 0; i < 8; ++i) {
+        if (items[i] != 0u) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
 static void setup_match(const ScSimConfig *cfg) {
     Battle_ClearWork();
     /* Mode 7 (Demo_SetupBattle): READY -> FIGHT -> END with full CPU AI combat. */
     BattleSetup_SetRule(0, 7, 8, 5, 4, cfg->stage, 0);
     BattleSetup_SetSide(0, 2, 0, 1, 1, 1, 0, NULL);
     BattleSetup_SetSide(1, 2, 1, 1, 1, 1, 0, NULL);
-    BattleSetup_SetMember(0, 0, cfg->chara[0], 0, 0, CpuLevel_FromSetting(3), 100.0f, NULL);
-    BattleSetup_SetMember(1, 0, cfg->chara[1], 0, 0, CpuLevel_FromSetting(3), 100.0f, NULL);
+    BattleSetup_SetMember(0, 0, cfg->chara[0], 0, 0, CpuLevel_FromSetting(3), 100.0f,
+                          has_any_item(cfg->items[0]) ? (void *)cfg->items[0] : NULL);
+    BattleSetup_SetMember(1, 0, cfg->chara[1], 0, 0, CpuLevel_FromSetting(3), 100.0f,
+                          has_any_item(cfg->items[1]) ? (void *)cfg->items[1] : NULL);
     BattleSetup_Finish();
 }
 

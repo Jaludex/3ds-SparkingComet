@@ -2,8 +2,9 @@
 
 TARGET      := 3ds-SparkingComet
 APP_TITLE   := SparkingComet
-APP_DESC    := Native Old 3DS combat engine port/demake
+APP_DESC    := Native Old 3DS port of DBZ: Budokai Tenkaichi 3
 APP_AUTHOR  := Jaludex
+APP_VERSION ?= 0.3.0
 
 BUILD_3DS   := build/3ds
 BUILD_HOST  := build/host
@@ -24,9 +25,10 @@ BANNERTOOL  ?= $(shell command -v bannertool 2>/dev/null)
 MAKEROM     ?= $(shell command -v makerom 2>/dev/null)
 
 # ---- 3DS sources & flags (C11, ARMv6K hard-float, strict 0-warning policy) ----
-3DS_C_SRCS  := src/main_3ds.c src/sc_formats.c src/pica_assets.c src/bt3_platform.c src/sc_vfx.c \
+3DS_C_SRCS  := src/main_3ds.c src/sc_renderer.c src/sc_asset_mgr.c src/sc_scene_battle.c src/sc_scene_menu.c \
+               src/sc_video.c src/sc_formats.c src/pica_assets.c src/bt3_platform.c src/sc_vfx.c \
                src/sc_input.c src/sc_hud.c src/sc_menu.c src/sc_audio.c src/sc_uds.c \
-               src/sc_menu_bridge.c src/sc_menu_gfx.c
+               src/sc_menu_bridge.c src/sc_mcflow.c src/sc_menu_gfx.c
 3DS_SHADERS := src/fighter_skin2.v.pica src/stage.v.pica src/hud_2d.v.pica
 
 3DS_OBJS    := $(patsubst %.c,$(BUILD_3DS)/%.o,$(3DS_C_SRCS))
@@ -35,8 +37,8 @@ SHBIN_OBJS  := $(patsubst src/%.v.pica,$(BUILD_3DS)/%_shbin.o,$(3DS_SHADERS))
 3DS_DEPS    := $(3DS_OBJS:.o=.d)
 
 3DS_ARCH    := -march=armv6k -mtune=mpcore -mfloat-abi=hard -mtp=soft
-3DS_CFLAGS  := -std=c11 -O2 -g $(3DS_ARCH) -D__3DS__ -DSPARKING_3DS \
-               -Iinclude -Ithird_party/bt3/data -I$(BUILD_3DS) -I$(DEVKITPRO)/libctru/include \
+3DS_CFLAGS  := -std=c11 -O2 -g $(3DS_ARCH) -D__3DS__ -DSPARKING_3DS -DSC_APP_VERSION=\"$(APP_VERSION)\" \
+               -Iinclude -Isrc -Ithird_party/bt3/data -I$(BUILD_3DS) -I$(DEVKITPRO)/libctru/include \
                -Wall -Wextra -Werror -ffunction-sections -fdata-sections -MMD -MP
 3DS_LDFLAGS := -specs=3dsx.specs -g $(3DS_ARCH) -Wl,--gc-sections -Wl,-z,noexecstack -L$(DEVKITPRO)/libctru/lib
 3DS_LIBS    := -lcitro3d -lctru -lm
@@ -66,7 +68,7 @@ else
   endif
 endif
 
-HOST_CFLAGS := -std=c11 -O1 -g $(HOST_ARCH_FLAGS) -Iinclude -Wall -Wextra -Werror $(SAN_FLAGS) -MMD -MP
+HOST_CFLAGS := -std=c11 -O1 -g $(HOST_ARCH_FLAGS) -DSC_APP_VERSION=\"$(APP_VERSION)\" -Iinclude -Wall -Wextra -Werror $(SAN_FLAGS) -MMD -MP
 HOST_SRCS   := tests/test_formats.c src/sc_formats.c
 HOST_OBJS   := $(patsubst %.c,$(BUILD_HOST)/%.o,$(HOST_SRCS))
 HOST_DEPS   := $(HOST_OBJS:.o=.d)
@@ -294,6 +296,12 @@ MENU_OBJS       := $(BUILD_HOST)/tests/test_menu.o $(BUILD_HOST)/src/sc_menu.o
 $(MENU_BIN): $(MENU_OBJS)
 	$(HOST_CC) $(HOST_CFLAGS) $^ -o $@
 
+MENU_BRIDGE_BIN  := $(BUILD_HOST)/test_menu_bridge
+MENU_BRIDGE_OBJS := $(BUILD_HOST)/tests/test_menu_bridge.o $(BUILD_HOST)/src/sc_menu_bridge.o $(BUILD_HOST)/src/sc_formats.o
+
+$(MENU_BRIDGE_BIN): $(MENU_BRIDGE_OBJS)
+	$(HOST_CC) $(HOST_CFLAGS) $^ -o $@
+
 check-menu-arm: $(BUILD_3DS)/src/sc_menu.o
 	@echo "check-menu-arm: OK (sc_menu.c compiled for ARMv6K with 0 warnings)"
 
@@ -306,13 +314,14 @@ $(AUDIO_BIN): $(AUDIO_OBJS)
 check-audio-arm: $(BUILD_3DS)/src/sc_audio.o $(BUILD_3DS)/src/sc_formats.o
 	@echo "check-audio-arm: OK (sc_audio.c + sc_formats.c compiled for ARMv6K with 0 warnings)"
 
-test: $(HOST_BIN) $(VU0_BIN) $(INPUT_BIN) $(HUD_BIN) $(UDS_BIN) $(MENU_BIN) $(AUDIO_BIN)
+test: $(HOST_BIN) $(VU0_BIN) $(INPUT_BIN) $(HUD_BIN) $(UDS_BIN) $(MENU_BIN) $(MENU_BRIDGE_BIN) $(AUDIO_BIN)
 	./$(HOST_BIN)
 	./$(VU0_BIN)
 	./$(INPUT_BIN)
 	./$(HUD_BIN)
 	./$(UDS_BIN)
 	./$(MENU_BIN)
+	./$(MENU_BRIDGE_BIN)
 	./$(AUDIO_BIN)
 	SC_VALIDATOR_BIN=$(HOST_BIN) python3 -m unittest discover -s tests -v
 

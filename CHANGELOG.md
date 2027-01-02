@@ -7,6 +7,45 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.3.0] - 2027-01-01
+
+### Added
+- **Complete BT3 Game Modes & Main Menu (`MainMenu_Run`):**
+  - **Dragon History (Story Mode):** full saga/episode selection, story battles, R3 in-battle story prompt on the bottom screen, and saga outros/saves.
+  - **World Tournament (*Tenkaichi Budokai*):** full bracket progression with announcer voices and `nwm:UDS` multiplayer bracket wiring (`Sc_TourOnPvpMatchSetup`).
+  - **Ultimate Battle:** *Mission 100*, *Sim Dragon*, *Survival*, and *UBZ*.
+  - **Ultimate Training:** practice mode reusing authentic `CharSel` / `StageSel`.
+  - **Evolution Z & Item Shop:** Z-Item shop, Potara fusion, and custom character equipping (`evo_mode.c`, `evo_top.c`, `evo_z_1..3.c`, `shop.c`).
+  - **Data Center & Replays:** custom character passwords (`dc_password.c`) and persistent battle replay save/view/playback (`save/replay_<0..6>.bin` via `McFlow` modes `5–9`).
+  - **Character Reference & 3D Viewer:** encyclopedia showcase (`char_reference.c`) with native PICA200 3D `ChrView` model viewer.
+  - **Options:** persistent audio/control settings (`save.bin`).
+  - **Dragon Balls / Shenron (`Shen_Main`):** native PICA200 3D summoning scenes for Shenron, Porunga, and Red Shenron (`stage_shen_{0,1,2}` + `btlobj_120/121/129/12a/12b` + 2D Flash overlay).
+  - **Authentic Unlock Progression + Konami Code:** masks `gSaveData` against cooked SD assets for authentic unlock progression by default, plus the Konami Code (`↑ ↑ ↓ ↓ ← → ← → B A`) on Title/Main Menu to unlock everything (`Save_UnlockAll`).
+- **Boot Sequence, Movies & Attract Demo:**
+  - Opening Movie (`intro.scvid`) & Ending Movie (`ending.scvid`) playback (`SCVD` ETC1 + PCM16 streaming), 6-logo boot sequence, and Title Screen Attract Demo.
+- **3D Battle Visuals & Performance:**
+  - All 44 auxiliary `BTL_FILE_OBJECT` 3D battle props (`0x0D1C..0x0D47`, e.g., SSJ3 Goku's Dragon Fist dragon, Majin Buu candy).
+  - Terrain-conforming fighter ground shadows (`ObjShadow_Update` / `StgShadow_Collect`) in a single batched draw call (`< 0.2 ms/frame`, `2 KiB` VRAM).
+  - Two-pass opaque→translucent fighter rendering for `ETC1A4` accessories (fixing Vegeta Scouter's translucent lens and 43 fighter costumes with zero asset re-cooking).
+  - **Performance (O3DS) / High Visuals (N3DS)** toggle (`g_high_visuals`) and physical Old 3DS performance pass (`29.7 FPS` average across 5,010 frames, 0 crashes).
+- **Local Wireless (`nwm:UDS`) Improvements:**
+  - Authentic BT3 `CharSel` / `StageSel` inside the UDS lobby and verified 2-console physical 3DS 1v1 Duel matches with 0 desyncs, synchronized pause, and broadcast loopback filtering.
+- **Cooker & Website:**
+  - Bundled static `ffmpeg` (`imageio-ffmpeg`) in desktop Cooker releases so `intro.scvid` and `ending.scvid` cook out of the box without system dependencies; GUI defaults to full cook with an optional 3D-banner `.cia` toggle.
+  - BT3-inspired redesign of `site/` and real 3DS screenshot gallery in `README.md`, `README.es.md`, and `site/`.
+
+### Changed
+- **Default Cooker workflow:** `cook-all` and `SparkingComet-Cooker` now cook the complete BT3 asset pack (including `intro.scvid`, `ending.scvid`, Shenron stages, and all 44 `BTL_FILE_OBJECT` props) by default.
+- **Controls & Combat Feel:** 1:1 D-Pad movement/combo mapping and rapid `A` button clash mashing (`BT3` clash accessibility on 3DS).
+- **Telemetry & Async Streaming:** RAM-buffered `live_telemetry.txt` flushed on battle exit, 2-stage async transform/voice prefetch, fast T8/T4 Morton swizzle, and batched additive OT VFX.
+
+### Fixed
+- **Laser/Beam OT perspective zigzag:** fixed perspective-correct UV interpolation (`w = 1/Q`, deferred `ST * inv_q` to `XYZ2`/`XYZF2`) on straight OT beam `TRIANGLE_STRIP` effects.
+- **Post-battle Replay menu:** removed obsolete `#ifdef __3DS__` stubs on Save Replay (`0x17`) and View Replay (`0x18`) and cleared `BattleReplay_SetActive(0)` on non-replay exit.
+- **Shenron 3D pacing, clipping & real-hardware crashes:** dynamic `C3D_FrameRate(30.0f / 60.0f)` in `menu_frame_hook`, `near = 0.2f` projection + outline suppression for Black Star Dragon Balls, and guards against `gEftCharSlot == NULL` / `gEftVram == NULL` / mid-load `shen_render_frame()` Data Aborts after battles or on re-entry.
+- **UDS multiplayer crashes & mirror-input bug:** cleaned up `Progress_Main(0)` `SpuHeap` allocations before launching UDS (`far = 0x4`), fixed `scePad2CreateSocket` P1/P2 port mapping, and dropped self-looped UDS broadcast packets.
+- **3D banner layout, menu framerate & planet destruction animation:** fixed 3D CGFX banner plane layout, menu 60 FPS pacing, and planet-destruction transition frames.
+
 ## [0.2.3] - 2026-12-27
 
 ### Fixed
@@ -80,7 +119,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Project Infrastructure:**
   - Single-`Makefile` C11 build (`.3dsx`, `.cia`, ARMv6K checks, Linux 64-bit & ILP32 `-m32` ASan/UBSan tests with 0 warnings), bilingual documentation (`README.md`, `README.es.md`, `docs/`), `site/`, `AGPL-3.0-only` licensing, and GitHub Actions CI/Release workflows.
 
-[Unreleased]: https://github.com/Jaludex/3ds-SparkingComet/compare/v0.2.3...develop
+[Unreleased]: https://github.com/Jaludex/3ds-SparkingComet/compare/v0.3.0...develop
+[0.3.0]: https://github.com/Jaludex/3ds-SparkingComet/compare/v0.2.3...v0.3.0
 [0.2.3]: https://github.com/Jaludex/3ds-SparkingComet/compare/v0.2.2...v0.2.3
 [0.2.2]: https://github.com/Jaludex/3ds-SparkingComet/compare/v0.2.1...v0.2.2
 [0.2.1]: https://github.com/Jaludex/3ds-SparkingComet/compare/v0.2.0...v0.2.1

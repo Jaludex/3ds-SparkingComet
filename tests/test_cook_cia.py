@@ -69,7 +69,7 @@ class CookCiaTests(unittest.TestCase):
                 ok = cook_cia.extract_bt3_banner_wav(pathlib.Path(tmp) / "dummy.iso", out_wav, max_seconds=3.0)
             self.assertTrue(ok)
             with wave.open(str(out_wav), "rb") as wf:
-                self.assertEqual(wf.getnchannels(), 1)
+                self.assertEqual(wf.getnchannels(), 2)
                 self.assertEqual(wf.getsampwidth(), 2)
                 self.assertEqual(wf.getframerate(), 22050)
                 self.assertEqual(wf.getnframes(), 22050 * 3)
@@ -90,6 +90,13 @@ class CookCiaTests(unittest.TestCase):
             with mock.patch.object(cook_cia, "find_bundled_tool", return_value=None):
                 with self.assertRaises(RuntimeError):
                     cook_cia.build_user_cia(pathlib.Path(tmp) / "x.iso", pathlib.Path(tmp) / "out.cia")
+
+    def test_cook_video_uses_find_bundled_tool_ffmpeg(self) -> None:
+        import cook_video
+
+        with mock.patch.object(cook_cia, "find_bundled_tool", return_value="/bundle/bin/ffmpeg") as m:
+            self.assertEqual(cook_video._find_ffmpeg(), "/bundle/bin/ffmpeg")
+        m.assert_called_once_with("ffmpeg")
 
     def test_cook_scdb_packs_header_payload_and_crc(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
